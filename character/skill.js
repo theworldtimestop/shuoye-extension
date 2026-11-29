@@ -29313,8 +29313,24 @@ shuoye_shanxian: {
         fixed: true,
         group: ["shuoye_chanliuzi_jifeng_damage"],
         mod: {
+            // 同官方【马术】的写法，但把距离固定为 1（马术是 distance - 1）
             globalFrom(from, to, distance) {
-                if (from !== to) return 1;
+                if (from === to) return distance;
+                // 调试日志（只在 debug 下、每秒最多一条，避免刷屏卡顿）
+                try {
+                    if (lib.config && lib.config.debug) {
+                        const now = Date.now();
+                        if (!lib.shuoyeJifengLogAt || now - lib.shuoyeJifengLogAt > 1000) {
+                            lib.shuoyeJifengLogAt = now;
+                            console.log("[朔夜] 疾风 globalFrom", from && from.name, to && to.name, "原距离", distance);
+                        }
+                    }
+                } catch (e) {}
+                return 1;
+            },
+            // 双保险：距离恒为 1 时，攻击范围 1 就应该能到所有人（不要再被别的距离加成挡）
+            inRange(from, to) {
+                if (from !== to) return true;
             },
         },
         subSkill: {
