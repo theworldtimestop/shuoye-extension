@@ -351,5 +351,24 @@ const cards = {
         },
     },
 //#noname-kit-end card:shuoye_weitelumu_binglin
+//#noname-kit-begin card:shuoye_sp_chanliuzi_jian
+    // 【SP缠流子】【双剪】复制出来的【青釭剑】：效果与【青釭剑】一致，额外带「离开装备区时取消之」的保护
+    shuoye_sp_chanliuzi_jian: {
+        fullskin: true,
+        image: "image/card/qinggang.png",
+        derivation: "shuoye_sp_chanliuzi",
+        type: "equip",
+        subtype: "equip1",
+        distance: {
+            attackFrom: -1,
+        },
+        skills: ["qinggang_skill", "shuoye_sp_chanliuzi_jian_guard"],
+        ai: {
+            basic: {
+                equipValue: 2,
+            },
+        },
+    },
+//#noname-kit-end card:shuoye_sp_chanliuzi_jian
 };
 export default cards;

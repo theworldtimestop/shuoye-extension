@@ -122,6 +122,26 @@ export async function content(config, pack) {
     }
     lib.translate["shuoye_liixiang"] = "祈本里香";
     lib.translate["shuoye_summon"] = "召唤";
+    // 【联机头像】缠流子·一体：只给「选项 → 联机 → 联机头像」用，不进选将池、不参与任何对局逻辑。
+    // 联机头像同步的只是「武将 id 字符串」（changeAvatar），各端用自己本地的
+    // lib.character[id].img 解析（player.initOL → setBackground），所以做成隐藏武将别人也能看到
+    // 一体立绘；改用 lib.config.skin 的话只有本机生效（那是本机按角色的皮肤表）。
+    if (!lib.character["shuoye_chanliuzi_yiti_avatar"]) {
+        lib.character["shuoye_chanliuzi_yiti_avatar"] = [
+            "female",
+            "shu",
+            3,
+            [],
+            ["img:extension/朔夜/image/shuoye_chanliuzi_skin_yiti.jpg", "unseen"],
+        ];
+        lib.character["shuoye_chanliuzi_yiti_avatar"].img = "extension/朔夜/image/shuoye_chanliuzi_skin_yiti.jpg";
+        // 不出现在选将框（同【祈本里香】）
+        lib.character["shuoye_chanliuzi_yiti_avatar"].isUnseen = true;
+        if (lib.characterFilter) {
+            lib.characterFilter["shuoye_chanliuzi_yiti_avatar"] = () => false;
+        }
+    }
+    lib.translate["shuoye_chanliuzi_yiti_avatar"] = "一体";
     // 普奇神父【白蛇】：不能对自己的牌使用无懈可击
     const patchWuxie = () => {
         const info = lib.skill && lib.skill["_wuxie"];
@@ -543,7 +563,7 @@ export async function content(config, pack) {
             "shuoye_luotong", "shuoye_yizhisilang", "shuoye_sanlunxia", "shuoye_make",
             "shuoye_zhaoyun", "shuoye_huangtian",
         ],
-        junk: ["shuoye_xingti", "shuoye_weiershi", "shuoye_ruolian"],
+        junk: ["shuoye_xingti", "shuoye_weiershi", "shuoye_ruolian", "shuoye_sp_chanliuzi"],
     };
     // 返回菜单时还原【缠流子】更衣换掉的背景与 BGM
     try {

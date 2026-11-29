@@ -11,6 +11,7 @@ const banCharacters = [
 	"shuoye_zhenshiqiaotelude",
 	"shuoye_kongzhilvzhe",
 	"shuoye_cuige",
+	"shuoye_chanliuzi",
 ];
 
 // 【区模式】开启后仅保留这些武将
@@ -52,6 +53,8 @@ const quModeAllow = [
 	// 【空元行者】/【空崎日奈】（阳间模式下这两个角色的【神忏福音】【终幕】整技禁用）
 	"shuoye_kongyuanxingzhe",
 	"shuoye_kongqirinai",
+	// 【SP缠流子】（阳间模式白名单；变身目标【缠流子】不在白名单内，切换武将牌不受禁将限制）
+	"shuoye_sp_chanliuzi",
 ];
 
 const characterFilters = {};

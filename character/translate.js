@@ -1592,6 +1592,25 @@ shuoye_kuanggu: "狂骨",
     shuoye_chanliuzi_shenyi_jiang: "激昂",
     shuoye_chanliuzi_shenyi_jiang_info: "每轮限一次，体力值变动后不大于0，回复1点体力。",
 //#noname-kit-end translate:shuoye_chanliuzi_shenyi_jiang
+//#noname-kit-begin translate:shuoye_sp_chanliuzi
+    shuoye_sp_chanliuzi: "SP缠流子",
+//#noname-kit-end translate:shuoye_sp_chanliuzi
+//#noname-kit-begin translate:shuoye_sp_chanliuzi_jian
+    shuoye_sp_chanliuzi_jian: "青釭剑·双剪",
+    shuoye_sp_chanliuzi_jian_info: "锁定技，当你使用【杀】指定一名目标角色后，你令其防具技能无效直到此【杀】被抵消或造成伤害。此牌离开你的装备区时，取消之。",
+//#noname-kit-end translate:shuoye_sp_chanliuzi_jian
+//#noname-kit-begin translate:shuoye_sp_chanliuzi_jian_guard
+    shuoye_sp_chanliuzi_jian_guard: "青釭剑·双剪",
+    shuoye_sp_chanliuzi_jian_guard_info: "锁定技，此牌不能离开你的装备区，你的武器栏不能被废除，其他武器也无法替换此牌。",
+//#noname-kit-end translate:shuoye_sp_chanliuzi_jian_guard
+//#noname-kit-begin translate:shuoye_sp_chanliuzi_shuangjian
+    shuoye_sp_chanliuzi_shuangjian: "双剪",
+    shuoye_sp_chanliuzi_shuangjian_info: "游戏开始时，你复制并装备一张【青釭剑】此牌离开你装备区时取消之。",
+//#noname-kit-end translate:shuoye_sp_chanliuzi_shuangjian
+//#noname-kit-begin translate:shuoye_sp_chanliuzi_chousi
+    shuoye_sp_chanliuzi_chousi: "抽丝",
+    shuoye_sp_chanliuzi_chousi_info: "你的伤害牌均可触发【青釭剑】。你无视防具成功并造成伤害时摸一张牌并复制其防具。你累计获得过7张防具后切换武将牌为【缠流子】",
+//#noname-kit-end translate:shuoye_sp_chanliuzi_chousi
 //#noname-kit-begin translate:shuoye_huizuo
     shuoye_huizuo: "慧佐",
     shuoye_huizuo_info: "锁定技，你非因此法使用伤害牌时选择：①受到一点无来源伤害令此牌不可被响应②失去一点体力上限，结算后视为对其中一个目标使用一张无任何限制任意基本或普通锦囊牌。",

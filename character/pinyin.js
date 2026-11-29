@@ -3,5 +3,6 @@ const pinyins = {
 	shuoye_lx_guang: "guangmingshenlixin",
 	shuoye_lx_an: "shishashenlixin",
 	shuoye_chanliuzi: "chanliuzi",
+	shuoye_sp_chanliuzi: "spchanliuzi",
 };
 export default pinyins;

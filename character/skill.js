@@ -3008,6 +3008,257 @@ lib.shuoyeChan.decorateAll = function (translate) {
     }
 };
 
+// ===== 【SP缠流子】公共入口：复制青釭剑 / 防具计数 / 变身 =====
+// 这些函数会被 broadcastAll 下发、或在 filter / mod / content 里被调用，
+// 回调里只允许依赖全局 lib / game / ui / get / _status，禁止引用模块闭包变量。
+if (!lib.shuoyeSpChan) {
+    lib.shuoyeSpChan = {
+        // 变身需要的防具张数
+        need: 7,
+        // 装备区里有没有那把复制的【青釭剑】
+        hasJian(player) {
+            try {
+                if (!player || typeof player.getEquips != "function") return false;
+                if (!lib.card || !lib.card.shuoye_sp_chanliuzi_jian) return false;
+                return player.getEquips("shuoye_sp_chanliuzi_jian").length > 0;
+            } catch (e) {
+                return false;
+            }
+        },
+        // 装备区里有没有【青釭剑】：双剪的复制牌、原版【青釭剑】，
+        // 以及任何带 qinggang_skill 的装备都算（按装备实际技能判定，不靠牌名写死）
+        hasQinggang(player) {
+            try {
+                if (player && typeof player.getVCards == "function") {
+                    const es = player.getVCards("e");
+                    for (let i = 0; i < es.length; i++) {
+                        const info = get.info(es[i], false);
+                        if (info && Array.isArray(info.skills) && info.skills.includes("qinggang_skill")) return true;
+                    }
+                }
+            } catch (e) {}
+            try {
+                if (player && typeof player.getEquips == "function") {
+                    if (lib.card && lib.card.qinggang && player.getEquips("qinggang").length > 0) return true;
+                    if (lib.card && lib.card.shuoye_sp_chanliuzi_jian && player.getEquips("shuoye_sp_chanliuzi_jian").length > 0) return true;
+                }
+            } catch (e) {}
+            // 「视为装备」的【青釭剑】也算（同样要看视为装备的条件是否成立）
+            try {
+                const list = player ? player.extraEquip : null;
+                if (Array.isArray(list)) {
+                    for (let i = 0; i < list.length; i++) {
+                        const info = list[i];
+                        if (!Array.isArray(info)) continue;
+                        const name = info[1];
+                        if (typeof name != "string" || !name) continue;
+                        const cardInfo = lib.card ? lib.card[name] : null;
+                        const isQinggang = name == "qinggang" || !!(cardInfo && Array.isArray(cardInfo.skills) && cardInfo.skills.includes("qinggang_skill"));
+                        if (!isQinggang) continue;
+                        if (typeof info[2] == "function") {
+                            let keep = false;
+                            try {
+                                keep = !!info[2](player);
+                            } catch (e) {
+                                keep = false;
+                            }
+                            if (!keep) continue;
+                        }
+                        return true;
+                    }
+                }
+            } catch (e) {}
+            return false;
+        },
+        isJian(card) {
+            if (!card) return false;
+            return get.name(card) == "shuoye_sp_chanliuzi_jian";
+        },
+        // 装备区里的复制【青釭剑】（实体牌 / 虚拟牌各一份，避免界面未就绪时报错）
+        jianCards(player) {
+            try {
+                if (!player || typeof player.getEquips != "function") return [];
+                if (!lib.card || !lib.card.shuoye_sp_chanliuzi_jian) return [];
+                return player.getEquips("shuoye_sp_chanliuzi_jian");
+            } catch (e) {
+                return [];
+            }
+        },
+        jianVCards(player) {
+            try {
+                if (!player || typeof player.getVEquips != "function") return [];
+                if (!lib.card || !lib.card.shuoye_sp_chanliuzi_jian) return [];
+                return player.getVEquips("shuoye_sp_chanliuzi_jian");
+            } catch (e) {
+                return [];
+            }
+        },
+        // 本次牌对目标是否「无视防具」：
+        // ① 目标身上挂着本次牌的破防标记（青釭剑 / 闪刃 / 抽丝 / 其它用 qinggang2 的技能）；
+        // ② 攻击方带 unequip / unequip_ai 技能标签（真青釭剑、双剪复制牌、抽丝，以及其它给「无视防具」的技能）。
+        armorIgnored(player, target, card) {
+            if (!card) return false;
+            let name;
+            try {
+                name = get.name(card);
+            } catch (e) {
+                name = card.name;
+            }
+            try {
+                const mark = target && target.storage ? target.storage.qinggang2 : null;
+                if (Array.isArray(mark) && mark.length) {
+                    if (mark.includes(card)) return true;
+                    const id = card.cardid;
+                    if (id) {
+                        if (mark.some(function (one) {
+                            return !!one && one.cardid === id;
+                        })) return true;
+                    }
+                }
+            } catch (e) {}
+            try {
+                if (player && typeof player.hasSkillTag == "function") {
+                    const arg = { name: name, target: target, card: card };
+                    if (player.hasSkillTag("unequip", false, arg)) return true;
+                    if (player.hasSkillTag("unequip_ai", false, arg)) return true;
+                }
+            } catch (e) {}
+            return false;
+        },
+        // 取目标当前的「防具」：装备区的真实/虚拟防具牌，或引擎 extraEquip 里的「视为装备」
+        // 返回 { name, suit, number }；suit/number 为空表示视为装备（没有实体牌花色点数）
+        // 注意：视为装备在装备区里是占位牌（empty_equip2），真名在 card.extraEquip 里，不能当防具复制
+        armorInfo(target) {
+            try {
+                if (!target) return null;
+                if (typeof target.getVCards == "function") {
+                    const es = target.getVCards("e");
+                    for (let i = 0; i < es.length; i++) {
+                        const card = es[i];
+                        if (!card || typeof card.name != "string") continue;
+                        if (card.name.startsWith("empty_equip") || card.name.startsWith("feichu_equip")) continue;
+                        if (!get.subtypes(card, false).includes("equip2")) continue;
+                        return { name: card.name, suit: get.suit(card) || null, number: Number(get.number(card)) || 0 };
+                    }
+                }
+            } catch (e) {}
+            try {
+                const list = target.extraEquip;
+                if (Array.isArray(list)) {
+                    for (let i = 0; i < list.length; i++) {
+                        const info = list[i];
+                        if (!Array.isArray(info)) continue;
+                        const name = info[1];
+                        if (typeof name != "string" || !name) continue;
+                        if (get.subtype(name) != "equip2") continue;
+                        if (typeof info[2] == "function") {
+                            let keep = false;
+                            try {
+                                keep = !!info[2](target);
+                            } catch (e) {
+                                keep = false;
+                            }
+                            if (!keep) continue;
+                        }
+                        return { name: name, suit: null, number: 0 };
+                    }
+                }
+            } catch (e) {}
+            return null;
+        },
+        // 非牌名的「视为装备」（如自定义的「无下限」）先注册成一张真防具定义，才能复制出来
+        // 注册走 broadcastAll，两端一致；不写花色点数，由调用方用随机值
+        ensureVirtualArmor(name) {
+            if (!name) return false;
+            if (lib.card && lib.card[name]) return true;
+            game.broadcastAll(function (n) {
+                if (!lib.card || lib.card[n]) return;
+                lib.card[n] = {
+                    type: "equip",
+                    subtype: "equip2",
+                    ai: {
+                        basic: {
+                            equipValue: 2,
+                        },
+                    },
+                };
+                if (!lib.translate[n]) lib.translate[n] = n;
+                if (!lib.translate[n + "_info"]) lib.translate[n + "_info"] = "视为装备的防具（复制牌）。";
+            }, name);
+            return !!(lib.card && lib.card[name]);
+        },
+        // 视为装备没有实体牌：用牌名 + 目标 + 轮/回合算一个稳定的偏随机花色点数。
+        // 三端输入相同→结果相同，避免客机各自 random 一次导致手牌/牌面不一致，录像也能复现。
+        fluxRoll(name, target) {
+            let seed = 0;
+            const str = String(name || "") + "|" + (target && target.playerid ? target.playerid : "") + "|" + (Number(game.roundNumber) || 0) + "|" + (Number(game.phaseNumber) || 0);
+            for (let i = 0; i < str.length; i++) seed = (seed * 31 + str.charCodeAt(i)) % 1000003;
+            const suits = ["spade", "heart", "club", "diamond"];
+            return { suit: suits[seed % suits.length], number: 1 + (seed % 13) };
+        },
+        // 防具牌（装备牌·防具）
+        isArmor(card) {
+            if (!card) return false;
+            return get.subtype(card) == "equip2";
+        },
+        // 已累计获得的防具数（存在【抽丝】自己的 storage 上，标记的 intro 直接读它）
+        getCount(player) {
+            if (!player || !player.storage) return 0;
+            return Number(player.storage.shuoye_sp_chanliuzi_chousi) || 0;
+        },
+        // 计数：storage 走广播（客机的 filter 也读得到），标记由 markSkill 自己广播
+        setCount(player, num) {
+            if (!player) return;
+            game.broadcastAll(
+                function (p, value) {
+                    if (!p) return;
+                    if (!p.storage) p.storage = {};
+                    p.storage.shuoye_sp_chanliuzi_chousi = value;
+                },
+                player,
+                num
+            );
+            // 标记只在主机刷新（markSkill 自带广播）；客机跟着广播走，不用本地旧值覆盖
+            if (!game.online) {
+                try {
+                    if (num > 0) player.markSkill("shuoye_sp_chanliuzi_chousi");
+                    else player.unmarkSkill("shuoye_sp_chanliuzi_chousi");
+                } catch (e) {}
+            }
+        },
+        // 变身只做一次：标记同样以广播写，避免两端读到不一样的值
+        setDone(player) {
+            if (!player) return;
+            game.broadcastAll(function (p) {
+                if (!p) return;
+                if (!p.storage) p.storage = {};
+                p.storage.shuoye_sp_chanliuzi_done = true;
+            }, player);
+        },
+        isDone(player) {
+            return !!(player && player.storage && player.storage.shuoye_sp_chanliuzi_done);
+        },
+        // 切换武将牌为【缠流子】：体力与体力上限不动，技能按换将规则替换（不受禁将限制）
+        // 双将时只替换【SP缠流子】那一张（reinitCharacter 会保留另一张及它的技能）
+        async changeToChanliuzi(player) {
+            if (!player || typeof player.changeCharacter != "function") return false;
+            if (typeof player.isIn == "function" && (!player.isIn() || player.isDead())) return false;
+            if (!lib.character || !lib.character.shuoye_chanliuzi) return false;
+            if (player.name1 == "shuoye_chanliuzi" || player.name2 == "shuoye_chanliuzi") return false;
+            let evt;
+            if (player.name1 == "shuoye_sp_chanliuzi" || player.name2 == "shuoye_sp_chanliuzi") {
+                if (typeof player.reinitCharacter == "function") evt = player.reinitCharacter("shuoye_sp_chanliuzi", "shuoye_chanliuzi");
+            }
+            if (!evt) evt = player.changeCharacter(["shuoye_chanliuzi"]);
+            if (evt && typeof evt == "object") {
+                evt.changeGroup = false;
+                await evt;
+            }
+            return true;
+        },
+    };
+}
+
 /** @type { importCharacterConfig['skill'] } */
 const skills = {
     //怒涛沧岚
@@ -29581,6 +29832,211 @@ shuoye_shanxian: {
         },
     },
 //#noname-kit-end skill:shuoye_chanliuzi_buqu
+//#noname-kit-begin skill:shuoye_sp_chanliuzi_shuangjian
+    //【SP缠流子】双剪：游戏开始时复制并装备一张【青釭剑】。
+    // 复制牌自己是 lib.card 里的一条定义（带 shuoye_sp_chanliuzi_jian_guard），
+    // 「取消离开」由牌上的技能负责，换将后只要牌还在装备区就继续生效。
+    shuoye_sp_chanliuzi_shuangjian: {
+        trigger: { global: "phaseBefore", player: "enterGame" },
+        forced: true,
+        filter(event, player) {
+            if (event.name == "phase" && game.phaseNumber != 0) return false;
+            if (typeof player.isIn == "function" && (!player.isIn() || player.isDead())) return false;
+            if (!lib.card || !lib.card.shuoye_sp_chanliuzi_jian) return false;
+            if (typeof player.hasEquipableSlot == "function" && !player.hasEquipableSlot(1)) return false;
+            return !lib.shuoyeSpChan.hasJian(player);
+        },
+        async content(event, trigger, player) {
+            const card = game.createCard2("shuoye_sp_chanliuzi_jian", "spade", 6);
+            if (typeof player.$gain2 == "function") player.$gain2(card, false);
+            if (typeof game.delayx == "function") await game.delayx();
+            await player.equip(card);
+            game.log(player, "复制并装备了", card);
+        },
+    },
+//#noname-kit-end skill:shuoye_sp_chanliuzi_shuangjian
+//#noname-kit-begin skill:shuoye_sp_chanliuzi_chousi
+    //【SP缠流子】抽丝：装备复制【青釭剑】时任意伤害牌都无视防具；
+    // 无视防具造成伤害→摸一张牌并复制其防具；累计7张防具→切换武将牌为【缠流子】。
+    shuoye_sp_chanliuzi_chousi: {
+        group: ["shuoye_sp_chanliuzi_chousi_po", "shuoye_sp_chanliuzi_chousi_hit", "shuoye_sp_chanliuzi_chousi_count"],
+        mark: true,
+        marktext: "防",
+        intro: {
+            content(storage) {
+                const num = Number(storage) || 0;
+                return "已累计获得防具：" + num + "/" + lib.shuoyeSpChan.need + "<br>达到" + lib.shuoyeSpChan.need + "张后切换武将牌为【缠流子】。";
+            },
+            markcount(storage) {
+                return Number(storage) || 0;
+            },
+        },
+        // 【青釭剑】的无视防具靠 unequip / unequip2 两个技能标签实现，这里给所有伤害牌开绿灯
+        ai: {
+            unequip: true,
+            skillTagFilter(player, tag, arg) {
+                if (tag != "unequip") return false;
+                if (!lib.shuoyeSpChan.hasQinggang(player)) return false;
+                const card = arg && arg.card;
+                if (card && get.tag(card, "damage") > 0) return true;
+                const name = (arg && arg.name) || (card && card.name);
+                if (typeof name != "string" || !name) return false;
+                return get.tag({ name: name }, "damage") > 0;
+            },
+        },
+    },
+//#noname-kit-end skill:shuoye_sp_chanliuzi_chousi
+//#noname-kit-begin skill:shuoye_sp_chanliuzi_chousi_po
+    //【SP缠流子】抽丝：装备复制【青釭剑】时，任意伤害牌都按【青釭剑】给目标打上破防标记
+    // （写法同青釭剑 / 闪刃：目标获得 qinggang2，防具技能在本次结算中无效）
+    shuoye_sp_chanliuzi_chousi_po: {
+        charlotte: true,
+        forced: true,
+        silent: true,
+        popup: false,
+        trigger: { player: "useCardToPlayered" },
+        filter(event, player) {
+            if (!event.card || !event.target) return false;
+            if (!lib.skill.qinggang2) return false;
+            // 真实防具牌与「视为装备」的防具都算（getEquip(2) 看不到占位牌，所以走 armorInfo）
+            if (!lib.shuoyeSpChan.armorInfo(event.target)) return false;
+            if (!lib.shuoyeSpChan.hasQinggang(player)) return false;
+            return get.tag(event.card, "damage") > 0;
+        },
+        content(event, trigger, player) {
+            const target = trigger.target;
+            target.addTempSkill("qinggang2");
+            if (!target.storage.qinggang2) target.storage.qinggang2 = [];
+            target.storage.qinggang2.add(trigger.card);
+            target.markSkill("qinggang2");
+        },
+    },
+//#noname-kit-end skill:shuoye_sp_chanliuzi_chousi_po
+//#noname-kit-begin skill:shuoye_sp_chanliuzi_chousi_hit
+    //【SP缠流子】抽丝：无视防具成功并造成伤害后，摸一张牌并复制其防具（复制牌进你的手牌）
+    // 「防具」包括：装备区的真实/虚拟防具牌，以及「视为装备」的防具（见 lib.shuoyeSpChan.armorInfo）
+    shuoye_sp_chanliuzi_chousi_hit: {
+        charlotte: true,
+        forced: true,
+        logTarget: "player",
+        trigger: { source: "damage" },
+        filter(event, player) {
+            if (!event.player) return false;
+            if (!event.card) return false;
+            if (get.tag(event.card, "damage") <= 0) return false;
+            // 目标必须真的（或视为）装备着防具，才有「无视防具」与「复制其防具」可言
+            if (!lib.shuoyeSpChan.armorInfo(event.player)) return false;
+            return lib.shuoyeSpChan.armorIgnored(player, event.player, event.card);
+        },
+        async content(event, trigger, player) {
+            const target = trigger.player;
+            const armor = lib.shuoyeSpChan.armorInfo(target);
+            await player.draw(1);
+            if (!armor || !armor.name) return;
+            // 非牌名的「视为装备」先注册成真防具，才能当牌发出去（注册走 broadcastAll）
+            lib.shuoyeSpChan.ensureVirtualArmor(armor.name);
+            if (!lib.card || !lib.card[armor.name]) return;
+            // 有实体牌就沿用其花色点数；视为装备则用稳定伪随机花色点数（三端一致）
+            let suit = armor.suit;
+            let number = Number(armor.number) || 0;
+            if (!suit || !number) {
+                const roll = lib.shuoyeSpChan.fluxRoll(armor.name, target);
+                if (!suit) suit = roll.suit;
+                if (!number) number = roll.number;
+            }
+            const copy = game.createCard2(armor.name, suit, number);
+            await player.gain(copy, "gain2");
+            game.log(player, "【抽丝】复制了", get.translation(target), "的", copy);
+        },
+    },
+//#noname-kit-end skill:shuoye_sp_chanliuzi_chousi_hit
+//#noname-kit-begin skill:shuoye_sp_chanliuzi_chousi_count
+    //【SP缠流子】抽丝：累计获得7张防具后切换武将牌为【缠流子】（不受禁将限制，只做一次）
+    shuoye_sp_chanliuzi_chousi_count: {
+        charlotte: true,
+        forced: true,
+        silent: true,
+        popup: false,
+        trigger: { player: "gainAfter" },
+        filter(event, player) {
+            if (!event.cards || !event.cards.length) return false;
+            if (lib.shuoyeSpChan.isDone(player)) return false;
+            return event.cards.some(function (card) {
+                return lib.shuoyeSpChan.isArmor(card);
+            });
+        },
+        async content(event, trigger, player) {
+            let num = 0;
+            for (const card of trigger.cards) {
+                if (lib.shuoyeSpChan.isArmor(card)) num++;
+            }
+            if (num <= 0) return;
+            const total = lib.shuoyeSpChan.getCount(player) + num;
+            lib.shuoyeSpChan.setCount(player, total);
+            game.log(player, "【抽丝】累计获得防具", "#y" + total + "/" + lib.shuoyeSpChan.need);
+            if (total < lib.shuoyeSpChan.need) return;
+            if (lib.shuoyeSpChan.isDone(player)) return;
+            if (typeof _status != "undefined" && _status.over) return;
+            if (typeof player.isIn == "function" && (!player.isIn() || player.isDead())) return;
+            // 目标武将不存在时不变身，也不置「已变身」标记，避免白白吃掉机会
+            if (!lib.character || !lib.character.shuoye_chanliuzi) return;
+            lib.shuoyeSpChan.setDone(player);
+            game.log(player, "累计获得7张防具，武将牌切换为", "#g【缠流子】");
+            await lib.shuoyeSpChan.changeToChanliuzi(player);
+        },
+    },
+//#noname-kit-end skill:shuoye_sp_chanliuzi_chousi_count
+//#noname-kit-begin skill:shuoye_sp_chanliuzi_jian_guard
+    //【SP缠流子】双剪：复制【青釭剑】自身的保护（写法同 如意金箍棒）：
+    // 不能离开装备区、不能被其他牌替换、武器栏不能被废除。
+    shuoye_sp_chanliuzi_jian_guard: {
+        equipSkill: true,
+        forced: true,
+        silent: true,
+        popup: false,
+        trigger: { player: ["loseBefore", "disableEquipBefore"] },
+        filter(event, player) {
+            // 阵亡 / 游戏结束后不再拦：否则牌会卡在尸体上不清理
+            if (typeof _status != "undefined" && _status.over) return false;
+            if (typeof player.isDead == "function" && player.isDead()) return false;
+            if (event.name == "disableEquip") {
+                return !!(event.slots && event.slots.includes("equip1"));
+            }
+            if (!event.cards || !event.cards.length) return false;
+            const cards = lib.shuoyeSpChan.jianCards(player);
+            if (!cards.length) return false;
+            return event.cards.some(function (card) {
+                return cards.includes(card);
+            });
+        },
+        async content(event, trigger, player) {
+            if (trigger.name == "lose") {
+                trigger.cards.removeArray(lib.shuoyeSpChan.jianCards(player));
+                game.log(player, "【双剪】取消了复制【青釭剑】离开装备区");
+            } else {
+                while (trigger.slots && trigger.slots.includes("equip1")) {
+                    trigger.slots.remove("equip1");
+                }
+                game.log(player, "【双剪】取消了武器栏的废除");
+            }
+            player.update();
+        },
+        mod: {
+            canBeGained(card, source, player) {
+                if (lib.shuoyeSpChan.jianCards(player).includes(card)) return false;
+            },
+            canBeDiscarded(card, source, player) {
+                if (lib.shuoyeSpChan.jianCards(player).includes(card)) return false;
+            },
+            canBeReplaced(card, player) {
+                if (lib.shuoyeSpChan.jianVCards(player).includes(card)) return false;
+            },
+            cardDiscardable(card, player) {
+                if (lib.shuoyeSpChan.jianCards(player).includes(card)) return false;
+            },
+        },
+    },
+//#noname-kit-end skill:shuoye_sp_chanliuzi_jian_guard
 };
 
 // ===== 【神郭嘉】公共小工具 / 局内表现（蓝色前缀 / 动态立绘） =====
