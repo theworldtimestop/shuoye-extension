@@ -662,6 +662,18 @@ shuoye_weiyan: {
         trashBin: [],
     },
 //#noname-kit-end character:shuoye_sp_nutaocanglan
+//#noname-kit-begin character:shuoye_mou_nutaocanglan
+    shuoye_mou_nutaocanglan: {
+        sex: "female",
+        hp: 3,
+        maxHp: 3,
+        hujia: 0,
+        group: "shu",
+        skills: ["shuoye_mou_luozhu", "shuoye_mou_xieyu", "shuoye_mou_shuiyue", "shuoye_mou_haolu"],
+        img: "extension/朔夜/image/shuoye_mou_nutaocanglan.png",
+        trashBin: [],
+    },
+//#noname-kit-end character:shuoye_mou_nutaocanglan
 //#noname-kit-begin character:shuoye_chanliuzi
     shuoye_chanliuzi: {
         sex: "female",

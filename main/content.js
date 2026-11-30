@@ -551,7 +551,7 @@ export async function content(config, pack) {
     // 评级：SSS -> legend，SS -> epic，S -> rare，A -> junk
     const shuoyeRarity = {
         legend: ["shuoye_u_aoerjiamali", "shuoye_taikongyishitaer", "shuoye_shuoye", "shuoye_zhenshiqiaotelude", "shuoye_yiguyoutai", "shuoye_lixin", "shuoye_shengyuxieyan", "shuoye_nilu", "shuoye_cuige", "shuoye_chanliuzi"],
-        epic: ["shuoye_ifwutiaowu", "shuoye_weiyan", "shuoye_chengjinji", "shuoye_miaoshitiannv", "shuoye_tianqixinghun", "shuoye_xituo", "shuoye_qiaolienide", "shuoye_chongtiansiling", "shuoye_luxi", "shuoye_wuweijuezhe", "shuoye_kongyuanxingzhe", "shuoye_wuxinchan", "shuoye_shenguojia", "shuoye_dilutianfeng", "shuoye_lx_guang", "shuoye_lx_an", "shuoye_richekuanjian", "shuoye_mankanshizhenzi", "shuoye_bojiaoyang", "shuoye_leidianyayi", "shuoye_nuolan", "shuoye_dihuangzhirong"],
+        epic: ["shuoye_ifwutiaowu", "shuoye_weiyan", "shuoye_chengjinji", "shuoye_miaoshitiannv", "shuoye_tianqixinghun", "shuoye_xituo", "shuoye_qiaolienide", "shuoye_chongtiansiling", "shuoye_luxi", "shuoye_wuweijuezhe", "shuoye_kongyuanxingzhe", "shuoye_wuxinchan", "shuoye_shenguojia", "shuoye_dilutianfeng", "shuoye_lx_guang", "shuoye_lx_an", "shuoye_richekuanjian", "shuoye_mankanshizhenzi", "shuoye_bojiaoyang", "shuoye_leidianyayi", "shuoye_nuolan", "shuoye_dihuangzhirong", "shuoye_mou_nutaocanglan"],
         rare: [
             "shuoye_zuguoren", "shuoye_ailisi", "shuoye_feiniaomashi", "shuoye_fengchuanxiangzi",
             "shuoye_nutaocanglan", "shuoye_sp_nutaocanglan", "shuoye_wujishengwu", "shuoye_wutiaowu", "shuoye_xier",
@@ -871,6 +871,55 @@ export async function content(config, pack) {
         installYingCleanup();
         if (lib.arenaReady) {
             lib.arenaReady.push(installYingCleanup);
+        }
+    } catch (e) {}
+
+    // 【水杀】规则技：水属性的【杀】造成伤害时，使用者可将此伤害改为令其回复1点体力。
+    // 写法同原版 icesha_skill（全局规则技 + source: damageBegin3 + trigger.cancel()）。
+    try {
+        const installWaterShaHeal = () => {
+            if (!lib.skill.shuoye_water_sha_heal) {
+                lib.skill.shuoye_water_sha_heal = {
+                    ruleSkill: true,
+                    equipSkill: false,
+                    trigger: { source: "damageBegin3" },
+                    prompt(trigger, player) {
+                        return "水杀：是否将此伤害改为令" + get.translation(trigger.player) + "回复1点体力？";
+                    },
+                    filter(event, player) {
+                        const target = event.player;
+                        return (
+                            !!event.card &&
+                            event.card.name === "sha" &&
+                            event.hasNature("shuoye_water") &&
+                            event.notLink() &&
+                            event.num > 0 &&
+                            !!target &&
+                            target.isIn()
+                        );
+                    },
+                    // AI：目标是友方才选“改为回复”，对敌方则照常造成伤害
+                    check(event, player) {
+                        return get.attitude(player, event.player) > 0;
+                    },
+                    async content(event, trigger, player) {
+                        const target = trigger.player;
+                        trigger.cancel();
+                        player.line(target, "shuoye_water");
+                        if (target.isIn() && target.isDamaged()) {
+                            await target.recover(1);
+                        }
+                        game.log(player, "将【水杀】的伤害改为令", target, "回复1点体力");
+                    },
+                };
+            }
+            if (lib.skill.global && !lib.skill.global.includes("shuoye_water_sha_heal")) {
+                game.addGlobalSkill("shuoye_water_sha_heal");
+            }
+        };
+        installWaterShaHeal();
+        if (lib.arenaReady) {
+            lib.arenaReady.push(installWaterShaHeal);
         }
     } catch (e) {}
 

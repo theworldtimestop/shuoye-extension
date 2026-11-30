@@ -127,6 +127,45 @@ const translates = {
     shuoye_qingtian: "倾天",
     shuoye_qingtian_info: "当你造成伤害后，你可以失去1点护甲，令受到此伤害的角色失去1点体力。",
 //#noname-kit-end translate:shuoye_qingtian
+//#noname-kit-begin translate:shuoye_mou_nutaocanglan
+    shuoye_mou_nutaocanglan: "谋怒涛沧岚",
+//#noname-kit-end translate:shuoye_mou_nutaocanglan
+//#noname-kit-begin translate:shuoye_mou_luozhu
+    shuoye_mou_luozhu: "洛渚",
+    shuoye_mou_luozhu_info:
+        "游戏开始时你将随机八张伤害牌暗置于武将牌上称为[水]。你使用暗置[水]同名牌造成伤害时获得一点护甲明置其中一张。你的攻击距离，出杀数+X（明置水数）",
+//#noname-kit-end translate:shuoye_mou_luozhu
+//#noname-kit-begin translate:shuoye_mou_luozhu_init
+    shuoye_mou_luozhu_init: "洛渚",
+//#noname-kit-end translate:shuoye_mou_luozhu_init
+//#noname-kit-begin translate:shuoye_mou_xieyu
+    shuoye_mou_xieyu: "澥宇",
+    shuoye_mou_xieyu_info:
+        "你可将明置[水]如手牌般使用或打出，然后摸一张牌并暗置一张牌于[水]中（若所有水均已明置则明置）。",
+//#noname-kit-end translate:shuoye_mou_xieyu
+//#noname-kit-begin translate:shuoye_mou_shuiyue
+    shuoye_mou_shuiyue: "水月",
+    shuoye_mou_shuiyue_info:
+        "一名角色受到明置[水]同名牌伤害后将一张牌置于武将牌上称为[泪]。[泪]达到其体力上限后需选择一项①弃置[泪]并交给你一点体力上限②交给你所有[泪]",
+//#noname-kit-end translate:shuoye_mou_shuiyue
+//#noname-kit-begin translate:shuoye_mou_leimark
+    shuoye_mou_leimark: "泪",
+    shuoye_mou_leimark_bg: "泪",
+//#noname-kit-end translate:shuoye_mou_leimark
+//#noname-kit-begin translate:shuoye_mou_haolu
+    shuoye_mou_haolu: "浩露",
+    // 【水杀】用 get.poptip 做成可点词条（渲染时解析，不依赖 lib.card 此时是否已注册）
+    // 【水杀】是 rule 型词条（不是独立牌名），不会自带【】，所以保留原文的 [] 外壳
+    shuoye_mou_haolu_info: `限定技，你可弃置所有明置[水]，对一名角色使用等量次[${get.poptip("shuoye_water_sha")}]`,
+//#noname-kit-end translate:shuoye_mou_haolu
+//#noname-kit-begin translate:shuoye_water_sha_heal
+    shuoye_water_sha_heal: "水杀",
+    shuoye_water_sha_heal_info:
+        "水属性的【杀】造成伤害时，你可以将此伤害改为令受到伤害的角色回复1点体力。",
+//#noname-kit-end translate:shuoye_water_sha_heal
+//#noname-kit-begin translate:shuoye_mou_luozhu_bg
+    shuoye_mou_luozhu_bg: "水",
+//#noname-kit-end translate:shuoye_mou_luozhu_bg
 //#noname-kit-begin translate:shuoye_huoguang
     shuoye_huoguang: "霍光",
 //#noname-kit-end translate:shuoye_huoguang

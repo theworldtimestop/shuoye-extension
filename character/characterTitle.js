@@ -9,6 +9,7 @@ const characterTitles = {
 	shuoye_lx_an: '<span class="shj-title-dark">暗</span>',
 	shuoye_nutaocanglan: "水王",
 	shuoye_sp_nutaocanglan: "假日水王",
+	shuoye_mou_nutaocanglan: "春节水王",
 	shuoye_weiyue: "穹明",
 	shuoye_wujishengwu: "极",
 	shuoye_zuguoren: "渴爱",

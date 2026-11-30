@@ -93,6 +93,15 @@ game.import("character", function () {
     if (lib.shuoyeIf && lib.shuoyeIf.qumoshi()) {
         shuoye.translate["shuoye_huanyu_info"] = "你对一名角色使用牌时随机弃置其一张与此牌花色相同的牌。";
     }
+    // 【阳间模式】洛渚：该模式下取消「获得一点护甲」（判定见 skill.js 的 shuoye_mou_luozhu）。
+    // 与【帝皇之戎】的【无敌】同款：这里只存原描述并给个初始值（让选将阶段的描述也是对的），
+    // 真正生效的值由房主广播的 _status.shuoyeQumoshi 决定（见 lib.shuoyeIf.setQumoshi → refreshLuozhuInfo）。
+    if (!lib.shuoyeMouLuozhuInfoBase) {
+        lib.shuoyeMouLuozhuInfoBase = shuoye.translate["shuoye_mou_luozhu_info"];
+    }
+    if (lib.shuoyeIf && lib.shuoyeIf.qumoshi() && lib.shuoyeMou) {
+        shuoye.translate["shuoye_mou_luozhu_info"] = lib.shuoyeMou.LUOZHU_INFO_QUMOSHI;
+    }
     // 【阳间模式】星火：该模式下取消「受到你的伤害+1」（判定见 skill.js 的 shuoye_xinghuo）。
     // 与【无量空处】/【维特鲁姆】一致：这里只存原描述并给个初始值，真正生效的值由房主广播的
     // _status.shuoyeQumoshi 决定（见 lib.shuoyeIf.setQumoshi → refreshXinghuoInfo）。

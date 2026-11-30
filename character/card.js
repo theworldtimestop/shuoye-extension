@@ -1,5 +1,47 @@
 import { lib, game, ui, get, ai, _status } from "noname"
 
+// ===== 【水杀】= 水属性的【杀】=====
+// 和原版的火杀/雷杀/冰杀同一种做法：牌名仍是 “sha”，只多一个属性。
+// 注册成功后在任何地方它都显示为「水杀」（Card.$init: lib.translate["nature_"+nature] + "杀"），
+// 且因为 name 仍是 sha，所有“是否为杀”的判定（仁王盾、八卦阵、藤甲、出杀次数等）天然生效。
+if (lib.nature && !lib.nature.has("shuoye_water")) {
+    try {
+        // 官方入口：会写 lib.translate["nature_shuoye_water"]，并经 hook 写入 linked / order / 颜色
+        // background = 卡面图：直接复用原版就有的水属性牌面 image/card/shuiyanqijunx.png（怒焰三国给水属性杀也是这么用的）
+        game.addNature("shuoye_water", "水", {
+            linked: true,
+            order: 25,
+            color: "#3f9ec2",
+            lineColor: [63, 158, 194],
+            background: "image/card/shuiyanqijunx.png",
+        });
+    } catch (e) {}
+    // 兜底：若 hook 未生效，则手动补全必需项，否则卡牌上的属性会被 lib.nature 过滤掉
+    if (!lib.nature.has("shuoye_water")) {
+        lib.nature.set("shuoye_water", 25);
+    }
+    lib.translate["nature_shuoye_water"] = lib.translate["nature_shuoye_water"] || "水";
+    if (Array.isArray(lib.linked) && !lib.linked.includes("shuoye_water")) {
+        lib.linked.push("shuoye_water");
+    }
+    if (lib.natureBg && !lib.natureBg.has("shuoye_water")) {
+        lib.natureBg.set("shuoye_water", "image/card/shuiyanqijunx.png");
+    }
+    if (lib.card.sha && Array.isArray(lib.card.sha.nature) && !lib.card.sha.nature.includes("shuoye_water")) {
+        lib.card.sha.nature.push("shuoye_water");
+    }
+}
+
+// 【水杀】的可点名词条（它没有独立牌名，所以用 rule 词条而不是 card 词条）
+try {
+    lib.poptip.add({
+        type: "rule",
+        id: "shuoye_water_sha",
+        name: "水杀",
+        info: "造成水属性伤害，可改为令受伤者恢复一点体力。",
+    });
+} catch (e) {}
+
 const cards = {
 //#noname-kit-begin card:shuoye_xiaotiqin
     shuoye_xiaotiqin: {

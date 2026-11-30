@@ -1211,6 +1211,9 @@ if (!lib.shuoyeIf) {
                     if (lib.shuoyeIf && typeof lib.shuoyeIf.refreshQumoshiInfo === "function") {
                         lib.shuoyeIf.refreshQumoshiInfo();
                     }
+                    if (lib.shuoyeMou && typeof lib.shuoyeMou.refreshLuozhuInfo === "function") {
+                        lib.shuoyeMou.refreshLuozhuInfo();
+                    }
                 } catch (e) {}
             }, value);
         },
@@ -3259,6 +3262,139 @@ if (!lib.shuoyeSpChan) {
     };
 }
 
+// ===== 【谋怒涛沧岚】公共入口 =====
+// filter / content / mod / intro 会随事件或界面在客机本地执行，所以统一挂在全局 lib.shuoyeMou 上，
+// 回调里只依赖全局 lib/game/get/_status，不引用模块闭包变量（否则客机上是 undefined）。
+// - 暗置【水】：真实置于武将牌上（扩展区 "x"），牌面只对本人可见；
+// - 明置【水】：挪到手牌区带光效的特殊区（"s"），这是引擎原生「如手牌般使用或打出」机制（同【星】【木牛流马】），
+//   不计入手牌数、不占手牌上限，但可被使用/打出/弃置/获得。
+if (!lib.shuoyeMou) {
+    lib.shuoyeMou = {
+        tag: "shuoye_mou_luozhu",
+        leiTag: "shuoye_mou_leimark",
+        // 【阳间模式】洛渚的两种描述（阳间模式取消「获得一点护甲」）；
+        // 写法同【帝皇之戎】的【无敌】：内容存常量，由 lib.shuoyeIf.setQumoshi 广播后刷新
+        LUOZHU_INFO:
+            "游戏开始时你将随机八张伤害牌暗置于武将牌上称为[水]。你使用暗置[水]同名牌造成伤害时获得一点护甲明置其中一张。你的攻击距离，出杀数+X（明置水数）",
+        LUOZHU_INFO_QUMOSHI:
+            "游戏开始时你将随机八张伤害牌暗置于武将牌上称为[水]。你使用暗置[水]同名牌造成伤害时明置其中一张。你的攻击距离，出杀数+X（明置水数）",
+        // 按阳间模式刷新【洛渚】的描述
+        // target 传对象时写进该对象（注册前改 pack 的 translate），不传时写 lib.translate（局内广播后三端刷新）
+        refreshLuozhuInfo(target) {
+            try {
+                const base = typeof lib.shuoyeMouLuozhuInfoBase == "string" ? lib.shuoyeMouLuozhuInfoBase : lib.shuoyeMou.LUOZHU_INFO;
+                const qumoshi = !!(lib.shuoyeIf && typeof lib.shuoyeIf.qumoshi == "function" && lib.shuoyeIf.qumoshi());
+                (target || lib.translate)["shuoye_mou_luozhu_info"] = qumoshi ? lib.shuoyeMou.LUOZHU_INFO_QUMOSHI : base;
+            } catch (e) {}
+        },
+        ming(player) {
+            if (!player) {
+                return [];
+            }
+            return player.getCards("s", function (card) {
+                return card.hasGaintag("shuoye_mou_luozhu");
+            });
+        },
+        an(player) {
+            if (!player) {
+                return [];
+            }
+            return player.getCards("x", function (card) {
+                return card.hasGaintag("shuoye_mou_luozhu");
+            });
+        },
+        mingNum(player) {
+            if (!player) {
+                return 0;
+            }
+            return player.countCards("s", function (card) {
+                return card.hasGaintag("shuoye_mou_luozhu");
+            });
+        },
+        mingNames(player) {
+            const list = [];
+            const cards = lib.shuoyeMou.ming(player);
+            for (let i = 0; i < cards.length; i++) {
+                const name = get.name(cards[i]);
+                if (name && list.indexOf(name) < 0) {
+                    list.push(name);
+                }
+            }
+            return list;
+        },
+        // 暗置牌面只对牌主本人可见：各端本地给牌加 infohidden，不改变任何结算状态
+        hide(player, cards) {
+            if (!player || !cards || !cards.length) {
+                return;
+            }
+            try {
+                game.broadcastAll(
+                    function (target, list) {
+                        if (!target || target == game.me || !list) {
+                            return;
+                        }
+                        for (var i = 0; i < list.length; i++) {
+                            if (list[i] && list[i].classList) {
+                                list[i].classList.add("infohidden");
+                            }
+                        }
+                    },
+                    player,
+                    cards
+                );
+            } catch (e) {}
+        },
+        show(cards) {
+            if (!cards || !cards.length) {
+                return;
+            }
+            try {
+                game.broadcastAll(function (list) {
+                    if (!list) {
+                        return;
+                    }
+                    for (var i = 0; i < list.length; i++) {
+                        if (list[i] && list[i].classList) {
+                            list[i].classList.remove("infohidden");
+                        }
+                    }
+                }, cards);
+            } catch (e) {}
+        },
+        // 把牌放入【水】：visible=true 明置放入（手牌区特殊区），否则暗置放入（武将牌上）
+        async put(player, cards, visible) {
+            if (!player || !cards || !cards.length) {
+                return;
+            }
+            const list = cards.slice(0);
+            if (visible) {
+                lib.shuoyeMou.show(list);
+                await player.loseToSpecial(list, "shuoye_mou_luozhu");
+            } else {
+                await player.addToExpansion({
+                    cards: list,
+                    source: player,
+                    animate: "gain2",
+                    gaintag: ["shuoye_mou_luozhu"],
+                    log: false,
+                });
+                lib.shuoyeMou.hide(player, list);
+            }
+            player.markSkill("shuoye_mou_luozhu");
+        },
+        // 把暗置【水】明置
+        async reveal(player, cards) {
+            if (!player || !cards || !cards.length) {
+                return;
+            }
+            const list = cards.slice(0);
+            lib.shuoyeMou.show(list);
+            await player.loseToSpecial(list, "shuoye_mou_luozhu");
+            player.markSkill("shuoye_mou_luozhu");
+        },
+    };
+}
+
 /** @type { importCharacterConfig['skill'] } */
 const skills = {
     //怒涛沧岚
@@ -3362,6 +3498,454 @@ const skills = {
         },
     },
 //#noname-kit-end skill:shuoye_qingtian
+    //谋怒涛沧岚
+//#noname-kit-begin skill:shuoye_mou_luozhu
+    shuoye_mou_luozhu: {
+        forced: true,
+        mark: true,
+        marktext: "水",
+        intro: {
+            name: "水",
+            mark(dialog, storage, player) {
+                const ming = player.getCards("s", function (card) {
+                    return card.hasGaintag("shuoye_mou_luozhu");
+                });
+                if (ming.length) {
+                    dialog.addAuto(ming);
+                }
+                if (player == game.me) {
+                    const an = player.getCards("x", function (card) {
+                        return card.hasGaintag("shuoye_mou_luozhu");
+                    });
+                    if (an.length) {
+                        dialog.addAuto(an);
+                    }
+                }
+            },
+            markcount(storage, player) {
+                return (
+                    player.countCards("s", function (card) {
+                        return card.hasGaintag("shuoye_mou_luozhu");
+                    }) +
+                    player.countCards("x", function (card) {
+                        return card.hasGaintag("shuoye_mou_luozhu");
+                    })
+                );
+            },
+        },
+        group: ["shuoye_mou_luozhu_init"],
+        mod: {
+            attackRange(player, num) {
+                return num + lib.shuoyeMou.mingNum(player);
+            },
+            cardUsable(card, player, num) {
+                if (card && card.name == "sha") {
+                    return num + lib.shuoyeMou.mingNum(player);
+                }
+            },
+        },
+        trigger: {
+            source: "damageEnd",
+        },
+        filter(event, player) {
+            if (!event.num || event.num <= 0) {
+                return false;
+            }
+            const an = player.getCards("x", function (card) {
+                return card.hasGaintag("shuoye_mou_luozhu");
+            });
+            if (!an.length) {
+                return false;
+            }
+            const use = event.getParent("useCard", true);
+            if (!use || use.player !== player || !use.card) {
+                return false;
+            }
+            const name = get.name(use.card);
+            if (!name) {
+                return false;
+            }
+            return an.some(function (card) {
+                return get.name(card) === name;
+            });
+        },
+        async content(event, trigger, player) {
+            // 【阳间模式】不获得护甲，只明置【水】（判定写法同【帝皇之戎】的【无敌】）
+            const qumoshi = !!(lib.shuoyeIf && typeof lib.shuoyeIf.qumoshi == "function" && lib.shuoyeIf.qumoshi());
+            if (qumoshi) {
+                game.log(player, "发动了", "#g【洛渚】");
+            } else {
+                await player.changeHujia(1);
+                game.log(player, "发动了", "#g【洛渚】", "，获得了1点护甲");
+            }
+            const an = player.getCards("x", function (card) {
+                return card.hasGaintag("shuoye_mou_luozhu");
+            });
+            if (!an.length) {
+                return;
+            }
+            let cards = [an[0]];
+            if (an.length > 1) {
+                const result = await player
+                    .chooseButton(["洛渚：将一张暗置的【水】明置", an], true)
+                    .set("ai", function () {
+                        return 1 + Math.random();
+                    })
+                    .forResult();
+                if (result.bool && result.links && result.links.length) {
+                    cards = [result.links[0]];
+                }
+            }
+            await lib.shuoyeMou.reveal(player, cards);
+            game.log(player, "明置了", cards, "（称为【水】）");
+        },
+    },
+//#noname-kit-end skill:shuoye_mou_luozhu
+//#noname-kit-begin skill:shuoye_mou_luozhu_init
+    shuoye_mou_luozhu_init: {
+        charlotte: true,
+        sub: true,
+        forced: true,
+        popup: false,
+        silent: true,
+        trigger: {
+            global: "phaseBefore",
+            player: "enterGame",
+        },
+        filter(event, player) {
+            if (event.name == "phase" && game.phaseNumber != 0) {
+                return false;
+            }
+            // 已经有【水】（暗置或明置）就不重复布置
+            if (
+                player.countCards("x", function (card) {
+                    return card.hasGaintag("shuoye_mou_luozhu");
+                }) +
+                    player.countCards("s", function (card) {
+                        return card.hasGaintag("shuoye_mou_luozhu");
+                    }) >
+                0
+            ) {
+                return false;
+            }
+            return true;
+        },
+        async content(event, trigger, player) {
+            // 从牌堆里均匀随机取八张伤害牌（随机由主机结算，客机不参与）
+            const pool = [];
+            const nodes = ui.cardPile ? ui.cardPile.childNodes : [];
+            for (let i = 0; i < nodes.length; i++) {
+                const card = nodes[i];
+                if (!card || card.classList.contains("removing")) {
+                    continue;
+                }
+                if (get.tag(card, "damage") > 0) {
+                    pool.push(card);
+                }
+            }
+            const cards = [];
+            while (cards.length < 8 && pool.length) {
+                cards.push(pool.splice(get.rand(0, pool.length - 1), 1)[0]);
+            }
+            if (!cards.length) {
+                return;
+            }
+            await lib.shuoyeMou.put(player, cards, false);
+            game.log(player, "将" + get.cnNumber(cards.length) + "张伤害牌暗置于武将牌上，称为【水】");
+        },
+    },
+//#noname-kit-end skill:shuoye_mou_luozhu_init
+//#noname-kit-begin skill:shuoye_mou_xieyu
+    shuoye_mou_xieyu: {
+        forced: true,
+        trigger: {
+            player: "loseAfter",
+        },
+        filter(event, player) {
+            if (!event.ss || !event.ss.length) {
+                return false;
+            }
+            const map = event.gaintag_map;
+            if (!map) {
+                return false;
+            }
+            let bool = false;
+            for (let i = 0; i < event.ss.length; i++) {
+                const tags = map[event.ss[i].cardid];
+                if (tags && tags.indexOf("shuoye_mou_luozhu") >= 0) {
+                    bool = true;
+                    break;
+                }
+            }
+            if (!bool) {
+                return false;
+            }
+            // getParent 找不到时会返回空对象（真值），必须传 forced=true 才能拿到 undefined
+            const use = event.getParent("useCard", true) || event.getParent("respond", true);
+            if (!use || use.player !== player) {
+                return false;
+            }
+            return true;
+        },
+        async content(event, trigger, player) {
+            const use = trigger.getParent("useCard", true) || trigger.getParent("respond", true);
+            if (use) {
+                use._shuoyeMouShui = true;
+            }
+            game.log(player, "发动了", "#g【澥宇】");
+            await player.draw();
+            if (!player.isAlive() || player.isOut()) {
+                return;
+            }
+            if (!player.countCards("h")) {
+                return;
+            }
+            const visible = lib.shuoyeMou.an(player).length === 0;
+            const result = await player
+                .chooseCard({
+                    prompt: "澥宇：将一张手牌" + (visible ? "明置" : "暗置") + "放入【水】中",
+                    position: "h",
+                    selectCard: 1,
+                    forced: true,
+                    ai(card) {
+                        return 8 - get.value(card, get.event().player);
+                    },
+                })
+                .forResult();
+            if (!result.bool || !result.cards || !result.cards.length) {
+                return;
+            }
+            const cards = result.cards.slice(0);
+            await lib.shuoyeMou.put(player, cards, visible);
+            if (visible) {
+                game.log(player, "将", cards, "明置放入了【水】中");
+            } else {
+                game.log(player, "将一张手牌暗置放入了【水】中");
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_mou_xieyu
+//#noname-kit-begin skill:shuoye_mou_shuiyue
+    shuoye_mou_shuiyue: {
+        // 造成伤害后与【洛渚】同为 damageEnd：用更高优先级固定“先水月、后洛渚”——
+        // 水月先按“伤害发生时的明置[水]同名牌”判定，洛渚之后再明置/加护甲，
+        // 这样洛渚刚明置的牌不会倒过来让水月额外触发；两者优先级不同也不会弹“选择下一个触发的技能”。
+        priority: 10,
+        forced: true,
+        trigger: {
+            global: "damageEnd",
+        },
+        filter(event, player) {
+            if (!event.num || event.num <= 0) {
+                return false;
+            }
+            const target = event.player;
+            if (!target || !target.isIn()) {
+                return false;
+            }
+            const use = event.getParent("useCard", true);
+            if (use && use._shuoyeMouShui) {
+                return true;
+            }
+            let name = "";
+            if (use && use.card) {
+                name = get.name(use.card);
+            } else if (event.card) {
+                name = get.name(event.card);
+            }
+            if (!name) {
+                return false;
+            }
+            return lib.shuoyeMou.mingNames(player).indexOf(name) >= 0;
+        },
+        async content(event, trigger, player) {
+            const target = trigger.player;
+            if (!target || !target.isIn()) {
+                return;
+            }
+            game.log(player, "发动了", "#g【水月】");
+            if (!target.countCards("he")) {
+                game.log(target, "没有牌可以置于武将牌上，【水月】未能置入【泪】");
+                return;
+            }
+            const result = await target
+                .chooseCard({
+                    prompt: "水月：将你的一张牌置于你的武将牌上，称为【泪】",
+                    position: "he",
+                    selectCard: 1,
+                    forced: true,
+                    ai(card) {
+                        return 6 - get.value(card, get.event().player);
+                    },
+                })
+                .forResult();
+            if (!result.bool || !result.cards || !result.cards.length) {
+                return;
+            }
+            await target.addToExpansion({
+                cards: result.cards.slice(0),
+                source: target,
+                animate: "gain2",
+                gaintag: ["shuoye_mou_leimark"],
+                log: false,
+            });
+            target.markSkill("shuoye_mou_leimark");
+            game.log(target, "将", result.cards, "置于武将牌上，称为【泪】");
+            if (!target.isIn()) {
+                return;
+            }
+            const num = target.countCards("x", function (card) {
+                return card.hasGaintag("shuoye_mou_leimark");
+            });
+            if (num < target.maxHp) {
+                return;
+            }
+            const result2 = await target
+                .chooseControl(["①弃置所有【泪】，其体力上限-1，你体力上限+1", "②将所有【泪】交给" + get.translation(player)])
+                .set("prompt", "水月：【泪】数已达到你的体力上限，须选择一项")
+                .set("sourcex", player)
+                .set("ai", function (trigger2, player2) {
+                    const source = get.event().sourcex;
+                    if (!source || !source.isIn()) {
+                        return 1;
+                    }
+                    const cards = player2.getCards("x", function (card) {
+                        return card.hasGaintag("shuoye_mou_leimark");
+                    });
+                    if (get.attitude(player2, source) >= 0) {
+                        return 1;
+                    }
+                    let value = 0;
+                    for (let i = 0; i < cards.length; i++) {
+                        value += get.value(cards[i], player2);
+                    }
+                    if (cards.length >= 3 && value >= 6 && player2.maxHp > 2) {
+                        return 0;
+                    }
+                    return 1;
+                })
+                .forResult();
+            if (!result2 || typeof result2.index != "number") {
+                return;
+            }
+            const leicards = target.getCards("x", function (card) {
+                return card.hasGaintag("shuoye_mou_leimark");
+            });
+            if (result2.index === 0) {
+                if (leicards.length) {
+                    await target.loseToDiscardpile(leicards);
+                }
+                target.unmarkSkill("shuoye_mou_leimark");
+                if (target.isIn()) {
+                    await target.loseMaxHp(1);
+                }
+                if (player.isAlive() && player.isIn()) {
+                    await player.gainMaxHp(1);
+                }
+            } else {
+                if (leicards.length) {
+                    await player.gain(leicards, target, "giveAuto");
+                    game.log(target, "将所有【泪】交给了", player);
+                }
+                target.unmarkSkill("shuoye_mou_leimark");
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_mou_shuiyue
+//#noname-kit-begin skill:shuoye_mou_leimark
+    shuoye_mou_leimark: {
+        charlotte: true,
+        sub: true,
+        marktext: "泪",
+        intro: {
+            name: "泪",
+            mark(dialog, storage, player) {
+                const cards = player.getCards("x", function (card) {
+                    return card.hasGaintag("shuoye_mou_leimark");
+                });
+                if (cards.length) {
+                    dialog.addAuto(cards);
+                }
+            },
+            markcount(storage, player) {
+                return player.countCards("x", function (card) {
+                    return card.hasGaintag("shuoye_mou_leimark");
+                });
+            },
+        },
+    },
+//#noname-kit-end skill:shuoye_mou_leimark
+//#noname-kit-begin skill:shuoye_mou_haolu
+    shuoye_mou_haolu: {
+        enable: "phaseUse",
+        limited: true,
+        skillAnimation: true,
+        animationColor: "water",
+        filterCard: function () {
+            return false;
+        },
+        selectCard: -1,
+        selectTarget: 1,
+        filter(event, player) {
+            if (
+                player.countCards("s", function (card) {
+                    return card.hasGaintag("shuoye_mou_luozhu");
+                }) <= 0
+            ) {
+                return false;
+            }
+            return game.hasPlayer(function (current) {
+                return current != player;
+            });
+        },
+        filterTarget(card, player, target) {
+            return player != target;
+        },
+        async content(event, trigger, player) {
+            player.awakenSkill("shuoye_mou_haolu");
+            const target = event.target || (event.targets && event.targets[0]);
+            const cards = player.getCards("s", function (card) {
+                return card.hasGaintag("shuoye_mou_luozhu");
+            });
+            const num = cards.length;
+            if (!num) {
+                return;
+            }
+            game.log(player, "发动了", "#g【浩露】", "，弃置了所有明置【水】");
+            await player.loseToDiscardpile(cards);
+            for (let i = 0; i < num; i++) {
+                if (!player.isAlive() || !player.isIn()) {
+                    return;
+                }
+                if (!target || !target.isIn()) {
+                    return;
+                }
+                // 【水杀】= 带“水”属性的【杀】（牌名仍是 sha），随机花色点数，createCard 带 vanish 不污染牌堆
+                const card = game.createCard("sha", lib.suit.randomGet(), Math.ceil(Math.random() * 13), "shuoye_water");
+                await player.useCard(card, [target], false);
+            }
+        },
+        ai: {
+            order: 4,
+            result: {
+                target(player, target) {
+                    const num = player.countCards("s", function (card) {
+                        return card.hasGaintag("shuoye_mou_luozhu");
+                    });
+                    if (!num) {
+                        return 0;
+                    }
+                    const effect = get.effect(target, { name: "sha" }, player, player);
+                    if (effect >= 0) {
+                        return 0;
+                    }
+                    return effect * Math.min(num, 2);
+                },
+            },
+            expose: 0.2,
+        },
+    },
+//#noname-kit-end skill:shuoye_mou_haolu
     //霍光
 //#noname-kit-begin skill:shuoyekuangren
     shuoyekuangren: {
