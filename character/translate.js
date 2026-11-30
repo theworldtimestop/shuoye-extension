@@ -1648,8 +1648,12 @@ shuoye_kuanggu: "狂骨",
 //#noname-kit-end translate:shuoye_sp_chanliuzi_shuangjian
 //#noname-kit-begin translate:shuoye_sp_chanliuzi_chousi
     shuoye_sp_chanliuzi_chousi: "抽丝",
-    shuoye_sp_chanliuzi_chousi_info: "你的伤害牌均可触发【青釭剑】。你无视防具成功并造成伤害时摸一张牌并复制其防具。你累计获得过7张防具后切换武将牌为【缠流子】",
+    shuoye_sp_chanliuzi_chousi_info: "你的伤害牌均可触发【青釭剑】。你无视防具成功并造成伤害时摸一张牌并复制其防具。你累计获得过5张防具后切换武将牌为【缠流子】",
 //#noname-kit-end translate:shuoye_sp_chanliuzi_chousi
+//#noname-kit-begin translate:shuoye_sp_chanliuzi_qixue
+    shuoye_sp_chanliuzi_qixue: "气血",
+    shuoye_sp_chanliuzi_qixue_info: "出牌阶段限一次，你可以将一张牌当做任意同类型伤害牌对单目标无任何限制使用，此牌未造成伤害你失去一点体力，否则你恢复一点体力。",
+//#noname-kit-end translate:shuoye_sp_chanliuzi_qixue
 //#noname-kit-begin translate:shuoye_huizuo
     shuoye_huizuo: "慧佐",
     shuoye_huizuo_info: "锁定技，你非因此法使用伤害牌时选择：①受到一点无来源伤害令此牌不可被响应②失去一点体力上限，结算后视为对其中一个目标使用一张无任何限制任意基本或普通锦囊牌。",

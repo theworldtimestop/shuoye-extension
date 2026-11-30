@@ -690,7 +690,7 @@ shuoye_weiyan: {
         hp: 3,
         maxHp: 3,
         group: "shu",
-        skills: ["shuoye_sp_chanliuzi_shuangjian", "shuoye_sp_chanliuzi_chousi"],
+        skills: ["shuoye_sp_chanliuzi_shuangjian", "shuoye_sp_chanliuzi_chousi", "shuoye_sp_chanliuzi_qixue"],
         img: "extension/朔夜/image/shuoye_sp_chanliuzi.jpg",
         trashBin: [],
     },

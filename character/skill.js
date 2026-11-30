@@ -3017,7 +3017,7 @@ lib.shuoyeChan.decorateAll = function (translate) {
 if (!lib.shuoyeSpChan) {
     lib.shuoyeSpChan = {
         // 变身需要的防具张数
-        need: 7,
+        need: 5,
         // 装备区里有没有那把复制的【青釭剑】
         hasJian(player) {
             try {
@@ -3198,6 +3198,32 @@ if (!lib.shuoyeSpChan) {
             for (let i = 0; i < str.length; i++) seed = (seed * 31 + str.charCodeAt(i)) % 1000003;
             const suits = ["spade", "heart", "club", "diamond"];
             return { suit: suits[seed % suits.length], number: 1 + (seed % 13) };
+        },
+        // 【气血】某张大类型的牌能转化成的伤害牌列表（[type, "", name, nature]）
+        qixueList(payType) {
+            try {
+                if (!get.inpileVCardList) return [];
+                return get.inpileVCardList(function (info) {
+                    if (!info) return false;
+                    if (info[0] !== payType) return false;
+                    return get.tag({ name: info[2], nature: info[3] }, "damage") > 0;
+                });
+            } catch (e) {
+                return [];
+            }
+        },
+        // 【气血】手牌里还有能转化的牌吗（技能可用性 / AI 用）
+        qixueCanUse(player) {
+            try {
+                if (!player || typeof player.getCards != "function") return false;
+                const hs = player.getCards("h");
+                for (let i = 0; i < hs.length; i++) {
+                    const type = get.type(hs[i]);
+                    if (type != "basic" && type != "trick") continue;
+                    if (lib.shuoyeSpChan.qixueList(type).length) return true;
+                }
+            } catch (e) {}
+            return false;
         },
         // 防具牌（装备牌·防具）
         isArmor(card) {
@@ -12101,24 +12127,30 @@ shuoye_weituan: {
                 if (!['basic', 'trick'].includes(type)) continue;
                 if (player.getStorage('shuoye_lianjin_used').includes(i)) continue;
                 if (get.cardNameLength(i) != player.storage.shuoye_kuanghuan) continue;
-                if (event.filterCard({ name: i }, player, event)) return true;
+                if (event.filterCard({ name: i, storage: { shuoye_lianjin: true } }, player, event)) return true;
             }
             return false;
+        },
+        // 「无次数限制」：转化牌带 shuoye_lianjin 标记，绕过杀/酒等牌的使用次数上限
+        mod: {
+            cardUsable(card, player, num) {
+                if (card && card.storage && card.storage.shuoye_lianjin) return Infinity;
+            },
         },
         chooseButton: {
             dialog: function (event, player) {
                 var list = [];
                 for (var i = 0; i < lib.inpile.length; i++) {
                     var name = lib.inpile[i];
-                    if (get.type2(name) == 'trick' && event.filterCard({ name: name }, player, event)) list.push(['锦囊', '', name]);
-                    else if (get.type(name) == 'basic' && event.filterCard({ name: name }, player, event)) list.push(['基本', '', name]);
+                    if (get.type2(name) == 'trick' && event.filterCard({ name: name, storage: { shuoye_lianjin: true } }, player, event)) list.push(['锦囊', '', name]);
+                    else if (get.type(name) == 'basic' && event.filterCard({ name: name, storage: { shuoye_lianjin: true } }, player, event)) list.push(['基本', '', name]);
                 }
                 return ui.create.dialog('炼金', [list, 'vcard']);
             },
             filter: function (button, player) {
                 if (player.getStorage('shuoye_lianjin_used').includes(button.link[2])) return false;
                 if (get.cardNameLength(button.link[2]) != player.storage.shuoye_kuanghuan) return false;
-                return _status.event.getParent().filterCard({ name: button.link[2] }, player, _status.event.getParent());
+                return _status.event.getParent().filterCard({ name: button.link[2], storage: { shuoye_lianjin: true } }, player, _status.event.getParent());
             },
             check: function (button) {
                 if (_status.event.getParent().type != 'phase') return 1;
@@ -12138,7 +12170,7 @@ shuoye_weituan: {
                         return 8 - get.value(card);
                     },
                     position: 'hse',
-                    viewAs: { name: links[0][2], nature: links[0][3] },
+                    viewAs: { name: links[0][2], nature: links[0][3], storage: { shuoye_lianjin: true } },
                     onuse: function () {
                         _status.event.addCount = false;
                     },
@@ -30457,7 +30489,7 @@ shuoye_shanxian: {
 //#noname-kit-end skill:shuoye_sp_chanliuzi_shuangjian
 //#noname-kit-begin skill:shuoye_sp_chanliuzi_chousi
     //【SP缠流子】抽丝：装备复制【青釭剑】时任意伤害牌都无视防具；
-    // 无视防具造成伤害→摸一张牌并复制其防具；累计7张防具→切换武将牌为【缠流子】。
+    // 无视防具造成伤害→摸一张牌并复制其防具；累计5张防具→切换武将牌为【缠流子】。
     shuoye_sp_chanliuzi_chousi: {
         group: ["shuoye_sp_chanliuzi_chousi_po", "shuoye_sp_chanliuzi_chousi_hit", "shuoye_sp_chanliuzi_chousi_count"],
         mark: true,
@@ -30551,7 +30583,7 @@ shuoye_shanxian: {
     },
 //#noname-kit-end skill:shuoye_sp_chanliuzi_chousi_hit
 //#noname-kit-begin skill:shuoye_sp_chanliuzi_chousi_count
-    //【SP缠流子】抽丝：累计获得7张防具后切换武将牌为【缠流子】（不受禁将限制，只做一次）
+    //【SP缠流子】抽丝：累计获得5张防具后切换武将牌为【缠流子】（不受禁将限制，只做一次）
     shuoye_sp_chanliuzi_chousi_count: {
         charlotte: true,
         forced: true,
@@ -30581,7 +30613,7 @@ shuoye_shanxian: {
             // 目标武将不存在时不变身，也不置「已变身」标记，避免白白吃掉机会
             if (!lib.character || !lib.character.shuoye_chanliuzi) return;
             lib.shuoyeSpChan.setDone(player);
-            game.log(player, "累计获得7张防具，武将牌切换为", "#g【缠流子】");
+            game.log(player, "累计获得" + lib.shuoyeSpChan.need + "张防具，武将牌切换为", "#g【缠流子】");
             await lib.shuoyeSpChan.changeToChanliuzi(player);
         },
     },
@@ -30637,6 +30669,107 @@ shuoye_shanxian: {
         },
     },
 //#noname-kit-end skill:shuoye_sp_chanliuzi_jian_guard
+//#noname-kit-begin skill:shuoye_sp_chanliuzi_qixue
+    //【SP缠流子】气血：出牌阶段限一次，将一张手牌当做同大类型的任意伤害牌，
+    // 对一名角色无距离、不计次数地使用；此牌未造成伤害则失去1点体力，否则回复1点体力。
+    shuoye_sp_chanliuzi_qixue: {
+        enable: "phaseUse",
+        usable: 1,
+        filter(event, player) {
+            if (typeof player.countCards != "function" || !player.countCards("h")) return false;
+            if (!lib.shuoyeSpChan.qixueCanUse(player)) return false;
+            return game.hasPlayer(function (current) {
+                return current !== player && current.isAlive() && current.isIn();
+            });
+        },
+        // 这一张转化牌视为无距离、无次数限制（只对带标记的牌生效）
+        mod: {
+            targetInRange(card, player, target) {
+                if (card && card.storage && card.storage.shuoye_sp_chanliuzi_qixue) return true;
+            },
+            cardUsable(card, player, num) {
+                if (card && card.storage && card.storage.shuoye_sp_chanliuzi_qixue) return Infinity;
+            },
+        },
+        async content(event, trigger, player) {
+            // ① 选一张手牌（必须是能转化成伤害牌的大类型）
+            const cardResult = await player
+                .chooseCard("h", 1, false, "气血：选择一张牌")
+                .set("filterCard", function (card) {
+                    const type = get.type(card);
+                    if (type != "basic" && type != "trick") return false;
+                    return lib.shuoyeSpChan.qixueList(type).length > 0;
+                })
+                .set("ai", function (card) {
+                    return 8 - get.value(card, get.player());
+                })
+                .forResult();
+            if (!cardResult || !cardResult.bool || !cardResult.cards || !cardResult.cards.length) return;
+            const pay = cardResult.cards[0];
+            const payType = get.type(pay);
+            // ② 选要当作的伤害牌（同大类型，属性【杀】分开列出）
+            const list = lib.shuoyeSpChan.qixueList(payType);
+            if (!list.length) return;
+            const btnResult = await player
+                .chooseButton(["气血：选择要当作的伤害牌", [list, "vcard"]], true)
+                .set("ai", function (button) {
+                    const link = button.link;
+                    return get.player().getUseValue({ name: link[2], nature: link[3] });
+                })
+                .forResult();
+            if (!btnResult || !btnResult.bool || !btnResult.links || !btnResult.links.length) return;
+            const link = btnResult.links[0];
+            const name = link[2];
+            const nature = link[3];
+            // ③ 强制单目标，无距离、不计次数
+            const vcard = get.autoViewAs({ name: name, nature: nature, storage: { shuoye_sp_chanliuzi_qixue: true } }, [pay]);
+            const useResult = await player
+                .chooseUseTarget({
+                    card: vcard,
+                    cards: [pay],
+                    selectTarget: 1,
+                    nodistance: true,
+                    addCount: false,
+                    prompt: "气血：选择" + get.translation(name) + "的目标",
+                    ai: get.effect_use,
+                })
+                .forResult();
+            if (!useResult || !useResult.bool || !useResult.targets || !useResult.targets.length) return;
+            // ④ 结算判定：这张牌结算期间你是否因它造成过伤害
+            const damaged = player.hasHistory("sourceDamage", function (evt) {
+                const c = evt.card;
+                if (!c) return false;
+                if (c === vcard) return true;
+                if (c.storage && c.storage.shuoye_sp_chanliuzi_qixue) return true;
+                const cards = Array.isArray(c.cards) ? c.cards : [];
+                return cards.includes(pay);
+            });
+            if (typeof player.isAlive == "function" && !player.isAlive()) return;
+            if (damaged) {
+                await player.recover(1);
+            } else {
+                await player.loseHp(1);
+            }
+        },
+        ai: {
+            order: 8,
+            result: {
+                player(player) {
+                    try {
+                        if (!lib.shuoyeSpChan.qixueCanUse(player)) return 0;
+                        const enemy = game.filterPlayer(function (current) {
+                            return current !== player && current.isAlive() && current.isIn() && get.attitude(player, current) < 0;
+                        });
+                        if (!enemy.length) return 0;
+                        return 1;
+                    } catch (e) {
+                        return 0;
+                    }
+                },
+            },
+        },
+    },
+//#noname-kit-end skill:shuoye_sp_chanliuzi_qixue
 };
 
 // ===== 【神郭嘉】公共小工具 / 局内表现（蓝色前缀 / 动态立绘） =====
