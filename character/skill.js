@@ -1196,6 +1196,9 @@ if (!lib.shuoyeIf) {
                     if (lib.shuoyeIf && typeof lib.shuoyeIf.refreshWuliangInfo === "function") {
                         lib.shuoyeIf.refreshWuliangInfo();
                     }
+                    if (lib.shuoyeIf && typeof lib.shuoyeIf.refreshTianmingshanInfo === "function") {
+                        lib.shuoyeIf.refreshTianmingshanInfo();
+                    }
                     if (lib.shuoyeIf && typeof lib.shuoyeIf.refreshWeitelumuInfo === "function") {
                         lib.shuoyeIf.refreshWeitelumuInfo();
                     }
@@ -1223,6 +1226,18 @@ if (!lib.shuoyeIf) {
             if (typeof base !== "string") return;
             try {
                 lib.translate["shuoye_if_wuliang_info"] = lib.shuoyeIf.qumoshi() ? "该模式不可用。" : base;
+            } catch (e) {}
+        },
+        // 按阳间模式刷新【雷神·天明闪】的描述（原描述存在 lib.shuoyeTianmingshanInfoBase，
+        // 由 character/index.js 首次记录）。阳间模式：每张未记录花色的牌固定摸 1 张、浮雷伤害固定 1 点，
+        // 横置人数仍为 X（=已记录花色数-1）。同【无敌】一样，这里只改文本，实际数值由技能内部读 qumoshi()。
+        refreshTianmingshanInfo() {
+            const base = lib.shuoyeTianmingshanInfoBase;
+            if (typeof base !== "string") return;
+            try {
+                lib.translate["shuoye_tianmingshan_info"] = lib.shuoyeIf.qumoshi()
+                    ? `连招技（使用或打出4张牌），若有记录，每使用或打出一张未记录花色牌摸1张牌。可令X个武将横置，并令其中一个目标进行一次判定范围为当前记录花色的${get.poptip("fulei")}。`
+                    : base;
             } catch (e) {}
         },
         // 按阳间模式刷新【无敌少侠】两名角色的技能描述
@@ -22830,6 +22845,10 @@ shuoye_if_xiangbei: {
         juexingji: true,
         // damageBegin4 在引擎里不是 await 触发，异步选牌会被跳过，所以用 damageBegin3
         trigger: { player: ["damageBegin3", "loseHpBegin"] },
+        // 询问放到本时机的最后：同一时机按 get.priority 排序，装备技能固定 -25
+        // （noname/get/index.js），【藤甲】的火焰 +1 等防具修正会先结算，
+        // 这样提示里的“防止此次伤害（X点）”才是最终数值（火伤穿藤甲应该显示 2 而不是 1）
+        lastDo: true,
         hasSuits(player) {
             const suits = [];
             for (const card of player.getCards("he")) {
@@ -22855,7 +22874,7 @@ shuoye_if_xiangbei: {
             if (!awaken) lib.shuoyeNilu.voice("shuoye_if_xiangbei1.mp3", 0, 2, player);
             await player.discard(event.cards);
             trigger.cancel();
-            game.log(player, "发动【向北】防止了" + num + "点体力减少");
+            game.log(player, "发动【向北】防止了" + num + "点" + (trigger.name == "damage" ? "伤害" : "体力减少"));
             if (awaken) {
                 lib.shuoyeIf.awaken(player);
             }
@@ -29474,10 +29493,18 @@ shuoye_shanxian: {
             player: "useCard0",
         },
         filter(event, player) {
-            return !!event.card && player.countMark("shuoye_sp_fulan_power") > 0;
+            if (!event.card) return false;
+            if (player.countMark("shuoye_sp_fulan_power") <= 0) return false;
+            // 只有“使用牌”才消耗一层：打出（respond）绝不能扣，
+            // 被 cardsRespond 链包住的“使用”（如响应窗口里被强制使用）也不扣
+            if (event.name && event.name !== "useCard") return false;
+            if (typeof event.getParent == "function" && event.getParent("respond")) return false;
+            return true;
         },
         async content(event, trigger, player) {
             player.removeMark("shuoye_sp_fulan_power", 1);
+            // 日志写明是“使用”哪张牌消耗的，便于排查有没有打出误扣
+            game.log(player, "的", "#g【浮岚】", "因使用", trigger.card, "消耗了", "#y一层「限」", "（剩", player.countMark("shuoye_sp_fulan_power"), "）");
             // 不消耗使用次数（useCard0 在引擎计次数之前，置 addCount=false 即可）
             trigger.addCount = false;
             // 伤害/回复量+1：改写该牌伤害/回复的基数（每个目标、每次结算都+1，不随标记叠加）
@@ -30770,6 +30797,334 @@ shuoye_shanxian: {
         },
     },
 //#noname-kit-end skill:shuoye_sp_chanliuzi_qixue
+//#noname-kit-begin skill:shuoye_tianmingshan
+    shuoye_tianmingshan: {
+        // 台词：popup:false 不会走 logSkill 自动播放，所以在结算时手动 game.trySkillAudio
+        audio: "ext:朔夜/audio/skill:1",
+        comboSkill: true,
+        // 同一时机排序：先【雷神·天明闪】再【雷·神天明闪】（不同 priority 就不会弹“选择下一个触发的技能”）
+        priority: 1,
+        forced: true,
+        locked: false,
+        popup: false,
+        mark: true,
+        trigger: { player: ["useCard", "respond"] },
+        filter(event, player) {
+            if (!event.card) return false;
+            const suit = get.suit(event.card);
+            return suit === "spade" || suit === "heart" || suit === "club" || suit === "diamond";
+        },
+        intro: {
+            // 标记显示“已记录花色 + 本轮已用牌数”（如 ♣ 1/4）；后面的 1/4 是张数，不是花色数
+            content(storage) {
+                const state = lib.skill.shuoye_tianmingshan.readState(storage);
+                const str = state.record.length ? state.record.map((suit) => get.translation(suit)).join("") : "无";
+                return `${str} ${state.count}/4`;
+            },
+            markcount(storage) {
+                return lib.skill.shuoye_tianmingshan.readState(storage).count;
+            },
+        },
+        // ===== 状态：{ record: [已记录花色], count: 本轮已用牌数 }，四张牌为一轮 =====
+        readState(storage) {
+            const suits = ["spade", "heart", "club", "diamond"];
+            const state = storage && typeof storage === "object" && !Array.isArray(storage) ? storage : null;
+            // 去重 + 只留四种花色，兼容旧版数组存档与外部脏数据（避免 X 被算大）
+            const record = [];
+            if (state && Array.isArray(state.record)) {
+                for (const suit of state.record) {
+                    if (suits.includes(suit) && !record.includes(suit)) record.push(suit);
+                }
+            }
+            const count = state && Number(state.count) > 0 ? Math.min(Number(state.count) || 0, 4) : 0;
+            return { record, count };
+        },
+        getState(player) {
+            return lib.skill.shuoye_tianmingshan.readState(player.getStorage("shuoye_tianmingshan"));
+        },
+        syncState(player, state) {
+            const next = { record: Array.isArray(state.record) ? state.record.slice(0) : [], count: Math.max(Number(state.count) || 0, 0) };
+            player.setStorage("shuoye_tianmingshan", next);
+            try {
+                // 本轮进行中贴标记；第 4 张结算后计数/记录一起重置，标记收起（markSkill/unmarkSkill 内部自带广播）
+                if (next.count > 0 || next.record.length) player.markSkill("shuoye_tianmingshan");
+                else player.unmarkSkill("shuoye_tianmingshan");
+            } catch (e) {}
+        },
+        // 未记录花色：供【雷·神天明闪】查询
+        availableSuits(player) {
+            const state = lib.skill.shuoye_tianmingshan.getState(player);
+            return ["spade", "heart", "club", "diamond"].filter((suit) => !state.record.includes(suit));
+        },
+        // 判定范围为已记录花色、伤害为X的【浮雷】判定（只判定；伤害由调用方在演出后结算）
+        async fuleiJudge(target, suitRange) {
+            if (!target || typeof target.isIn !== "function" || !target.isIn()) return null;
+            const range = Array.isArray(suitRange) ? suitRange.slice(0) : [];
+            try {
+                target.popup("浮雷", "thunder");
+            } catch (e) {}
+            game.log(target, "进行了一次", "#y【浮雷】判定", "，判定范围为", range.map((suit) => get.translation(suit)).join(""));
+            // 判定函数可能被序列化到客机执行，只用全局 get/_status 与事件上的字段，不引用外层闭包
+            const judgeEvent = target.judge(function (card) {
+                let list = null;
+                const evt = get.event();
+                if (evt) {
+                    if (Array.isArray(evt.suitRange)) {
+                        list = evt.suitRange;
+                    } else if (typeof evt.getParent === "function") {
+                        const parent = evt.getParent("shuoye_tianmingshan");
+                        if (parent && Array.isArray(parent.suitRange)) list = parent.suitRange;
+                    }
+                }
+                if (!list) return 0;
+                return list.includes(get.suit(card)) ? 1 : -1;
+            });
+            judgeEvent.set("suitRange", range);
+            if (judgeEvent.parent) judgeEvent.parent.suitRange = range;
+            judgeEvent.judge2 = function (result) {
+                if (typeof result.bool === "boolean") return result.bool;
+                return null;
+            };
+            const result = await judgeEvent.forResult();
+            if (result && result.bool === true) {
+                game.log(target, "的【浮雷】判定", "#y生效");
+            } else {
+                game.log(target, "的【浮雷】判定", "#g失效");
+            }
+            return result;
+        },
+        // 集齐 4 花色且判定成功时的横向演出：
+        // 不铺满屏幕（左右顶格、竖直居中）；canplay 之前不插进 DOM 且 opacity:0，
+        // 避开 Safari / 微信 X5 在未解出首帧时给 <video> 画的播放键（同乙骨忧太 showVideo 的做法）
+        // 返回 Promise：播完 / 出错 / 超时后 resolve，供“先播视频再生效伤害”使用
+        playFourSuitsFx() {
+            const src = "extension/朔夜/video/shuoye_leiyi_4s.mp4";
+            // 只在本机播：联机时 content 各端都会执行（本扩展 storage 同步也依赖这一点），
+            // 演出不改游戏状态，所以不额外广播，避免同一端重播两次
+            const fx = function (src) {
+              return new Promise(function (resolve) {
+                let settled = false;
+                const finish = function () {
+                    if (settled) return;
+                    settled = true;
+                    resolve();
+                };
+                try {
+                    if (typeof document === "undefined" || !document.body) {
+                        finish();
+                        return;
+                    }
+                    const old = document.getElementById("shuoye-leiyi-fx");
+                    if (old && old.parentNode) old.parentNode.removeChild(old);
+                    const zoom = (typeof game !== "undefined" && game.documentZoom) || 1;
+                    const width = Math.max(1, (document.documentElement.clientWidth || window.innerWidth || 0) / zoom);
+                    const height = Math.max(1, (document.documentElement.clientHeight || window.innerHeight || 0) / zoom);
+                    const box = document.createElement("div");
+                    box.id = "shuoye-leiyi-fx";
+                    box.style.cssText =
+                        "position:fixed;left:0;top:0;width:" + width + "px;height:" + height + "px;display:flex;align-items:center;justify-content:center;z-index:2147483000;pointer-events:none;";
+                    const video = document.createElement("video");
+                    video.src = lib.assetURL + src;
+                    video.muted = true;
+                    video.loop = false;
+                    video.playsInline = true;
+                    video.setAttribute("playsinline", "");
+                    video.setAttribute("webkit-playsinline", "");
+                    video.preload = "auto";
+                    video.style.cssText = "display:block;width:100%;height:auto;object-fit:contain;opacity:0;transition:opacity .18s linear;pointer-events:none;background:transparent;";
+                    let closed = false;
+                    const remove = function () {
+                        if (closed) return;
+                        closed = true;
+                        try {
+                            if (video.parentNode) video.parentNode.removeChild(video);
+                        } catch (e) {}
+                        try {
+                            if (box.parentNode) box.parentNode.removeChild(box);
+                        } catch (e) {}
+                        finish();
+                    };
+                    const start = function () {
+                        if (closed || video.parentNode) return;
+                        try {
+                            box.appendChild(video);
+                            document.body.appendChild(box);
+                            const p = video.play();
+                            if (p && typeof p.catch === "function") p.catch(function () {});
+                            video.style.opacity = "1";
+                        } catch (e) {}
+                    };
+                    video.addEventListener("canplay", start, { once: true });
+                    video.addEventListener("loadedmetadata", function () {
+                        const ms = Math.max(2000, (video.duration || 0) * 1000 + 600);
+                        setTimeout(remove, ms);
+                    });
+                    video.addEventListener("ended", remove);
+                    video.addEventListener("error", remove);
+                    // 兜底：4 秒还没解出首帧就放弃（不留透明元素），最长 20 秒强制清理
+                    setTimeout(function () {
+                        if (!video.parentNode) remove();
+                    }, 4000);
+                    setTimeout(remove, 20000);
+                    try {
+                        video.load();
+                    } catch (e) {}
+                } catch (e) {
+                    finish();
+                }
+              });
+            };
+            try {
+                return fx(src);
+            } catch (e) {
+                return Promise.resolve();
+            }
+        },
+        // 横置 + 浮雷（本轮第 4 张牌结算）：linkNum=横置人数，damageNum=浮雷伤害（阳间模式固定 1）
+        async resolveEffect(player, suitRange, linkNum, damageNum) {
+            const range = Array.isArray(suitRange) ? suitRange.slice(0) : [];
+            const X = Math.max(Number(linkNum) || 0, 0);
+            const D = Math.max(Number(damageNum) || 0, 0);
+            if (!range.length || X <= 0) return;
+            const rangeText = range.map((suit) => get.translation(suit)).join("");
+            game.log(player, "完成了", "#y【雷神·天明闪】", "的连招（判定范围", rangeText, "，伤害", "#y" + D, "）");
+            const bool = await player
+                .chooseBool(
+                    `###雷神·天明闪###是否令${get.cnNumber(X)}名角色横置，并令其中一名进行【浮雷】判定（判定范围为${rangeText}，生效则受到${get.cnNumber(D)}点雷电伤害）？`
+                )
+                .set("ai", function (evt, current) {
+                    const player2 = current || get.player();
+                    if (!player2 || typeof player2.isIn !== "function" || !player2.isIn()) return false;
+                    return game.hasPlayer(function (target) {
+                        return target != player2 && get.attitude(player2, target) < 0;
+                    });
+                })
+                .forResult();
+            if (!bool || !bool.bool) return;
+            const res = await player
+                .chooseTarget(`令至多${get.cnNumber(X)}名角色横置`, [1, X], function (card, player2, target) {
+                    return true;
+                })
+                .set("ai", function (target) {
+                    return -get.attitude(get.player(), target) - (target.isLinked() ? 1 : 0);
+                })
+                .forResult();
+            const targets = res && res.bool ? res.targets.slice(0) : [];
+            for (const target of targets) {
+                if (target && typeof target.isIn === "function" && target.isIn()) await target.link(true);
+            }
+            if (!targets.length) return;
+            let victim = targets[0];
+            if (targets.length > 1) {
+                const res2 = await player
+                    .chooseTarget("选择其中一名角色进行【浮雷】判定", function (card, player2, target) {
+                        const evt = get.event();
+                        const list = evt && Array.isArray(evt.shuoyeFuleiTargets) ? evt.shuoyeFuleiTargets : [];
+                        return list.includes(target);
+                    })
+                    .set("shuoyeFuleiTargets", targets.slice(0))
+                    .set("ai", function (target) {
+                        return -get.attitude(get.player(), target);
+                    })
+                    .forResult();
+                if (res2 && res2.bool && res2.targets && res2.targets.length) victim = res2.targets[0];
+            }
+            const judgeResult = await lib.skill.shuoye_tianmingshan.fuleiJudge(victim, range);
+            if (!judgeResult || judgeResult.bool !== true) return;
+            // 集齐 4 种花色且判定成功：先播台词 + 横向演出，演完再生效伤害
+            if (range.length >= 4) {
+                try {
+                    game.trySkillAudio("shuoye_tianmingshan", player);
+                } catch (e) {}
+                await lib.skill.shuoye_tianmingshan.playFourSuitsFx();
+            }
+            if (D > 0 && victim && typeof victim.isIn === "function" && victim.isIn()) {
+                await victim.damage(D, "thunder", player);
+                game.log(victim, "受到", "#y【雷神·天明闪】", "的", "#y" + D, "点雷电伤害");
+            }
+        },
+        async content(event, trigger, player) {
+            const S = lib.skill.shuoye_tianmingshan;
+            const suit = get.suit(trigger.card);
+            const state = S.getState(player);
+            const record = state.record.slice(0);
+            let count = state.count + 1;
+            // 阳间模式：只有“已有记录”时（即本轮不是第一张）才摸 1 张 → 削弱
+            const qumoshi = lib.shuoyeIf.qumoshi();
+            // 未记录花色：普通模式摸（已记录花色数-1）张；阳间模式封顶 1 张且第一张不摸；
+            // 重复花色只记入本轮牌数
+            let drawNum = 0;
+            if (!record.includes(suit)) {
+                record.push(suit);
+                const before = Math.max(record.length - 1, 0); // 这张之前已有的记录花色数
+                drawNum = qumoshi ? Math.min(1, before) : before;
+            }
+            // 四张牌为一轮：本轮第 4 张结算，然后计数与记录一起重置
+            const finish = count >= 4;
+            const range = record.slice(0);
+            const X = Math.max(record.length - 1, 0); // 横置人数
+            const damageNum = qumoshi ? 1 : X; // 浮雷伤害：阳间模式固定 1 点
+            if (finish) {
+                count = 0;
+                record.length = 0;
+            }
+            S.syncState(player, { record, count });
+            if (drawNum > 0) {
+                game.log(player, "记录了花色", "#y" + get.translation(suit), "（已记录", "#y" + range.length, "种）");
+                await player.draw(drawNum);
+            }
+            if (!finish) return;
+            if (X > 0) await S.resolveEffect(player, range, X, damageNum);
+            else game.log(player, "本轮四张牌的花色不足两种，【雷神·天明闪】没有可结算的效果");
+        },
+    },
+//#noname-kit-end skill:shuoye_tianmingshan
+//#noname-kit-begin skill:shuoye_leishen_tianmingshan
+    shuoye_leishen_tianmingshan: {
+        // 排在【雷神·天明闪】之后结算：它先更新花色记录，这里再判断“未记录花色”
+        priority: -1,
+        forced: true,
+        locked: false,
+        trigger: { player: ["respond", "useCard"] },
+        filter(event, player) {
+            return lib.skill.shuoye_leishen_tianmingshan.canTrigger(event, player);
+        },
+        suitList: ["spade", "heart", "club", "diamond"],
+        // 被响应的那张牌：chooseToRespond / chooseToUse 都会把 [响应的角色, 被响应的牌] 挂在 respondTo 上
+        respondedCard(event) {
+            const info = event && event.respondTo;
+            if (!info) return null;
+            const card = Array.isArray(info) ? info[1] : null;
+            if (!card || typeof card != "object") return null;
+            return card;
+        },
+        canTrigger(event, player) {
+            const S = lib.skill.shuoye_leishen_tianmingshan;
+            if (!event.card) return false;
+            const responded = S.respondedCard(event);
+            if (!responded) return false;
+            const mySuit = get.suit(event.card);
+            if (!S.suitList.includes(mySuit)) return false;
+            if (mySuit !== get.suit(responded)) return false;
+            // 记录花色全满时没有“未记录花色”，直接不触发
+            return lib.skill.shuoye_tianmingshan.availableSuits(player).length > 0;
+        },
+        async content(event, trigger, player) {
+            const suits = lib.skill.shuoye_tianmingshan.availableSuits(player);
+            if (!suits.length) return;
+            // get.cardPile2 是同步调用，过滤函数立即执行（不会挂到事件上下发客机），闭包安全
+            const card = get.cardPile2(function (card) {
+                return suits.includes(get.suit(card));
+            }, "random");
+            if (!card) {
+                game.log(player, "的", "#y【雷·神天明闪】", "未在牌堆找到未记录花色的牌");
+                return;
+            }
+            game.log(player, "发动了", "#y【雷·神天明闪】", "，获得了", card, "（未记录花色", get.translation(get.suit(card)), "）");
+            await player.gain(card, "draw");
+        },
+    },
+//#noname-kit-end skill:shuoye_leishen_tianmingshan
 };
 
 // ===== 【神郭嘉】公共小工具 / 局内表现（蓝色前缀 / 动态立绘） =====

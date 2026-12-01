@@ -167,5 +167,7 @@ const voices = {
 	"#ext:朔夜/audio/skill/shuoye_huizuo2": "借天秘力，佐公之事，感有荣焉。",
 	"#ext:朔夜/audio/skill/shuoye_shenguojia_kill1": "动天而为，安有大事不成之理？",
 	"#ext:朔夜/audio/die/shuoye_shenguojia1:die": "未及引动天能，竟已要坠入轮回……",
+// 【雷伊】技能台词（原版技能页与千幻聆音均读此表；键名 = #ext:包/audio/skill/<技能ID><序号>）
+"#ext:朔夜/audio/skill/shuoye_tianmingshan1": "黑暗笼罩万物，我将是黑暗中最后的那道曙光——以雷霆击碎黑暗！",
 };
 export default voices;

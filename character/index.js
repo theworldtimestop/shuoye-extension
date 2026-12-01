@@ -139,6 +139,16 @@ game.import("character", function () {
         shuoye.translate["shuoye_shenchanguyin_info"] = "该模式不可用。";
         shuoye.translate["shuoye_zhongmu_info"] = "该模式不可用。";
     }
+    // 【阳间模式】雷伊【雷神·天明闪】削弱（同【无敌】同款）：
+    // 每张未记录花色的牌固定摸 1 张、浮雷伤害固定 1 点（横置人数仍为 X）。
+    // 这里只记下原描述并按本机配置落个初始值，真正生效的值由房主广播的 _status.shuoyeQumoshi 决定
+    // （见 lib.shuoyeIf.setQumoshi → refreshTianmingshanInfo）。
+    if (!lib.shuoyeTianmingshanInfoBase) {
+        lib.shuoyeTianmingshanInfoBase = shuoye.translate["shuoye_tianmingshan_info"];
+    }
+    if (lib.shuoyeIf && typeof lib.shuoyeIf.refreshTianmingshanInfo === "function") {
+        lib.shuoyeIf.refreshTianmingshanInfo();
+    }
     lib.translate["shuoye_character_config"] = "朔夜";
     if (!lib.config[`extension_朔夜_characterPack_shuoye_enable`]) {
 		game.saveExtensionConfig("朔夜", "characterPack_shuoye_enable", true);

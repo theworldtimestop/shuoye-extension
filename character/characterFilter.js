@@ -57,6 +57,8 @@ const quModeAllow = [
 	"shuoye_kongqirinai",
 	// 【SP缠流子】（阳间模式白名单；变身目标【缠流子】不在白名单内，切换武将牌不受禁将限制）
 	"shuoye_sp_chanliuzi",
+	// 【雷伊】
+	"shuoye_leiyi",
 ];
 
 const characterFilters = {};

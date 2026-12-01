@@ -1681,5 +1681,18 @@ shuoye_kuanggu: "狂骨",
     shuoye_weitelumu_suohou_ab: "【维特鲁姆锁喉】",
     shuoye_weitelumu_suohou_info: "出牌阶段限一次，你可选择一张手牌，直到你失去此牌，手中有同名牌的其他角色不能使用或打出该牌名的牌。",
 //#noname-kit-end translate:shuoye_weitelumu_suohou
+//#noname-kit-begin translate:shuoye_leiyi
+    shuoye_leiyi: "雷伊",
+//#noname-kit-end translate:shuoye_leiyi
+//#noname-kit-begin translate:shuoye_tianmingshan
+    shuoye_tianmingshan: "雷神·天明闪",
+    shuoye_tianmingshan_ab: "【雷神·天明闪】",
+    shuoye_tianmingshan_info: `连招技（使用或打出4张牌），每使用或打出一张未记录花色牌摸X（X为当前记录花色数-1）张牌。可令X个武将横置，并令其中一个目标进行一次判定范围为当前记录花色，伤害为X的${get.poptip("fulei")}。`,
+//#noname-kit-end translate:shuoye_tianmingshan
+//#noname-kit-begin translate:shuoye_leishen_tianmingshan
+    shuoye_leishen_tianmingshan: "雷·神天明闪",
+    shuoye_leishen_tianmingshan_ab: "【雷·神天明闪】",
+    shuoye_leishen_tianmingshan_info: "你响应一名角色牌后若与被响应牌花色相同，你获得一张未记录花色的牌。",
+//#noname-kit-end translate:shuoye_leishen_tianmingshan
 };
 export default translates;
