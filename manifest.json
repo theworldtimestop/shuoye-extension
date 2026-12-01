@@ -1,6 +1,6 @@
 {
   "version": "0.1.54",
-  "update": "新增：怒雷神裁雷伊，阳间模式调整，增强sp缠流子",
+  "update": "新增怒雷神裁雷伊，阳间模式修改，增强sp缠流子",
   "files": {
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
     "audio/die/shuoye_lixin1.mp3": "38f6358fb73b555f59238043602e0066c78fd674",
@@ -307,7 +307,7 @@
     "character/index.js": "3e28f25647e3cf0a6fcb45a8f82341dea0021bf6",
     "character/intro.js": "428ef5d9d7a5571b701e633a1273beb9940a952d",
     "character/pinyin.js": "10dd31f0d1ce38d0c83ee448cd7fd890d0b389f5",
-    "character/skill.js": "7f15360908b774673960e58bdb32d5357b2be5f5",
+    "character/skill.js": "1c09f0570c823caeb4ceacad96758095dab2cc91",
     "character/skill.js.bak-nilu-anim": "0ca573b31e2359403c692043b2a9d7cf996476cb",
     "character/skill.js.bak-nilu-anim2": "67cabbd602699bc5dd1f19dc9f2c4e5f9313343d",
     "character/skillPatch.js": "f6b50867d3c162a8f824ef1f4b2fbed067574be2",

@@ -30899,8 +30899,7 @@ shuoye_shanxian: {
         // 返回 Promise：播完 / 出错 / 超时后 resolve，供“先播视频再生效伤害”使用
         playFourSuitsFx() {
             const src = "extension/朔夜/video/shuoye_leiyi_4s.mp4";
-            // 只在本机播：联机时 content 各端都会执行（本扩展 storage 同步也依赖这一点），
-            // 演出不改游戏状态，所以不额外广播，避免同一端重播两次
+            // 这个函数会被 game.broadcast 序列化下发到客机，函数体只用参数与全局
             const fx = function (src) {
               return new Promise(function (resolve) {
                 let settled = false;
@@ -30914,6 +30913,13 @@ shuoye_shanxian: {
                         finish();
                         return;
                     }
+                    // 同一端 1.5 秒内只播一次：本机 content 与主机广播撞车时不会重播
+                    const now = Date.now();
+                    if (lib.shuoyeLeiyiFxAt && now - lib.shuoyeLeiyiFxAt < 1500) {
+                        finish();
+                        return;
+                    }
+                    lib.shuoyeLeiyiFxAt = now;
                     const old = document.getElementById("shuoye-leiyi-fx");
                     if (old && old.parentNode) old.parentNode.removeChild(old);
                     const zoom = (typeof game !== "undefined" && game.documentZoom) || 1;
@@ -30974,6 +30980,10 @@ shuoye_shanxian: {
                 }
               });
             };
+            try {
+                // 客机：广播过去只播不阻塞；本机下面再跑一次并等待（同一端 1.5 秒去重）
+                game.broadcast(fx, src);
+            } catch (e) {}
             try {
                 return fx(src);
             } catch (e) {
