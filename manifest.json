@@ -318,9 +318,9 @@
     "character/translate.js.bak-nilu-juchang": "65bca17720373a428a0801900fff76f8b1428e33",
     "character/voices.js": "20a197e08ea33d93d25276a52f4c66c90a37588d",
     "character/weijier.js": "a87688319dde9fcdced5193aea4dd319c0e2430f",
-    "character/weijier_equip.js": "1ac5254922a2042649056aa0370109f97b4d6785",
+    "character/weijier_equip.js": "66e84125f0dfb977514a81395b0363609fbf15e9",
     "character/weijier_fx.js": "896473b4b10e1f450544f73cbcf54bd39c343fbf",
-    "character/weijier_lib.js": "26e822172eabffa9575a10294c70c127a2f241a7",
+    "character/weijier_lib.js": "88bfa04a8195edd8265c8d00b7ba5f1a60595fb9",
     "character/weijier_rank.js": "e54cd22db5bb840adc19ec2abd46cd9846514ac2",
     "character/weijier_skill.js": "e940dee74bcf8b253d2c5810f4c70dc8c9bce409",
     "diedai.mp4": "0d60f62a791425b13e785a32211e1fc48381bc6e",
@@ -530,7 +530,6 @@
     "【仇】增加时.mp3": "8835b14dd355d73c4f8e5e377313efd7cd68c78f",
     "帝录天锋_调试.md": "d8f94805f14988514255c83f8a69922c565a3b54",
     "技能一，选择选项时播放.mp3": "b72e64e8110a30d32d9a6640e7e7e2c424037aab",
-    "技能四，选择造成伤害.mp3": "d47749d86c5178aaef04afae5229ce4dbd327412",
-    "朔夜.zip": "0135d61d714be98f8eb3464e925bd9511a518fee"
+    "技能四，选择造成伤害.mp3": "d47749d86c5178aaef04afae5229ce4dbd327412"
   }
 }

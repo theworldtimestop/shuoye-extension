@@ -103,7 +103,11 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             if (!player || !target || !target.isAlive()) return;
             const list = target.getSkills(null, false, false).filter((skill) => {
                 const info = lib.skill[skill];
-                return info && !info.charlotte && !info.silent && !info.equipSkill && !info.shuoyeXujie;
+                if (!info) return false;
+                // 【不屈】不锁：绝毁即死正是靠它先触发（旧周泰式翻「创」→ 逐条打到 -1 → 强制阵亡），
+                // 若把它一并失效，目标就直接死了，不屈永远看不到。
+                if (skill === "shuoye_wj_buqu" || skill === "buqu" || skill === "shuoye_chanliuzi_buqu") return false;
+                return !info.charlotte && !info.silent && !info.equipSkill && !info.shuoyeXujie;
             });
             for (const skill of list) {
                 try {
@@ -174,32 +178,10 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 const num = Math.max(1, Math.min(base, hp + 1));
                 await lib.shuoyeWj.juehui(target, num, player);
             }
-            // 结算收尾：把“技能失效”撤掉（描述已改为“本回合失效”，本次结算正好发生在这个回合结束时；
-            // 调试主动技中途结算也走这里，只是恢复得更早，不算错）。
-            // 否则被 disableSkill 禁掉的技能永远不会恢复，目标若靠护甲活下来就变成废人。
+            // “技能失效”持续到**本回合结束**（不是结算期间）：这里**不**恢复。
+            // 由目标身上的 shuoye_wj_ym_jue_lock 到期（phaseAfter）调 clearJueDisable 恢复；
+            // 目标若在结算中阵亡，Player.prototype.die 那层也会顺手清掉，避免复活后技能永久禁用。
             // 【不屈】按用户要求一直留着，这里不收回。
-            // 恢复放在释放体力锁之前：万一恢复后的技能触发濒死，仍在“不可回复”窗口内。
-            // 恢复技能只能手工删 reason —— 引擎的 enableSkill 会把别人的禁用原因一起清掉。
-            try {
-                // 只移除我们自己的 reason，不动其它来源（放逐/封印等）的禁用。
-                // disabledSkills 是「被禁用技能 → 原因数组」（player.js:11260-11261），
-                // 引擎的 enableSkill(skill) 会连别人的原因一起清掉，所以这里手工处理。
-                game.broadcastAll(function (p) {
-                    if (!p || !p.disabledSkills) return;
-                    for (var s in p.disabledSkills) {
-                        var list = p.disabledSkills[s];
-                        if (Array.isArray(list)) {
-                            list.remove("shuoye_wj_ym_ciyuanjue");
-                            if (!list.length) delete p.disabledSkills[s];
-                        } else if (list === "shuoye_wj_ym_ciyuanjue") {
-                            delete p.disabledSkills[s];
-                        }
-                    }
-                    try {
-                        if (typeof p.update === "function") p.update();
-                    } catch (e) {}
-                }, target);
-            } catch (e) {}
             game.broadcastAll((p) => {
                 delete p.storage.shuoye_wj_jue_locking;
                 delete p.storage.shuoye_wj_ym_xuwu_mark;
@@ -604,6 +586,27 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             try {
                 game.broadcast(fn, ...args);
             } catch (e) {}
+        },
+        // 解除【次元斩·绝】造成的“技能失效”：只删我们自己的 reason，不动其它来源（放逐/封印等）
+        clearJueDisable(player) {
+            if (!player) return;
+            const func = function (p) {
+                if (!p || !p.disabledSkills) return;
+                for (var s in p.disabledSkills) {
+                    var list = p.disabledSkills[s];
+                    if (Array.isArray(list)) {
+                        list.remove("shuoye_wj_ym_ciyuanjue");
+                        if (!list.length) delete p.disabledSkills[s];
+                    } else if (list === "shuoye_wj_ym_ciyuanjue") {
+                        delete p.disabledSkills[s];
+                    }
+                }
+                try {
+                    if (typeof p.update == "function") p.update();
+                } catch (e) {}
+            };
+            // 与包内其它状态写入一致：先本地执行，再由主机广播给客机（客机上 game.broadcast 自动 no-op）
+            lib.shuoyeWj.syncState(func, player);
         },
         // ---- 背景（进回合切图）----
         bgImage: "ext:朔夜/image/shuoye_weijier_bg.jpg",
@@ -1075,6 +1078,12 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             if (proto && typeof proto.die == "function" && !proto.die._shuoyeWjPatched) {
                 const baseDie = proto.die;
                 const patchedDie = function (reason) {
+                    // 死亡时把【次元斩·绝】留下的“技能失效”清掉：否则被复活的人技能永远禁着
+                    try {
+                        if (this && this.disabledSkills && typeof lib.shuoyeWj.clearJueDisable == "function") {
+                            lib.shuoyeWj.clearJueDisable(this);
+                        }
+                    } catch (e) {}
                     try {
                         // 【投降】必须放行，而且不能返回 undefined：
                         // 引擎的投降按钮写的是 player.die("nosource").set("_triggered", null).includeOut = true

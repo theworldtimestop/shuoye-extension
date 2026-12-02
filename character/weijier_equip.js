@@ -344,6 +344,10 @@ const equipSkills = {
             lib.shuoyeWj.syncState((p) => {
                 delete p.storage.shuoye_wj_jue_locking;
             }, player);
+            // 本回合结束（phaseAfter）：恢复被【次元斩·绝】禁用的技能
+            try {
+                lib.shuoyeWj.clearJueDisable(player);
+            } catch (e) {}
         },
     },
     //#noname-kit-end skill:shuoye_wj_ym_jue_lock
