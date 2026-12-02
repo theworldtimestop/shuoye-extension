@@ -918,7 +918,12 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             }
             // 6）结算取消：虚界持有者与主公都存活、且其一方未获胜时取消该次结算
             if (typeof game.over == "function" && !game.over._shuoyeWjPatched) {
-                const baseOver = game.over;
+                // ！引擎在联机结束时会把 game.over 的函数本体直接发给客机执行
+                // （game/index.js:6622 `clients[i].send(game.over, ...)`），只有两种例外：
+                // 一个是 ui.create.giveup，一个就是这里。所以这个函数体里不能引用任何闭包变量，
+                // 否则客机沙箱里就成了 ReferenceError: baseOver is not defined。
+                // 原函数改挂在 game 上：各端 installXujie 时都会写一份，沙箱里也取得到。
+                game._shuoyeWjBaseOver = game.over;
                 const patchedOver = function (win) {
                     try {
                         // BOSS 战：V 是 BOSS 方小兵 —— BOSS 已倒但 V 还活着时先不结算，
@@ -969,7 +974,9 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                             }
                         }
                     } catch (e) {}
-                    return baseOver.apply(this, arguments);
+                    // 从 game 上取原函数（不靠闭包），客机执行同一份源码时也能正常收尾
+                    const baseOver = game._shuoyeWjBaseOver;
+                    if (typeof baseOver == "function") return baseOver.apply(this, arguments);
                 };
                 patchedOver._shuoyeWjPatched = true;
                 game.over = patchedOver;

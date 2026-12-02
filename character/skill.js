@@ -30921,34 +30921,24 @@ shuoye_shanxian: {
                 target.popup("浮雷", "thunder");
             } catch (e) {}
             game.log(target, "进行了一次", "#y【浮雷】判定", "，判定范围为", range.map((suit) => get.translation(suit)).join(""));
-            // 判定函数可能被序列化到客机执行，只用全局 get/_status 与事件上的字段，不引用外层闭包
-            const judgeEvent = target.judge(function (card) {
-                let list = null;
-                const evt = get.event();
-                if (evt) {
-                    if (Array.isArray(evt.suitRange)) {
-                        list = evt.suitRange;
-                    } else if (typeof evt.getParent === "function") {
-                        const parent = evt.getParent("shuoye_tianmingshan");
-                        if (parent && Array.isArray(parent.suitRange)) list = parent.suitRange;
-                    }
-                }
-                if (!list) return 0;
-                return list.includes(get.suit(card)) ? 1 : -1;
+            // 命中与否只在这里用局部 range 算：判定函数不读事件字段/闭包，
+            // 主客两端各算各的也不会因为取不到“范围”而误判成失效
+            const judgeEvent = target.judge(function () {
+                return 0; // 中性判定：不预先定成败，改判类技能仍可在 judgeFixing 阶段换牌
             });
-            judgeEvent.set("suitRange", range);
-            if (judgeEvent.parent) judgeEvent.parent.suitRange = range;
-            judgeEvent.judge2 = function (result) {
-                if (typeof result.bool === "boolean") return result.bool;
-                return null;
-            };
             const result = await judgeEvent.forResult();
-            if (result && result.bool === true) {
+            const card = result && result.card ? result.card : null;
+            const suit = card ? get.suit(card) : null;
+            const hit = !!(suit && range.includes(suit));
+            try {
+                target.tryJudgeAnimate(hit);
+            } catch (e) {}
+            if (hit) {
                 game.log(target, "的【浮雷】判定", "#y生效");
             } else {
                 game.log(target, "的【浮雷】判定", "#g失效");
             }
-            return result;
+            return { bool: hit, card: card, suit: suit };
         },
         // 集齐 4 花色且判定成功时的横向演出：
         // 不铺满屏幕（左右顶格、竖直居中）；canplay 之前不插进 DOM 且 opacity:0，

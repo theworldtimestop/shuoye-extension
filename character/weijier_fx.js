@@ -1061,12 +1061,14 @@ function playVoice() {
 // 就会把维吉尔那首 power！ 重新拉起来，盖在台词上）。只挡，不代替它们放。
 try {
     if (typeof game.playBackgroundMusic == "function" && !game.playBackgroundMusic._shuoyeWjJuePatched) {
-        const basePlayBgm = game.playBackgroundMusic;
+        // 同上：函数体不引用闭包变量，万一哪天被当成函数体发到客机执行也不会挂
+        game._shuoyeWjJueBaseBgm = game.playBackgroundMusic;
         const patchedBgm = function () {
             try {
                 if (window._shuoyeWjJueBgmSuppress) return;
             } catch (e) {}
-            return basePlayBgm.apply(this, arguments);
+            const baseBgm = game._shuoyeWjJueBaseBgm;
+            if (typeof baseBgm == "function") return baseBgm.apply(this, arguments);
         };
         patchedBgm._shuoyeWjJuePatched = true;
         game.playBackgroundMusic = patchedBgm;
