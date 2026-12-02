@@ -83,6 +83,12 @@ animation:swjJueSpotPulse 1.4s ease-in-out infinite;}
 background:radial-gradient(circle at var(--fx) var(--fy),rgba(240,252,255,.95),rgba(140,210,255,.45) 26%,rgba(40,100,220,0) 62%);
 animation:swjJueFlash .55s ease-out forwards;}
 .swj-jue-canvas{position:absolute;left:0;top:0;width:100%;height:100%;}
+/* 把被灰化的战场压暗（比在整屏元素上挂 brightness 滤镜便宜得多） */
+.swj-jue-veil{position:absolute;left:0;top:0;width:100%;height:100%;background:rgba(8,10,16,.42);}
+/* 手机端减负：大面积/带运动的元素不再挂 filter（每帧重栅格化会闪屏） */
+.swj-jue-mobile .swj-jue-dome{filter:none;}
+.swj-jue-mobile .swj-jue-hit > .swj-jue-face{filter:none;}
+.swj-jue-mobile .swj-jue-hit > .swj-jue-face::after{background:linear-gradient(150deg,rgba(200,240,255,.45),rgba(200,240,255,.06) 62%);}
 @keyframes swjJueDomeIn{0%{transform:scale(var(--s0));opacity:0}18%{opacity:.9}100%{transform:scale(1);opacity:.92}}
 @keyframes swjJueDomeOut{0%{transform:scale(1);opacity:.92}100%{transform:scale(1.05);opacity:0}}
 @keyframes swjJueRingIn{0%{transform:scale(var(--s0));opacity:.12}12%{opacity:1}100%{transform:scale(1);opacity:.85}}
@@ -98,7 +104,7 @@ animation:swjJueFlash .55s ease-out forwards;}
 .swj-jue-card-shake{animation:swjJueShake .5s ease-out infinite !important;will-change:translate;}
 /* 整屏震动：打在最外层 #window 上，振幅随时间递减（和【解】的画布震动同一个衰减思路） */
 .swj-jue-screen-shake{animation:swjJueScreenShake 1s linear both !important;}
-@keyframes swjJueScreenShake{0%{translate:0 0;scale:1.045}4%{translate:-14px 9px}9%{translate:15px -10px}14%{translate:-12px -8px}19%{translate:13px 9px}24%{translate:-10px 6px}30%{translate:11px -7px}36%{translate:-8px -5px}42%{translate:9px 6px}48%{translate:-6px 4px}55%{translate:7px -5px}62%{translate:-5px -3px}70%{translate:4px 3px}78%{translate:-3px 2px}86%{translate:2px -2px}94%{translate:-1px 1px}100%{translate:0 0;scale:1}}
+@keyframes swjJueScreenShake{0%{translate:0 0}4%{translate:-12px 8px}9%{translate:13px -9px}14%{translate:-11px -7px}19%{translate:12px 8px}24%{translate:-9px 5px}30%{translate:10px -6px}36%{translate:-7px -4px}42%{translate:8px 5px}48%{translate:-5px 3px}55%{translate:6px -4px}62%{translate:-4px -2px}70%{translate:3px 2px}78%{translate:-2px 1px}86%{translate:1px -1px}100%{translate:0 0}}
 @keyframes swjJueHitIn{from{opacity:0;transform:scale(.84)}to{opacity:1;transform:scale(1)}}
 /* 抖动用独立的 translate / rotate 属性，不占 transform：
    主题常用 transform 给牌排位，动 transform 会把牌摆歪；这两个属性是另一条通道，能叠加 */
@@ -155,6 +161,17 @@ function findPlayerByPid(pid) {
 // 不换算的话，100vw/100vh 与 rect 都会与实际画面对不上，特效整体错位。
 // （跟本包【乙骨优太】全屏视频 / 招式特效的 fitVideoToScreen 是同一套口径）
 function fxZoom() {
+    // 先实测：body 的「视觉宽 ÷ 布局宽」就是它的 transform 缩放（ui.updatez 设的 scale）。
+    // 只取 body 一层，不含 #window 自己的主题变换，坐标基准才对得上。
+    // 比直接读 game.documentZoom 稳：浏览器/主题缩放变了也能跟上。
+    try {
+        const el = typeof document !== "undefined" ? document.body : null;
+        if (el && typeof el.getBoundingClientRect == "function" && el.offsetWidth > 20) {
+            const r = el.getBoundingClientRect();
+            const z = r.width / el.offsetWidth;
+            if (z > 0.05 && z < 20) return z;
+        }
+    } catch (e) {}
     try {
         const z = game.documentZoom || 1;
         return z > 0 ? z : 1;
@@ -209,15 +226,29 @@ function clearShake() {
     } catch (e) {}
 }
 
-// 整屏震动：给最外层 #window 挂摇摆类。同样走独立的 translate 通道，不碰 transform，
-// 振幅在 2.6s 内逐级递减，和【解】画布震动的衰减手感一致。
+// 整屏震动：#window、背景、本特效层 三块同时挂同一个摇摆类。
+// 必须三块一起动——只动 #window 的话游戏画面在摇、特效层不动，
+// 高亮/斩击就会和武将牌错开（手机上特别明显）。
+// 只用 translate，不用 scale：整屏 scale 每帧都要重栅格化，手机上就是闪屏。
 function shakeScreen(on) {
     try {
         if (typeof document === "undefined") return;
-        const win = document.getElementById("window");
-        if (!win || !win.classList) return;
-        if (on) win.classList.add("swj-jue-screen-shake");
-        else win.classList.remove("swj-jue-screen-shake");
+        const list = [];
+        try {
+            const win = document.getElementById("window");
+            if (win && win.classList) list.push(win);
+        } catch (e) {}
+        try {
+            if (ui.background && ui.background.classList) list.push(ui.background);
+        } catch (e) {}
+        try {
+            const layer = document.getElementById(FX_LAYER_ID);
+            if (layer && layer.classList) list.push(layer);
+        } catch (e) {}
+        for (let i = 0; i < list.length; i++) {
+            if (on) list[i].classList.add("swj-jue-screen-shake");
+            else list[i].classList.remove("swj-jue-screen-shake");
+        }
     } catch (e) {}
 }
 
@@ -262,7 +293,9 @@ function grayWorldOn() {
             const tag = el.tagName;
             if (tag === "SCRIPT" || tag === "STYLE" || tag === "AUDIO" || tag === "LINK") continue;
             saved.push([el, el.style.filter || ""]);
-            el.style.filter = "grayscale(0.94) brightness(0.58) contrast(1.06)";
+            // 只用一个 grayscale：整屏大元素挂多条滤镜 + 亮度/对比度，手机上很容易闪。
+            // 压暗改由特效层里的半透明遮罩（.swj-jue-veil）做，比滤镜便宜得多。
+            el.style.filter = "grayscale(1)";
         }
         window._shuoyeWjJueGray = saved;
     } catch (e) {}
@@ -323,6 +356,8 @@ function startSlash(layer, tnode, lowPerf, box) {
     const vh = stage.h;
     // 分辨率按「布局像素 × 实际缩放」取，手机上才不会糊
     const ratio = Math.min(2.5, (window.devicePixelRatio || 1) * stage.z);
+    // 手机端不用 canvas 的 blur 滤镜（软件光栅化 + 大面积，容易闪），改用宽柔光层
+    const useBlur = !lowPerf && Math.abs(stage.z - 1) < 0.01;
     const canvas = document.createElement("canvas");
     canvas.className = "swj-jue-canvas swj-jue-slash";
     canvas.width = Math.max(1, Math.round(vw * ratio));
@@ -578,7 +613,7 @@ function startSlash(layer, tnode, lowPerf, box) {
         }
         // ① 统一画一层虚化外晕：ctx.filter 只设一次，成本才低
         ctx.save();
-        if (!lowPerf) ctx.filter = "blur(3px)";
+        if (useBlur) ctx.filter = "blur(3px)";
         for (let i = 0; i < blades.length; i++) drawBlade(blades[i], ts, true);
         ctx.restore();
         // ② 清晰的刀身
@@ -881,7 +916,8 @@ function playJue(pidV, pidT) {
 
         const layer = document.createElement("div");
         layer.id = FX_LAYER_ID;
-        layer.className = "swj-jue-root";
+        // 手机端（body 被 scale 过）打上减负类：大件不再用 filter
+        layer.className = "swj-jue-root" + (Math.abs(stage.z - 1) > 0.01 ? " swj-jue-mobile" : "");
         // 用布局尺寸写死宽高（100vw/100vh 在手机端会被 body 的 scale 缩成左上角一块）
         layer.style.width = vw + "px";
         layer.style.height = vh + "px";
@@ -889,6 +925,11 @@ function playJue(pidV, pidT) {
         layer.style.setProperty("--vy", vy + "px");
         layer.style.setProperty("--R", R + "px");
         layer.style.setProperty("--s0", String(s0));
+
+        // 压暗遮罩（在特效层最底下，盖在被灰化的游戏画面上）
+        const veil = document.createElement("div");
+        veil.className = "swj-jue-veil";
+        layer.appendChild(veil);
 
         // 球壳 + 主光环 + 内侧滞后环 + 收缩环
         const dome = document.createElement("div");
