@@ -144,6 +144,10 @@ const cards = {
     shuoye_wj_yanmodao: {
         fullskin: true,
         image: "ext:朔夜/image/shuoye_wj_yanmodao.png",
+        // 与【天殛之境】同一套注册方式：卡牌的 derivation 会把自己登进
+        // lib.cardPack.mode_derivation（init/loading.js:173-179，图鉴里的「衍生」包），
+        // 没有它这张牌就只是 lib.card 里一条定义，卡牌图鉴/列表里查不到。
+        derivation: "shuoye_weijier",
         type: "equip",
         subtype: "equip1",
         distance: { attackFrom: -1 },
@@ -166,6 +170,7 @@ const cards = {
     shuoye_wj_beiaowufu: {
         fullskin: true,
         image: "ext:朔夜/image/shuoye_wj_beiaowufu.png",
+        derivation: "shuoye_weijier",
         type: "equip",
         subtype: "equip2",
         skills: ["shuoye_wj_bw_liuxing", "shuoye_wj_bw_yuelun", "shuoye_wj_bw_shenglong", "shuoye_wj_bw_rilun", "shuoye_wj_bw_handi"],
@@ -180,6 +185,7 @@ const cards = {
     shuoye_wj_meiyingren: {
         fullskin: true,
         image: "ext:朔夜/image/shuoye_wj_meiyingren.png",
+        derivation: "shuoye_weijier",
         type: "equip",
         subtype: "equip3_4",
         subtypes: ["equip3", "equip4"],
@@ -202,6 +208,7 @@ const cards = {
     shuoye_wj_huanjingjian: {
         fullskin: true,
         image: "ext:朔夜/image/shuoye_wj_huanjingjian.png",
+        derivation: "shuoye_weijier",
         type: "equip",
         subtype: "equip5",
         skills: ["shuoye_wj_hj_jianzhen", "shuoye_wj_hj_wanjian", "shuoye_wj_hj_jixi", "shuoye_wj_hj_wuyueyu"],
@@ -354,7 +361,7 @@ const translates = {
     //#noname-kit-end translate:shuoye_wj_bw_rilun
     //#noname-kit-begin translate:shuoye_wj_bw_handi
     shuoye_wj_bw_handi: wjName("撼地烈狱", "shuoye_wj_bw_handi"),
-    shuoye_wj_bw_handi_info: "你累计造成自身体力上限伤害时，清除记录，然后令所有角色X（场上人数）回合内无法对自己使用牌",
+    shuoye_wj_bw_handi_info: "你累计造成自身体力上限伤害时，清除记录，然后令所有其他角色X（场上人数）回合内无法对自己使用牌",
     //#noname-kit-end translate:shuoye_wj_bw_handi
     //#noname-kit-begin translate:shuoye_wj_my_xuanren
     shuoye_wj_my_xuanren: wjName("旋刃", "shuoye_wj_my_xuanren"),
@@ -374,7 +381,7 @@ const translates = {
     //#noname-kit-end translate:shuoye_wj_my_jianqi
     //#noname-kit-begin translate:shuoye_wj_my_shenchong
     shuoye_wj_my_shenchong: wjName("深冲利刺", "shuoye_wj_my_shenchong"),
-    shuoye_wj_my_shenchong_info: "一名角色获得牌后若大于其体力上限，其弃至体力上限，且其本回合内再获得牌时弃置之。",
+    shuoye_wj_my_shenchong_info: "一名其他角色获得牌后若大于其体力上限，其弃至体力上限，且其本回合内再获得牌时弃置之。",
     //#noname-kit-end translate:shuoye_wj_my_shenchong
     //#noname-kit-begin translate:shuoye_wj_hj_jianzhen
     shuoye_wj_hj_jianzhen: wjName("幻影剑阵", "shuoye_wj_hj_jianzhen"),

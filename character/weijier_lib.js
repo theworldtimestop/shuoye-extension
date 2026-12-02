@@ -867,6 +867,29 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             guardContent("turnOver", (event, player) => W.isXujie(player) && !event.shuoyeWjForce, "翻面");
             guardContent("disableEquip", (event, player) => W.isXujie(player), "区域废除");
             guardContent("disableJudge", (event, player) => W.isXujie(player), "区域废除");
+            // 2.5）【日轮踢】“一名角色移出游戏时取消之”：修整（rest）也是移出游戏
+            // 引擎 content.rest 的日志同样是“移出了游戏”（content.js:11804-11807），
+            // 玩家截图里“X 移出了游戏”就是这条。包一层：场上只要还有活着的【日轮踢】持有者
+            // （贝奥武夫装备中），就不进入修整；后续对方调 restEnd() 会因 _status._rest_return
+            // 没有记录直接 return（content.js:11814-11816），不会报错。
+            try {
+                const restContent = lib.element.content.rest;
+                if (typeof restContent == "function" && !restContent._shuoyeWjRilunGuard) {
+                    const patchedRest = async function (event, trigger, player) {
+                        try {
+                            // 不排除自己：描述是“一名角色移出游戏时取消之”，与上面 proto.out 的旧行为保持一致
+                            const owner = (game.players || []).concat(game.dead || []).find((p) => p && p.isAlive && p.isAlive() && p.hasSkill("shuoye_wj_bw_rilun"));
+                            if (owner) {
+                                game.log(player, "因", owner, "的", "#g【日轮踢】", "未被移出游戏");
+                                return;
+                            }
+                        } catch (e) {}
+                        return restContent.apply(this, arguments);
+                    };
+                    patchedRest._shuoyeWjRilunGuard = true;
+                    lib.element.content.rest = patchedRest;
+                }
+            } catch (e) {}
             // 3）免疫跳过阶段
             const proto = (lib.element && lib.element.Player && lib.element.Player.prototype) || lib.element.player;
             if (proto && typeof proto.skip == "function" && !proto.skip._shuoyeWjPatched) {
@@ -1267,7 +1290,26 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                             _status.tempBackground = lib.shuoyeWj.bgImage;
                         }
                     } catch (e) {}
+                    // 引擎的 updateBackground 是「删旧节点 + 建新节点」（game/index.js:817-827），
+                    // 别的扩展挂在这个节点上的子节点会变孤儿。典型：五花米线【日和】把太阳节点
+                    // appendChild 到 ui.background（character_qlwh/skill.js:13204），换背景后它自己
+                    // 调 ui.background.removeChild(sun) 就抛 NotFoundError（skill.js:13215），
+                    // 玩家看到的就是那条 Alert（触发时机是羲和阵亡 → die → 清除 interval）。
+                    // 处理：替换前记下旧节点的子节点，新节点建好后原样搬回去。
+                    let orphanNodes = [];
+                    try {
+                        const oldBg = ui.background;
+                        if (oldBg && oldBg.childNodes && oldBg.childNodes.length) orphanNodes = Array.from(oldBg.childNodes);
+                    } catch (e) {}
                     const bgResult = baseUpdateBackground.apply(this, arguments);
+                    try {
+                        const newBg = ui.background;
+                        if (newBg && orphanNodes.length) {
+                            for (const node of orphanNodes) {
+                                if (node && node.parentNode !== newBg) newBg.appendChild(node);
+                            }
+                        }
+                    } catch (e) {}
                     // 背景元素每次 update 都会重建，重建后重新装上 DOM 守卫
                     try {
                         if (typeof lib.shuoyeWj.bgDomGuard == "function") lib.shuoyeWj.bgDomGuard();
@@ -1320,6 +1362,69 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 patchedOut._shuoyeWjPatched = true;
                 proto.out = patchedOut;
             }
+            // 8.1）【日轮踢】兜底：谁直接把 out 类加上去（国战【调虎离山】card/guozhan.js:2075-2078、
+            // 以及其它扩展的“直接改 class”写法）拦不到函数，就从 isOut() 这层兜：
+            // 只要场上还有活着的【日轮踢】持有者，任何离场判定都不成立，
+            // 并把 class / outCount / outSkills 还原（等同“取消移出游戏”）。
+            // 两项豁免：已阵亡（class 含 dead，含玩家退出/掉线后的移除，game/index.js:10295-10299）
+            // 与 removed（已经从对局里拿掉）一律不救。
+            // 常态开销：一次 classList.contains("out")（与原本 isOut 做的事一样）。
+            if (proto && typeof proto.isOut == "function" && !proto.isOut._shuoyeWjPatched) {
+                const baseIsOut = proto.isOut;
+                const patchedIsOut = function () {
+                    try {
+                        if (!this.classList || !this.classList.contains("out")) return false;
+                        if (this.classList.contains("dead") || this.removed) return true;
+                        const all = (game.players || []).concat(game.dead || []);
+                        const owner = all.find((p) => p && p.isAlive && p.isAlive() && p.hasSkill("shuoye_wj_bw_rilun"));
+                        if (owner) {
+                            const victim = this;
+                            // 本机先还原（客机上 game.broadcastAll 是空操作，得先自己清）
+                            try {
+                                victim.classList.remove("out");
+                                victim.outCount = 0;
+                                delete victim.outSkills;
+                            } catch (e) {}
+                            // 同时把“移出游戏”的源头技能摘掉（【调虎离山】diaohulishan 这类），
+                            // 否则人回来了但身上还挂着它的 group(undist)：
+                            // targetInRange 里 `player.hasSkill("undist")` 会让他自己用带距离的牌
+                            // 也打不到别人（library/index.js:11511-11513）——
+                            // 看上去就是“一回合不能用牌”的半天假状态。
+                            // 先清 class 再删技能：onremove 里再问 isOut() 时会直接返回 false，不会递归。
+                            // 只摘**临时技**：像【调虎离山】（addTempSkill(..., "roundEnd")）这类才对；
+                            // 少部分技能（如 saya_nodis、jsrgzhasi_undist）也带 group: undist
+                            // 但属于正常能力，不能误删。
+                            try {
+                                const list = victim.getSkills(true, false, false) || [];
+                                for (const s of list) {
+                                    if (!victim.tempSkills || !victim.tempSkills[s]) continue;
+                                    const info = lib.skill[s];
+                                    const g = info && info.group;
+                                    const gl = typeof g == "string" ? [g] : Array.isArray(g) ? g : [];
+                                    if (!gl.includes("undist")) continue;
+                                    if (victim.hasSkill(s)) victim.removeSkill(s);
+                                }
+                            } catch (e) {}
+                            try {
+                                game.broadcastAll(function (pid) {
+                                    try {
+                                        const p = (lib.playerOL && lib.playerOL[pid]) || (game.playerMap && game.playerMap[pid]);
+                                        if (!p) return;
+                                        if (p.classList && p.classList.contains("out")) p.classList.remove("out");
+                                        p.outCount = 0;
+                                        delete p.outSkills;
+                                    } catch (e) {}
+                                }, victim.playerid);
+                            } catch (e) {}
+                            game.log(victim, "因", owner, "的", "#g【日轮踢】", "未被移出游戏");
+                            return false;
+                        }
+                    } catch (e) {}
+                    return baseIsOut.apply(this, arguments);
+                };
+                patchedIsOut._shuoyeWjPatched = true;
+                proto.isOut = patchedIsOut;
+            }
             // 8.5）【虚界技】免疫“移出游戏”：扩展的移除接口统一走 game.removePlayerOL
             //（引擎本体里没有任何调用点，只有定义；五花米线【傲岸】ql_aoang → ql_removePlayer →
             // game.removePlayerOL 就是这条链路）。config.shuoyeWjForce 作为我们自己的内部放行开关。
@@ -1331,12 +1436,111 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                             game.log(player, "的", "#g【虚界技】", "免疫了移出游戏");
                             return player;
                         }
+                        // 【日轮踢】“一名角色移出游戏时取消之”：「贝奥武夫」装备着就拦下这条链路
+                        if (player && !(config && config.shuoyeWjForce)) {
+                            const owner = (game.players || []).concat(game.dead || []).find((p) => p && p.isAlive && p.isAlive() && p.hasSkill("shuoye_wj_bw_rilun"));
+                            if (owner) {
+                                game.log(player, "因", owner, "的", "#g【日轮踢】", "未被移出游戏");
+                                return player;
+                            }
+                        }
                     } catch (e) {}
                     return baseRemoveOL.apply(this, arguments);
                 };
                 patchedRemoveOL._shuoyeWjPatched = true;
                 game.removePlayerOL = patchedRemoveOL;
             }
+            // 8.6）【剑气追斩】“你的牌可指定游戏外目标”：
+            // 引擎 lib.filter.targetEnabled / targetEnabled2 / targetEnabledx 在询问 mod 之前
+            // 就因 isOut() 直接 return false（library/index.js:11349 / 11387 / 11425），
+            // 所以卡牌上的 mod.playerEnabled 返回 true 也没用，离场角色永远选不中。
+            // 这里把这三个入口包一层：离场目标 + 牌没声明 includeOut 时，先问 mod，
+            // 明确返回 true 才放行（返回 false / 未表态则维持引擎原来的拒绝）。
+            const shuoyeAllowOutTarget = function (card, player, target) {
+                try {
+                    if (!card || !target) return null;
+                    // 先按引擎原顺序处理“已移除 / 已死亡”，这两条仍然一票否决（与 11380-11388 一致）
+                    if (target.removed) return null;
+                    if (typeof target.isOut != "function" || !target.isOut()) return null;
+                    const info = get.info(card);
+                    if (!info) return null;
+                    if (!info.deadTarget && typeof target.isDead == "function" && target.isDead()) return null;
+                    if (info.includeOut) return null;
+                    const a = game.checkMod(card, player, target, "unchanged", "playerEnabled", player);
+                    if (a === true) return true;
+                    const b = game.checkMod(card, player, target, "unchanged", "targetEnabled", target);
+                    return b === true;
+                } catch (e) {
+                    return null;
+                }
+            };
+            try {
+                ["targetEnabled", "targetEnabled2", "targetEnabled3", "targetEnabledx"].forEach(function (key) {
+                    try {
+                        const base = lib.filter[key];
+                        if (typeof base != "function" || base._shuoyeWjOutPatched) return;
+                        const patched = function (card, player, target) {
+                            const verdict = shuoyeAllowOutTarget(card, player, target);
+                            if (verdict !== null) return verdict;
+                            return base.apply(this, arguments);
+                        };
+                        patched._shuoyeWjOutPatched = true;
+                        lib.filter[key] = patched;
+                    } catch (e) {}
+                });
+            } catch (e) {}
+            // 8.7）【剑气追斩】最后一关：lib.filter.targetInRange
+            // 离场角色身上通常带着【调虎离山】给的 undist（diaohulishan 的 group），
+            // 而 targetInRange 里有 `player.hasSkill("undist") || target.hasSkill("undist")` 直接 return false
+            //（library/index.js:11511-11513）—— 光放开 targetEnabled 依旧选不中。
+            // 这里对“离场目标 + mod 明确放行”的情况直接判 true（其余情况保持引擎原逻辑）。
+            try {
+                const baseTargetInRange = lib.filter.targetInRange;
+                if (typeof baseTargetInRange == "function" && !baseTargetInRange._shuoyeWjOutPatched) {
+                    const patchedInRange = function (card, player, target) {
+                        const verdict = shuoyeAllowOutTarget(card, player, target);
+                        if (verdict !== null) return verdict;
+                        return baseTargetInRange.apply(this, arguments);
+                    };
+                    patchedInRange._shuoyeWjOutPatched = true;
+                    lib.filter.targetInRange = patchedInRange;
+                }
+            } catch (e) {}
+            // 8.8）【剑气追斩】最后一处硬拦截：UI 的“可选目标”标记
+            // game.Check.target 里在调用 filterTarget 之前还有一道：
+            //   if (target.isOut() && !event.includeOut && !(event.skill?.includeOut) && !(card?.includeOut)) return false;
+            //（game/check.js:130-137）—— 离场角色根本不会被标记成 selectable，
+            // 前面三个 filter 包装全白做。
+            // 处理：持有【剑气追斩】的玩家选目标时临时把 event.includeOut 置 true，
+            // 让真正的判定落到 filterTarget（= 我们已包装的 targetEnabled* + targetInRange，
+            // 仍然需要 mod 明确放行才通过），算完立即恢复。
+            try {
+                const checkInst = game.Check;
+                if (checkInst && typeof checkInst.target == "function" && !checkInst.target._shuoyeWjOutPatched) {
+                    const baseCheckTarget = checkInst.target;
+                    const patchedCheckTarget = function (event) {
+                        let restore = false;
+                        try {
+                            const p = event && event.player;
+                            if (event && !event.includeOut && p && typeof p.hasSkill == "function" && p.hasSkill("shuoye_wj_my_jianqi")) {
+                                event.includeOut = true;
+                                restore = true;
+                            }
+                        } catch (e) {}
+                        try {
+                            return baseCheckTarget.apply(this, arguments);
+                        } finally {
+                            if (restore) {
+                                try {
+                                    delete event.includeOut;
+                                } catch (e) {}
+                            }
+                        }
+                    };
+                    patchedCheckTarget._shuoyeWjOutPatched = true;
+                    checkInst.target = patchedCheckTarget;
+                }
+            } catch (e) {}
             // 9）【“V的世界”】的 V 与维吉尔互相敌对
             if (typeof get.attitude == "function" && !get.attitude._shuoyeWjPatched) {
                 const baseAtt = get.attitude;

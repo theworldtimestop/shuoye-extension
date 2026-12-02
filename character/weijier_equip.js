@@ -86,6 +86,10 @@ const equipSkills = {
         mark: true,
         marktext: "斩",
         intro: {
+            // 标记悬停标题：没有 translate 名字时引擎会退回 get.translation(技能id) 直接显示 id
+            //（get/index.js:5379-5390：有 intro.name 就用它，否则用 get.translation(node.skill)），
+            // 所以这里必须显式给 name。**不**加 translate 条目，避免又被当成技能列出来。
+            name: "飞翔斩",
             content: "本回合内无法回复体力；受到伤害后体力上限调整至体力值",
         },
         trigger: { player: ["recoverBegin", "damageEnd"] },
@@ -634,7 +638,8 @@ const equipSkills = {
                 p.storage.shuoye_wj_bw_handi = 0;
             }, player);
             const turns = Math.max(1, game.countPlayer());
-            const list = game.filterPlayer((current) => current.isAlive());
+            // 只影响**其他角色**（不包含维吉尔本人）
+            const list = game.filterPlayer((current) => current !== player && current.isAlive());
             for (const current of list) {
                 lib.shuoyeWj.syncState(
                     (p, num) => {
@@ -649,7 +654,7 @@ const equipSkills = {
                     current.markSkill("shuoye_wj_bw_handi_lock");
                 } catch (e) {}
             }
-            game.log(player, "发动了", "#g【撼地烈狱】", "：所有角色", "#y" + turns, "回合内无法对自己使用牌");
+            game.log(player, "发动了", "#g【撼地烈狱】", "：其他角色", "#y" + turns, "回合内无法对自己使用牌");
         },
     },
     //#noname-kit-end skill:shuoye_wj_bw_handi
@@ -664,6 +669,8 @@ const equipSkills = {
         mark: true,
         marktext: "震",
         intro: {
+            // 同理：没 translate 就靠 intro.name 当悬停标题，否则会显示 shuoye_wj_bw_handi_lock
+            name: "撼地烈狱",
             content: "剩余回合数：$",
         },
         mod: {
@@ -913,11 +920,12 @@ const equipSkills = {
         forced: true,
         silent: true,
         popup: false,
-        // “一名角色获得牌后若大于其体力上限…”：按描述包含自己，不再排除维吉尔本人
+        // “一名**其他**角色获得牌后若大于其体力上限…”：不含维吉尔本人
         trigger: { global: "gainAfter" },
         filter(event, player) {
             const target = event.player;
             if (!target || !target.isAlive()) return false;
+            if (target === player) return false;
             if (target.storage.shuoye_wj_my_shenchong) return true;
             return target.countCards("h") > target.maxHp;
         },
@@ -956,6 +964,7 @@ const equipSkills = {
         mark: true,
         marktext: "刺",
         intro: {
+            name: "深冲利刺",
             content: "本回合内再获得牌时弃置之",
         },
         onremove(player) {
@@ -1082,6 +1091,7 @@ const equipSkills = {
         mark: true,
         marktext: "袭",
         intro: {
+            name: "急袭",
             content: "本回合无法使用牌",
         },
         mod: {
