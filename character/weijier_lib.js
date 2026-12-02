@@ -5,6 +5,11 @@ import { lib, game, ui, get, ai, _status } from "noname";
 // 回调里只允许依赖全局 lib / game / ui / get / _status，禁止引用模块闭包变量。
 export const WJ_EQUIP_ORDER = ["shuoye_wj_yanmodao", "shuoye_wj_beiaowufu", "shuoye_wj_meiyingren", "shuoye_wj_huanjingjian"];
 
+// 【虚界技】里「若游戏结算时你与主公均未死亡，且你方阵营未获胜，你取消此次结算」这条已停用：
+// 它靠在 game.over 上挂补丁拦结算，联机时引擎还会把这个补丁的函数本体发给客机执行。
+// 逻辑仍保留在 installXujie 的第 6 步，需要恢复时把这里改成 true 即可。
+export const WJ_OVER_CANCEL_ENABLED = false;
+
 if (!lib.shuoyeWj) lib.shuoyeWj = {};
 {
     // 每次加载都把成员重新赋一遍：重载扩展时 lib.shuoyeWj 已经存在，
@@ -917,7 +922,9 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 proto.die = patchedDie;
             }
             // 6）结算取消：虚界持有者与主公都存活、且其一方未获胜时取消该次结算
-            if (typeof game.over == "function" && !game.over._shuoyeWjPatched) {
+            // 已按需求停用（WJ_OVER_CANCEL_ENABLED = false）：不再接管 game.over，
+            // 引擎的结算照常走；想恢复就打开上面的开关。
+            if (WJ_OVER_CANCEL_ENABLED && typeof game.over == "function" && !game.over._shuoyeWjPatched) {
                 // ！引擎在联机结束时会把 game.over 的函数本体直接发给客机执行
                 // （game/index.js:6622 `clients[i].send(game.over, ...)`），只有两种例外：
                 // 一个是 ui.create.giveup，一个就是这里。所以这个函数体里不能引用任何闭包变量，
@@ -1391,7 +1398,7 @@ function wjRegisterPoptip() {
         lib.poptip.add({
             id: "shuoye_wj_xujie_term",
             name: "虚界技",
-            info: "均为全局技能，武将牌上不存在此技能，所以不可被复制，夺取，改变，失去，无效，且不会因改变武将牌而失去。拥有此标签的技能拥有者获得如下效果：若游戏结算时你与主公均未死亡，且你方阵营未获胜，你取消此次结算，你免疫即死效果，失去/跳过阶段，失去体力，失去体力上限，翻面，你的区域不会被废除，受到大于1伤害时改为1，你不会获得除原本拥有技能之外的技能。你造成的伤害均视为【绝毁伤害】，你的牌必定可以使用，必定可以响应其他角色的牌。",
+            info: "均为全局技能，武将牌上不存在此技能，所以不可被复制，夺取，改变，失去，无效，且不会因改变武将牌而失去。拥有此标签的技能拥有者获得如下效果：你免疫即死效果，失去/跳过阶段，失去体力，失去体力上限，翻面，你的区域不会被废除，受到大于1伤害时改为1，你不会获得除原本拥有技能之外的技能。你造成的伤害均视为【绝毁伤害】，你的牌必定可以使用，必定可以响应其他角色的牌。",
         });
     } catch (e) {}
 }
