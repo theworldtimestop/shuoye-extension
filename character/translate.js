@@ -1453,7 +1453,7 @@ shuoye_kuanggu: "狂骨",
 //#noname-kit-begin translate:shuoye_silie
     shuoye_silie: "维特鲁姆撕裂",
     shuoye_silie_ab: "【维特鲁姆撕裂】",
-    shuoye_silie_info: "持恒技，一名角色非因此法对/受到你造成伤害时，若其体力上限/手牌数不小于你，调整至与你相同。否则你可令其本回合无法使用或打出牌，然后你对其使用一张牌，此牌不可响应无任何限制且不计入次数。此牌若为伤害牌且结算后其体力值未减少，你可令其本回合技能失效，然后额外结算直到其体力减少。",
+    shuoye_silie_info: "持恒技，一名角色非因此法对/受到你造成伤害时，若其体力上限/手牌数不小于你，调整至与你相同。否则你可令其本回合无法使用或打出牌，然后你对其使用一张牌，此牌不可响应无任何限制且不计入次数。此牌若为伤害牌且结算后其体力值未减少，你可令其本回合技能失效，然后额外结算直到其体力减少（至多你体力上限次）。",
 //#noname-kit-end translate:shuoye_silie
 //#noname-kit-begin translate:shuoye_tiewan_phase
     shuoye_tiewan_phase: "铁腕·失阶",

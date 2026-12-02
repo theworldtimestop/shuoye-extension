@@ -2906,6 +2906,15 @@ if (!lib.shuoyeChan) {
             if (!cards || !cards.length) return false;
             return !lib.shuoyeChan.buquDuplicate(player);
         },
+        // 【疾风】“距离1”的判定口径：她算别人距离恒为1，只有 undist（不受距离影响）例外。
+        // 注意不能直接用 get.distance：它先 globalFrom（我们→1）再 globalTo（目标的 +1 马 / 飞影）
+        // （get/index.js:3575-3576），带马的目标会被算成 2，导致“能杀到却不加伤”。
+        jifengRange(player, target) {
+            if (!player || !target || player === target) return false;
+            if (typeof player.hasSkill == "function" && player.hasSkill("undist")) return false;
+            if (typeof target.hasSkill == "function" && target.hasSkill("undist")) return false;
+            return true;
+        },
     };
 }
 
@@ -27550,7 +27559,9 @@ shuoye_shanxian: {
             if (get.name(card) === "huogong") {
                 return;
             }
-            for (let index = 0; index < 10; index++) {
+            // 额外结算次数上限：你的体力上限次
+            const repeatLimit = Math.max(0, player.maxHp);
+            for (let index = 0; index < repeatLimit; index++) {
                 if (!target.isIn() || target.isDead() || !player.isIn() || player.isDead()) {
                     break;
                 }
@@ -29332,6 +29343,19 @@ shuoye_shanxian: {
             player: ["changeHp", "damageBegin1"],
             source: "damageBegin1",
         },
+        // 联机重连专用：player.getState() 不带 storage，客机重建玩家对象后已记录的点数会丢，
+        // 由持有【凌波】的玩家通过 game.requestSkillData 向主机要一次（单播回应，不广播）。
+        sync: {
+            points(requestingPlayer, timeout) {
+                const map = {};
+                for (const p of (game.players || []).concat(game.dead || [])) {
+                    if (!p || !p.storage) continue;
+                    const list = p.storage.shuoye_sp_lingbo;
+                    if (Array.isArray(list) && list.length) map[p.playerid] = list.slice(0);
+                }
+                return map;
+            },
+        },
         filter(event, player, name) {
             if (name === "changeHp") return true;
             return event.player === player || event.source === player;
@@ -29394,6 +29418,12 @@ shuoye_shanxian: {
         filter(event, player) {
             return event.num > 0 && !event.source && !event.unreal;
         },
+        // 描述是“受到一点无来源伤害时”，所以按每点各发动一次：
+        // getIndex 返回 n，引擎会把这一条触发拆成 n 次依次结算（每次各摸一张牌、各选一项）。
+        getIndex(event, player) {
+            const num = Math.floor(event.num);
+            return num > 0 ? num : 1;
+        },
         async cost(event, trigger, player) {
             // 本机人类玩家：取消放到弹窗外的控制栏（ui.confirm）；
             // 客机/托管/AI：cost 不在对方机器执行、到不了外部按钮，所以把取消写进一开始就传下去的 options 里，
@@ -29419,7 +29449,10 @@ shuoye_shanxian: {
             let choice;
             try {
                 const result = await next.forResult();
-                choice = result && result.control;
+                // 人类（dialogcontrol）：选中项在 result.control；
+                // AI/托管：引擎走 chooseControl 的 ai 分支，只回 { bool: <ai 选中的控制项字符串> }，没有 control，
+                // 两种都要取，否则 AI/托管的【浮岚】永远不会发动
+                choice = result && (result.control || (typeof result.bool == "string" ? result.bool : null));
             } finally {
                 if (cancelBar && cancelBar.parentNode) cancelBar.close();
             }
@@ -29485,8 +29518,14 @@ shuoye_shanxian: {
                 if (player.countMark("shuoye_sp_fulan_power") > 0) return true;
             },
             cardUsable(card, player, num) {
-                const count = player.countMark("shuoye_sp_fulan_power");
-                if (count > 0 && typeof num == "number") return num + count;
+                // 「无限制」= 有标记期间这张牌完全不受次数限制，返回 Infinity（与维吉尔【集中·无限制】一致）。
+                // 旧写法 num + 剩余标记数 在“用一张扣一层”的模型下会自相矛盾：
+                // 同一张牌既让 countUsed +1、又让标记 -1，两面对撞，
+                // 攒到 2 层时，出到第 3 张反而判灰（countUsed 2 < 1 + 剩余 0 不成立）。
+                // 引擎：lib.filter.cardUsable 用 countUsed < num（library/index.js:11210），
+                // getCardUsable 用 num - countUsed（player.js:12250），Infinity 两边都成立。
+                // 标记仍是每次使用牌扣 1 层（useCard0），用完自动回到原限制。
+                if (player.countMark("shuoye_sp_fulan_power") > 0) return Infinity;
             },
         },
         trigger: {
@@ -29495,19 +29534,22 @@ shuoye_shanxian: {
         filter(event, player) {
             if (!event.card) return false;
             if (player.countMark("shuoye_sp_fulan_power") <= 0) return false;
-            // 只有“使用牌”才消耗一层：打出（respond）绝不能扣，
-            // 被 cardsRespond 链包住的“使用”（如响应窗口里被强制使用）也不扣
+            // 只有“使用牌”才消耗一层：打出（respond 链里的牌）绝不能扣
             if (event.name && event.name !== "useCard") return false;
-            if (typeof event.getParent == "function" && event.getParent("respond")) return false;
+            // 引擎的 getParent 找不到祖先时返回的是 {}（真值），必须传 forced=true 才会返回 undefined；
+            // 少写这个 true 会把所有“使用”也判成“在 respond 里”而全部挡掉，
+            // 表现为只加了「限」却永不消耗、伤害/回复量也没有 +1（日志也不会出现）。
+            if (typeof event.getParent == "function" && event.getParent("respond", true)) return false;
             return true;
         },
         async content(event, trigger, player) {
             player.removeMark("shuoye_sp_fulan_power", 1);
             // 日志写明是“使用”哪张牌消耗的，便于排查有没有打出误扣
             game.log(player, "的", "#g【浮岚】", "因使用", trigger.card, "消耗了", "#y一层「限」", "（剩", player.countMark("shuoye_sp_fulan_power"), "）");
-            // 不消耗使用次数（useCard0 在引擎计次数之前，置 addCount=false 即可）
-            trigger.addCount = false;
             // 伤害/回复量+1：改写该牌伤害/回复的基数（每个目标、每次结算都+1，不随标记叠加）
+            // 注意：这里不碰 trigger.addCount —— 引擎在 useCard 第一步（content.js:9179）就已经把使用次数 +1 了，
+            // 在 useCard0 里置 addCount=false 拦不住，反而会压掉 nocount 一类“不计入次数”技能的判定；
+            // 本技能是「无限制但占上限」，次数就正常算。
             const info = get.info(trigger.card, false);
             const current = typeof trigger.baseDamage == "number" ? trigger.baseDamage : (info && typeof info.baseDamage == "number" ? info.baseDamage : 1);
             trigger.baseDamage = current + 1;
@@ -29536,7 +29578,10 @@ shuoye_shanxian: {
                     return "取消发动";
                 })
                 .forResult();
-            const choice = result && result.control;
+            // 人类（dialogcontrol）：选中项在 result.control；
+            // AI/托管：引擎走 chooseControl 的 ai 分支，只回 { bool: <ai 选中的控制项字符串> }，没有 control，
+            // 两种都要取，否则 AI/托管的【幽溟】永远不会发动
+            const choice = result && (result.control || (typeof result.bool == "string" ? result.bool : null));
             // 不返回 control 字段：否则引擎会按 "cancel" 关键字重算 bool，这里自己判定取消
             event.result = {
                 bool: !!choice && choice !== "取消发动",
@@ -29975,6 +30020,17 @@ shuoye_shanxian: {
             inRange(from, to) {
                 if (from !== to) return true;
             },
+            // 关键：顺手牵羊、兵粮寸断这类牌用的是 `range: { global: 1 }`，
+            // 它们在 lib.filter.targetInRange 里走 get.distance(player, target, "global")，
+            // 而 get.distance 是“先 globalFrom、再 globalTo”（get/index.js:3575-3576）——
+            // 目标的 +1 马 / 飞影会在我们之后把距离再加回去。
+            // 所以直接给 targetInRange 一个 true（lib.filter.targetInRange:11498-11503 会优先采纳），
+            // 才能真正做到“计算距离恒为1”。
+            targetInRange(card, player, target) {
+                if (!player || !target || player === target) return;
+                if (player.hasSkill("undist") || target.hasSkill("undist")) return;
+                return true;
+            },
         },
         subSkill: {
             damage: {
@@ -29993,7 +30049,8 @@ shuoye_shanxian: {
                     const target = event.player;
                     if (!target || target == player) return false;
                     if (!(Number(event.num) || 0)) return false;
-                    if (player.distanceTo(target) !== 1) return false;
+                    // 距离口径走 jifengRange，不用 distanceTo：否则带 +1 马的目标会被算成距离 2
+                    if (!lib.shuoyeChan.jifengRange(player, target)) return false;
                     return player.countCards("he") > 0;
                 },
                 async content(event, trigger, player) {

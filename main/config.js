@@ -61,6 +61,11 @@ export const config = {
         init: false,
         intro: "开启后，尼禄出牌阶段会出现「调试」按钮，可调整黄金之杯的剩余牌数。",
     },
+    wj_ciyuanjue_debug: {
+        name: "次元斩·绝调试",
+        init: false,
+        intro: "开启后，维吉尔出牌阶段多一个「次元斩·绝（调试）」主动技：对一名角色走一遍完整【次元斩·绝】结算（技能失效、获得【不屈】、1 点伤害记录翻倍并立即结算），用于查看表现。",
+    },
     zuosha_debug: {
         name: "坐杀博徒调试",
         init: false,

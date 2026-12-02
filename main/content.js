@@ -30,6 +30,9 @@ export async function content(config, pack) {
         }
         lib.translate["group_shou"] = "兽势力";
     } catch (e) {}
+    // 【维吉尔】势力「魔」：直接用官方已有的 devil 势力（魔关羽/蚀心入魔那一套），
+    // 引擎自带 devil: "魔"、devil2: "入魔"、devilColor 与 image/card/group_devil.png，
+    // 不用再自己 addGroup。
     // 【跛脚羊】自定义势力「屠」（暂无势力图，仅注册名称）
     try {
         if (!lib.group.includes("tu")) {
@@ -92,7 +95,9 @@ export async function content(config, pack) {
                 ".xskill > div[data-color]:has(span.shs-gold)::after{content:'：';font-size:16px;color:#5a4a72;}" +
                 // 带 span 样式的技能名（尼禄 / iF 五条悟）：70px 固定宽度的技能名标签改成按内容自适应，
                 // 配合 translate.js 里的 <span class="shs-gold">全名</span> 就能完整显示长技能名
-                ".skill:has(span.shs-gold){width:auto !important;min-width:70px;max-width:none;white-space:nowrap;}" +
+                // 只放宽“场上武将牌下方的技能名”；不加 .player 前缀会命中查看资料/弹窗里的 70px 格子，
+                // 导致名字与描述文字重叠（维吉尔/尼禄这类带 span 的技能名尤其明显）。
+                ".player .skill:has(span.shs-gold){width:auto !important;min-width:70px;max-width:none;white-space:nowrap;}" +
                 ".xskill > div[data-color] span.shs-gold{white-space:nowrap;overflow:visible;}" +
                 "@keyframes snfGlowPulse{0%,100%{opacity:.5;transform:scale(.97);}50%{opacity:.9;transform:scale(1.04);}}" +
                 "@keyframes snfSpikePulse{0%,100%{opacity:.18;}50%{opacity:.95;}}" +
@@ -548,9 +553,35 @@ export async function content(config, pack) {
             } catch (e) {}
         });
     } catch (e) {}
+    // 带样式（含 HTML 标签）的技能名，标记文字不能取名字首字符（会变成 "<"）。
+    // 统一改成“名字里第一个汉字/字母/数字”：坐杀博徒→坐、拿手好戏→拿、“V的世界”→V。
+    const shuoyeMarkFirstChar = (text) => {
+        if (typeof text != "string" || !text) return "";
+        const plain = text.replace(/<[^>]*>/g, "");
+        const hit = plain.match(/[\u4e00-\u9fa5A-Za-z0-9]/);
+        return hit ? hit[0] : "";
+    };
+    const shuoyeFixMarkText = () => {
+        try {
+            if (!lib.translate || !lib.skill) return;
+            for (const id in lib.skill) {
+                const name = lib.translate[id];
+                if (typeof name != "string" || name.indexOf("<") < 0) continue;
+                const info = lib.skill[id];
+                if (!info || info.marktext || info.markimage || info.markimage2) continue;
+                const cur = lib.translate[id + "_bg"];
+                if (typeof cur == "string" && cur && cur.indexOf("<") < 0) continue;
+                const ch = shuoyeMarkFirstChar(name);
+                if (ch) lib.translate[id + "_bg"] = ch;
+            }
+        } catch (e) {}
+    };
+    shuoyeFixMarkText();
+    if (lib.arenaReady) lib.arenaReady.push(shuoyeFixMarkText);
+
     // 评级：SSS -> legend，SS -> epic，S -> rare，A -> junk
     const shuoyeRarity = {
-        legend: ["shuoye_u_aoerjiamali", "shuoye_taikongyishitaer", "shuoye_shuoye", "shuoye_zhenshiqiaotelude", "shuoye_yiguyoutai", "shuoye_lixin", "shuoye_shengyuxieyan", "shuoye_nilu", "shuoye_cuige", "shuoye_chanliuzi"],
+        legend: ["shuoye_weijier", "shuoye_u_aoerjiamali", "shuoye_taikongyishitaer", "shuoye_shuoye", "shuoye_zhenshiqiaotelude", "shuoye_yiguyoutai", "shuoye_lixin", "shuoye_shengyuxieyan", "shuoye_nilu", "shuoye_cuige", "shuoye_chanliuzi"],
         epic: ["shuoye_ifwutiaowu", "shuoye_weiyan", "shuoye_chengjinji", "shuoye_miaoshitiannv", "shuoye_tianqixinghun", "shuoye_xituo", "shuoye_qiaolienide", "shuoye_chongtiansiling", "shuoye_luxi", "shuoye_wuweijuezhe", "shuoye_kongyuanxingzhe", "shuoye_wuxinchan", "shuoye_shenguojia", "shuoye_dilutianfeng", "shuoye_lx_guang", "shuoye_lx_an", "shuoye_richekuanjian", "shuoye_mankanshizhenzi", "shuoye_bojiaoyang", "shuoye_leidianyayi", "shuoye_nuolan", "shuoye_dihuangzhirong", "shuoye_mou_nutaocanglan", "shuoye_leiyi"],
         rare: [
             "shuoye_zuguoren", "shuoye_ailisi", "shuoye_feiniaomashi", "shuoye_fengchuanxiangzi",

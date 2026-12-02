@@ -12,18 +12,22 @@ import dynamicTranslates from "./dynamicTranslate.js";
 import voices from "./voices.js";
 import { characterSort, characterSortTranslate } from "./sort.js";
 import { characters as epicCharacters, skills as epicSkills, translates as epicTranslates, titles as epicTitles } from "./epicThree.js";
+// 【维吉尔】并入本包（技能见 weijier_skill.js / weijier_equip.js，补丁与公共函数见 weijier_lib.js）
+import { characters as wjCharacters, cards as wjCards, skills as wjSkills, translates as wjTranslates, intros as wjIntros, titles as wjTitles } from "./weijier.js";
 
 game.import("character", function () {
 	const shuoye = {
 		name: "shuoye",
 		connect: true,
-		character: { ...characters, ...epicCharacters },
+		character: { ...characters, ...epicCharacters, ...wjCharacters },
 		characterSort: {
 			shuoye: characterSort,
 		},
 		characterFilter: { ...characterFilters },
-		characterTitle: {...characterTitles, ...epicTitles},
+		characterTitle: {...characterTitles, ...epicTitles, ...wjTitles},
 		characterSubstitute: {
+			// 【维吉尔】真魔人形态：形态切换时由 lib.shuoyeWj.zhenCheck 调 player.changeSkin 使用
+			shuoye_weijier: [["shuoye_weijier_zhenmoren", ["ext:朔夜/image/shuoye_weijier_zhenmoren.png"]]],
 			shuoye_ifwutiaowu: [["shuoye_ifwutiaowu_awaken", ["ext:朔夜/image/shuoye_ifwutiaowu_awaken.jpg"]]],
 			shuoye_weiyan: [
 				["shuoye_weiyan_achieve", ["ext:朔夜/image/shuoye_weiyan_achieve.jpg"]],
@@ -52,11 +56,11 @@ game.import("character", function () {
 			],
 		},
 		dynamicTranslate: { ...dynamicTranslates },
-		characterIntro: { ...characterIntros },
+		characterIntro: { ...characterIntros, ...wjIntros },
 		characterReplace: { ...characterReplaces },
-		card: { ...cards },
-		skill: { ...skills, ...epicSkills },
-		translate: { ...translates, ...epicTranslates, ...voices, ...characterSortTranslate },
+		card: { ...cards, ...wjCards },
+		skill: { ...skills, ...epicSkills, ...wjSkills },
+		translate: { ...translates, ...epicTranslates, ...wjTranslates, ...voices, ...characterSortTranslate },
 		pinyins: { ...pinyins },
 	};
     // 【阳间模式】iF五条悟的【无量空处】在该模式下整技禁用（filter 见 skill.js）。
@@ -161,6 +165,17 @@ game.import("character", function () {
     } catch (e) {
         console.error("[朔夜] 缠流子技能词条装饰失败", e);
     }
+    // 【次元斩·绝】调试开关：开了才把调试主动技挂给维吉尔（与【黄金之杯调试】同款做法）
+    try {
+        const wjChar = shuoye.character && shuoye.character.shuoye_weijier;
+        if (wjChar && Array.isArray(wjChar.skills)) {
+            const debugSkill = "shuoye_wj_ciyuanjue_debug";
+            const debugOn = !!lib.config["extension_朔夜_wj_ciyuanjue_debug"];
+            const idx = wjChar.skills.indexOf(debugSkill);
+            if (debugOn && idx < 0) wjChar.skills.push(debugSkill);
+            if (!debugOn && idx >= 0) wjChar.skills.splice(idx, 1);
+        }
+    } catch (e) {}
     return shuoye;
 });
 

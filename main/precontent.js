@@ -1114,6 +1114,49 @@ export async function precontent() {
         } catch (e) {}
     };
     lib.shuoyeApplySummonMarkers = shuoyeApplySummonMarkers;
+
+    // ---- 联机重连：补回【凌波】已记录的点数 ----
+    // player.getState() 不带 storage，客机重连时玩家对象被 state 重建，
+    // storage.shuoye_sp_lingbo（以及“点”标记）会丢。
+    // 由持有【凌波】的玩家向主机要一次（技能 sync.points，走 dataReply 单播、不广播），拿到后写回 storage 并重画标记。
+    // 引擎 respondSkillData 会校验技能归属，所以只有持有者能请求；其它客机上的这名角色靠后续 get.skillState 同步，这里不重复请求。
+    const shuoyeRestoreLingboPoints = () => {
+        try {
+            if (!game.online) return; // 只在客机跑
+            if (typeof game.requestSkillData !== "function") return;
+            const me = game.me;
+            if (!me) return;
+            const hasLingbo =
+                me.name1 === "shuoye_sp_nutaocanglan" ||
+                me.name2 === "shuoye_sp_nutaocanglan" ||
+                (typeof me.hasSkill == "function" && me.hasSkill("shuoye_sp_lingbo", true, true, false));
+            if (!hasLingbo) return;
+            game.requestSkillData("shuoye_sp_lingbo", "points", 3000)
+                .then(([ok, map]) => {
+                    if (!ok || !map || typeof map != "object") return;
+                    for (const pid in map) {
+                        const p = (lib.playerOL && lib.playerOL[pid]) || (game.playerMap && game.playerMap[pid]);
+                        if (!p) continue;
+                        if (!p.storage) p.storage = {};
+                        p.storage.shuoye_sp_lingbo = map[pid].slice(0);
+                        try {
+                            // 客机上 game.broadcast 直接返回，这里只重建本机标记，不会二次广播（同引擎 markSkill 的客机分支）
+                            const info = lib.skill.shuoye_sp_lingbo && lib.skill.shuoye_sp_lingbo.intro;
+                            if (info) {
+                                if (p.marks.shuoye_sp_lingbo) {
+                                    p.marks.shuoye_sp_lingbo.info = info;
+                                } else if (typeof p.mark == "function") {
+                                    p.marks.shuoye_sp_lingbo = p.mark("shuoye_sp_lingbo", info);
+                                }
+                            }
+                            if (typeof p.updateMarks == "function") p.updateMarks();
+                        } catch (e) {}
+                    }
+                })
+                .catch(() => {});
+        } catch (e) {}
+    };
+    lib.shuoyeRestoreLingboPoints = shuoyeRestoreLingboPoints;
     try {
         if (lib.message && lib.message.client && typeof lib.message.client.reinit === "function" && !lib.message.client.reinit._shuoyeHook) {
             const origReinit = lib.message.client.reinit;
@@ -1122,6 +1165,7 @@ export async function precontent() {
                 setTimeout(shuoyeApplySummonMarkers, 0);
                 setTimeout(shuoyeApplySummonMarkers, 300);
                 setTimeout(shuoyeApplySummonMarkers, 1500);
+                setTimeout(shuoyeRestoreLingboPoints, 600);
                 return out;
             };
             hookedReinit._shuoyeHook = true;
@@ -1130,10 +1174,15 @@ export async function precontent() {
     } catch (e) {}
     if (lib.arenaReady) {
         lib.arenaReady.push(shuoyeApplySummonMarkers);
+        lib.arenaReady.push(shuoyeRestoreLingboPoints);
     }
 
     lib.arenaReady.push(() => {
         if (get.mode() == "boss") {
+            // 【维吉尔】既是可选武将，也是 BOSS（与 U-奥尔加玛丽 同款：只在 boss 模式打 isBoss）
+            if (lib.character.shuoye_weijier) {
+                lib.character.shuoye_weijier.isBoss = true;
+            }
             lib.character.shuoye_u_aoerjiamali.isBoss = true;
             // 最终的摄政王-崔格：只在 boss 挑战里作为 boss 出现（数据里是 isUnseen，
             // 不参与任何普通选将/点将/图鉴；这里仅在 boss 模式给它打上 isBoss）

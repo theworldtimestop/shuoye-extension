@@ -12,6 +12,7 @@ const banCharacters = [
 	"shuoye_kongzhilvzhe",
 	"shuoye_cuige",
 	"shuoye_chanliuzi",
+	"shuoye_weijier",
 ];
 
 // 【区模式】开启后仅保留这些武将
@@ -88,5 +89,14 @@ for (const name of ["shuoye_lx_guang", "shuoye_lx_an"]) {
 		return !!lib.config.extension_朔夜_lixin_debug;
 	};
 }
+
+// 【维吉尔】数据在 weijier.js，不在上面的遍历里，这里单独登记：计入「禁顶阴」、阳间模式禁用
+characterFilters.shuoye_weijier = () => {
+	if (lib.config.extension_朔夜_qumoshi) return false;
+	return !lib.config.extension_朔夜_jinmiao;
+};
+// 【魔影】/「V」为召唤物：不进选将池
+characterFilters.shuoye_wj_moying = () => false;
+characterFilters.shuoye_wj_v = () => false;
 
 export default characterFilters;
