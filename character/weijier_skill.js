@@ -531,6 +531,8 @@ const skills = {
     // ==================== 魔影 ====================
     //#noname-kit-begin skill:shuoye_wj_moneng
     shuoye_wj_moneng: {
+        // 带虚界技标签：只为了“不可被复制 / 夺取 / 无效”（持有者效果由 isXujie 排除召唤物）
+        shuoyeXujie: true,
         nobracket: true,
         forced: true,
         locked: true,
@@ -552,6 +554,7 @@ const skills = {
     //#noname-kit-end skill:shuoye_wj_moneng
     //#noname-kit-begin skill:shuoye_wj_yingliu
     shuoye_wj_yingliu: {
+        shuoyeXujie: true,
         nobracket: true,
         forced: true,
         locked: true,
@@ -582,6 +585,7 @@ const skills = {
     // ==================== “V” ====================
     //#noname-kit-begin skill:shuoye_wjv_shouzhang
     shuoye_wjv_shouzhang: {
+        shuoyeXujie: true,
         nobracket: true,
         forced: true,
         locked: true,
@@ -610,6 +614,7 @@ const skills = {
     //#noname-kit-end skill:shuoye_wjv_shouzhang
     //#noname-kit-begin skill:shuoye_wjv_griffon
     shuoye_wjv_griffon: {
+        shuoyeXujie: true,
         nobracket: true,
         forced: true,
         locked: true,
@@ -635,6 +640,7 @@ const skills = {
     //#noname-kit-end skill:shuoye_wjv_griffon
     //#noname-kit-begin skill:shuoye_wjv_heibao
     shuoye_wjv_heibao: {
+        shuoyeXujie: true,
         nobracket: true,
         forced: true,
         locked: true,
@@ -654,6 +660,7 @@ const skills = {
     //#noname-kit-end skill:shuoye_wjv_heibao
     //#noname-kit-begin skill:shuoye_wjv_heibao_use
     shuoye_wjv_heibao_use: {
+        shuoyeXujie: true,
         // “将两张【影】当做任意非因此法使用过的牌使用或打出”
         // 写法参考不死者之王【武库】：chooseButton 选牌名，backup 里把牌当作该牌名用。
         enable: ["chooseToUse", "chooseToRespond"],
@@ -730,6 +737,7 @@ const skills = {
     //#noname-kit-end skill:shuoye_wjv_heibao_use
     //#noname-kit-begin skill:shuoye_wjv_emeng
     shuoye_wjv_emeng: {
+        shuoyeXujie: true,
         nobracket: true,
         forced: true,
         locked: true,
@@ -760,6 +768,7 @@ const skills = {
     //#noname-kit-end skill:shuoye_wjv_emeng
     //#noname-kit-begin skill:shuoye_wjv_morenxin
     shuoye_wjv_morenxin: {
+        shuoyeXujie: true,
         nobracket: true,
         forced: true,
         locked: true,
@@ -802,6 +811,7 @@ const skills = {
     //#noname-kit-begin skill:shuoye_wjv_morenxin_reset
     // 回合开始清掉「本回合已触发」标记（phaseBeforeStart 是回合级事件，content.js:4148-4150）
     shuoye_wjv_morenxin_reset: {
+        shuoyeXujie: true,
         charlotte: true,
         silent: true,
         popup: false,
@@ -824,6 +834,7 @@ const skills = {
     //#noname-kit-end skill:shuoye_wjv_morenxin_reset
     //#noname-kit-begin skill:shuoye_wjv_enemy
     shuoye_wjv_enemy: {
+        shuoyeXujie: true,
         charlotte: true,
         silent: true,
         popup: false,

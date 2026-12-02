@@ -1,6 +1,6 @@
 {
   "version": "0.1.55",
-  "update": "新增：维吉尔",
+  "update": "新增维吉尔",
   "files": {
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
     "audio/die/shuoye_lixin1.mp3": "38f6358fb73b555f59238043602e0066c78fd674",
@@ -309,7 +309,7 @@
     "character/index.js": "0b39d056aa012d9da55030a30cb65cc230e56f2d",
     "character/intro.js": "428ef5d9d7a5571b701e633a1273beb9940a952d",
     "character/pinyin.js": "10dd31f0d1ce38d0c83ee448cd7fd890d0b389f5",
-    "character/skill.js": "46a9c188841e853b44bdc4c67b328246ad16cec1",
+    "character/skill.js": "25f9c1148567514d5dd3d4fba2238b795d55deab",
     "character/skill.js.bak-nilu-anim": "0ca573b31e2359403c692043b2a9d7cf996476cb",
     "character/skill.js.bak-nilu-anim2": "67cabbd602699bc5dd1f19dc9f2c4e5f9313343d",
     "character/skillPatch.js": "f6b50867d3c162a8f824ef1f4b2fbed067574be2",
@@ -320,9 +320,9 @@
     "character/weijier.js": "b10f0f4a782797716200039f14c04539d121b431",
     "character/weijier_equip.js": "634a4fc7e84ee1d8f7e4e3338b850ffc6ed4030d",
     "character/weijier_fx.js": "97463e54017d1ef4de22da33f2fcef1e9e03f0e4",
-    "character/weijier_lib.js": "17569dc09d14e2b2c60f175ffec7b3523a23371a",
+    "character/weijier_lib.js": "d47c19efaf24fa3a40fd2c6ba2432dab22f36729",
     "character/weijier_rank.js": "e54cd22db5bb840adc19ec2abd46cd9846514ac2",
-    "character/weijier_skill.js": "bc0014a359267f2f6193ba91c50c8ac65cf1a11b",
+    "character/weijier_skill.js": "e940dee74bcf8b253d2c5810f4c70dc8c9bce409",
     "diedai.mp4": "0d60f62a791425b13e785a32211e1fc48381bc6e",
     "dybl_mengyan1.mp3": "08905d3793554b71a9864691d70c9061d95dceb3",
     "dybl_mengyan2.mp3": "492864be7c1f17ed6cc6257ead267a50e74f535b",

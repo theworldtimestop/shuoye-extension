@@ -5281,7 +5281,8 @@ const skills = {
                     return target.getSkills(null, false, false).filter((skill) => {
                         if (player2.hasSkill(skill)) return false;
                         const info = get.info(skill);
-                        return info && !info.charlotte;
+                        // 虚界技（含维吉尔体系）不可被复制：连候选都不列出来
+                        return info && !info.charlotte && !info.shuoyeXujie;
                     }).length > 0;
                 },
                 ai(target) {
@@ -5292,7 +5293,7 @@ const skills = {
                             const skills2 = target2.getSkills(null, false, false).filter((skill) => {
                                 if (player2.hasSkill(skill)) return false;
                                 const info = get.info(skill);
-                                return info && !info.charlotte;
+                                return info && !info.charlotte && !info.shuoyeXujie;
                             });
                             return Math.max(...skills2.map((skill) => get.skillRank(skill)));
                         })
@@ -5304,7 +5305,8 @@ const skills = {
             const target = event.targets[0];
             const skills2 = target.getSkills(null, false, false).removeArray(player.getSkills(null, false, false)).filter((skill) => {
                 const info = get.info(skill);
-                return info && !info.charlotte;
+                // 虚界技（含维吉尔本体 / V / 魔影 / 装备）不可被复制
+                return info && !info.charlotte && !info.shuoyeXujie;
             });
             if (skills2.length) {
                 const list = [];

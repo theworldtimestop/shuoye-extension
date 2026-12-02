@@ -23,8 +23,36 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
         vId: "shuoye_wj_v",
         bgmPath: "extension/朔夜/audio/skill/shuoye_wj_bgm1.mp3",
         // ---- 虚界技判定：只看“是否真的持有带该标签的技能”，不看角色名 ----
+        // 武将牌上的虚界技（本体 / 双将两半都算），按 name1|name2 缓存。
+        // 不调 isXujie（它内部会扫技能表），仅供“不可被失去”的兜底修复使用。
+        xujieSkillsOf(player) {
+            if (!player) return [];
+            const cache = this._xujieCardCache || (this._xujieCardCache = Object.create(null));
+            const key = (player.name1 || "") + "|" + (player.name2 || "");
+            const cached = cache[key];
+            if (cached) return cached;
+            const list = [];
+            try {
+                for (const name of [player.name1, player.name2]) {
+                    if (!name) continue;
+                    const ch = lib.character[name];
+                    const arr = ch ? (Array.isArray(ch.skills) ? ch.skills : ch[3]) : null;
+                    if (!Array.isArray(arr)) continue;
+                    for (const s of arr) {
+                        const info = lib.skill[s];
+                        if (info && info.shuoyeXujie && !list.includes(s)) list.push(s);
+                    }
+                }
+            } catch (e) {}
+            cache[key] = list;
+            return list;
+        },
         isXujie(player) {
             if (!player || typeof player.getSkills != "function") return false;
+            // 召唤物（V / 魔影）身上的技能也带 shuoyeXujie 标签，仅仅为了“不可被复制/夺取/无效”，
+            // 但它们本身不是虚界持有者：不应该获得“受到>1伤害改为1 / 牌必用必响应 / 取消结算”
+            // 这一类持有者效果（否则召唤物会变成免伤且能取消结算的怪东西）。
+            if (player.storage && (player.storage.shuoye_summon || player.storage.shuoyeBossMinion)) return false;
             // 缓存到角色身上（O(1)）：mod / filter 会在每次用牌判定时被调用，
             // 不能每次都扫一遗技能表，否则多人局会明显卡。
             if (typeof player._shuoyeXujie == "boolean") return player._shuoyeXujie;
@@ -815,8 +843,17 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                         // 虚界技“不可被复制 / 夺取”：不是自己武将牌上的虚界技就不让获得
                         // （isOriginalSkill 对 shuoyeXujie 恒为 true，所以这里必须直接查武将牌技能表）
                         if (typeof skill == "string" && lib.skill[skill] && lib.skill[skill].shuoyeXujie) {
-                            const own1 = (lib.character && lib.character[this.name1] && lib.character[this.name1][3]) || [];
-                            const own2 = (lib.character && lib.character[this.name2] && lib.character[this.name2][3]) || [];
+                            // lib.character[id] 存的是 Character 实例（get.convertedCharacter → new Character），
+                            // 技能表在实例的 .skills 上（character.js:195）；旧代码读 [3] 恒为 undefined，
+                            // 会把武将自己的虚界技也当成“别人的技能”拒掉——V 召唤时就会少一身技能。
+                            const ownSkillsOf = (name) => {
+                                const ch = name && lib.character ? lib.character[name] : null;
+                                if (!ch) return [];
+                                if (Array.isArray(ch.skills)) return ch.skills;
+                                return Array.isArray(ch[3]) ? ch[3] : [];
+                            };
+                            const own1 = ownSkillsOf(this.name1);
+                            const own2 = ownSkillsOf(this.name2);
                             if (!own1.includes(skill) && !own2.includes(skill)) {
                                 game.log(this, "无法获得虚界技", "#y【" + (get.translation(skill) || skill) + "】");
                                 return;
@@ -839,7 +876,184 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 patchedAddSkill._shuoyeWjPatched = true;
                 proto.addSkill = patchedAddSkill;
             }
-            // 4.5）虚界技“不可被无效”：disableSkill(原因, 被禁用的技能) 里第二个参数是虚界技时直接拒绝
+            // 4.4）虚界技“不可被无效”：addSkillBlocker（放逐 / 白班那类“技能失效”）
+            // 不走 disableSkill，而是往 storage.skill_blocker 里塞名字，game.filterSkills 会直接剔除它们；
+            // 只拦 disableSkill 的话本体技能还是会“失效”。这里把 blocker 也拦下来。
+            if (proto && typeof proto.addSkillBlocker == "function" && !proto.addSkillBlocker._shuoyeWjPatched) {
+                const baseBlocker = proto.addSkillBlocker;
+                const patchedBlocker = function (skill) {
+                    try {
+                        if (typeof skill == "string" && lib.skill[skill] && lib.skill[skill].shuoyeXujie) {
+                            game.log(this, "的虚界技", "#y【" + (get.translation(skill) || skill) + "】", "不可被无效");
+                            return this;
+                        }
+                    } catch (e) {}
+                    return baseBlocker.apply(this, arguments);
+                };
+                patchedBlocker._shuoyeWjPatched = true;
+                proto.addSkillBlocker = patchedBlocker;
+            }
+            // 4.45）虚界技“不可被无效”【封印/白班那一类】：
+            // 谋马超【谋铁骑】之类不是逐个技能 addSkillBlocker，而是 addTempSkill("fengyin")：
+            // 封印 init 里只把“fengyin”自己塞进 storage.skill_blocker（library/skill.js:1624），
+            // 真正的逐技能判定发生在 game.filterSkills → get.is.blocked →
+            // 各 blocker 的 skillBlocker(skill, player) 谓词里（get/is.js:286）。
+            // 引擎自带的“不可被封印”标记就是 persevereSkill（fengyin/baiban 的谓词都会看它），
+            // 所以先给所有带 shuoyeXujie 标签的技能打上；再把 get.is.blocked 兜一层，
+            // 防止别的扩展自己写了 skillBlocker 又不看这个标记。
+            try {
+                for (const name in lib.skill) {
+                    const info = lib.skill[name];
+                    if (info && info.shuoyeXujie && !info.persevereSkill) info.persevereSkill = true;
+                }
+            } catch (e) {}
+            try {
+                const isObj = get.is;
+                if (isObj && typeof isObj.blocked == "function" && !isObj.blocked._shuoyeWjPatched) {
+                    const baseBlocked = isObj.blocked;
+                    const patchedBlocked = function (skill, player) {
+                        try {
+                            // 先看有没有 blocker（没有就原样调用，保持热路径开销最小）
+                            const list = player && player.storage ? player.storage.skill_blocker : null;
+                            if (list && list.length && typeof skill == "string") {
+                                const info = lib.skill[skill];
+                                if (info && info.shuoyeXujie) {
+                                    // 自愈：模块加载时 lib.skill 可能还没装入本包技能，
+                                    // 这里首次真的被检查到就补上 persevereSkill（blocker 自己的谓词/标记显示也会用到）
+                                    if (!info.persevereSkill) info.persevereSkill = true;
+                                    return false;
+                                }
+                            }
+                        } catch (e) {}
+                        return baseBlocked.apply(this, arguments);
+                    };
+                    patchedBlocked._shuoyeWjPatched = true;
+                    isObj.blocked = patchedBlocked;
+                }
+            } catch (e) {}
+            // 4.5）虚界技“不可被失去”：clearSkills / removeSkills / 断肠 / 五月雨 / 换将 都汇到
+            // changeSkills（player.js:10905）这里：它先建事件，再由 content.changeSkills 调 removeSkill，
+            // 日志也是按 event.removeSkill 打的，所以在这一层过滤既不会真的失去、也不会假报日志。
+            const shuoyeIsLostProtected = (s) =>
+                typeof s == "string" && lib.skill[s] && lib.skill[s].shuoyeXujie && !lib.skill[s].equipSkill;
+            if (proto && typeof proto.changeSkills == "function" && !proto.changeSkills._shuoyeWjPatched) {
+                const baseChangeSkills = proto.changeSkills;
+                const patchedChangeSkills = function (addSkill, removeSkill, popup) {
+                    let add = addSkill,
+                        remove = removeSkill;
+                    try {
+                        if (Array.isArray(remove)) {
+                            const blocked = remove.filter(shuoyeIsLostProtected);
+                            if (blocked.length) {
+                                for (const s of blocked) game.log(this, "的虚界技", "#y【" + (get.translation(s) || s) + "】", "不可被失去");
+                                remove = remove.filter((s) => !blocked.includes(s));
+                            }
+                        }
+                        if (Array.isArray(add)) {
+                            // 复制/夺取也走这里：不是自己武将牌上的虚界技不许加
+                            const own = (name) => {
+                                const ch = name && lib.character ? lib.character[name] : null;
+                                if (!ch) return [];
+                                if (Array.isArray(ch.skills)) return ch.skills;
+                                return Array.isArray(ch[3]) ? ch[3] : [];
+                            };
+                            const ownList = own(this.name1).concat(own(this.name2));
+                            const blocked = add.filter((s) => typeof s == "string" && lib.skill[s] && lib.skill[s].shuoyeXujie && !ownList.includes(s));
+                            if (blocked.length) {
+                                for (const s of blocked) game.log(this, "无法获得虚界技", "#y【" + (get.translation(s) || s) + "】");
+                                add = add.filter((s) => !blocked.includes(s));
+                            }
+                        }
+                    } catch (e) {}
+                    if (add === addSkill && remove === removeSkill) return baseChangeSkills.apply(this, arguments);
+                    return baseChangeSkills.call(this, add, remove, popup);
+                };
+                patchedChangeSkills._shuoyeWjPatched = true;
+                proto.changeSkills = patchedChangeSkills;
+            }
+            // 直调 removeSkill 的也要拦（如别的扩展“令其失去一个技能”）；装备技能放行（装备离场靠它）
+            if (proto && typeof proto.removeSkill == "function" && !proto.removeSkill._shuoyeWjPatched) {
+                const baseRemoveSkill = proto.removeSkill;
+                const patchedRemoveSkill = function (skill) {
+                    let list = skill;
+                    try {
+                        if (Array.isArray(list)) {
+                            const blocked = list.filter(shuoyeIsLostProtected);
+                            if (blocked.length) {
+                                for (const s of blocked) game.log(this, "的虚界技", "#y【" + (get.translation(s) || s) + "】", "不可被失去");
+                                list = list.filter((s) => !blocked.includes(s));
+                                if (!list.length) return this;
+                            }
+                        } else if (shuoyeIsLostProtected(list)) {
+                            game.log(this, "的虚界技", "#y【" + (get.translation(list) || list) + "】", "不可被失去");
+                            return this;
+                        }
+                    } catch (e) {}
+                    if (list === skill) return baseRemoveSkill.apply(this, arguments);
+                    return baseRemoveSkill.call(this, list);
+                };
+                patchedRemoveSkill._shuoyeWjPatched = true;
+                proto.removeSkill = patchedRemoveSkill;
+            }
+            // 4.55）【已撑回】曾经在 getSkills 里做过“缺就 push 回名字”的自愈，但那是致命错误：
+            // 引擎的 addSkill 开头就是 `if (this.skills.includes(skill)) return;`（player.js:10919），
+            // 所以只要在 init 的 addSkill 循环之前把名字 push 进 skills，随后 addSkill 就会直接 return，
+            // addSkillTrigger 永远不执行 —— 结果是“技能名字在、效果全没了”（实战复现：拿手好戏失效）。
+            // 现在改为在安全时机（回合/阶段开始）用正规 addSkill 修复，见下方 shuoye_wj_xujie 的 trigger。
+            if (false && proto && typeof proto.getSkills == "function" && !proto.getSkills._shuoyeWjPatched) {
+                const baseGetSkills = proto.getSkills;
+                const xujieCache = Object.create(null);
+                // 注意：getSkills 是全引擎最热的函数之一（每次技能判定/UI 刷新都会调），
+                // 所以缓存直接挂在玩家对象上，用 name1/name2/召唤物标记做失效判定，**零字符串分配**；
+                // 非虚界角色每调只做两个属性比较就返回。
+                const EMPTY_LIST = [];
+                const xujieOf = (name1, name2) => {
+                    const key = (name1 || "") + "|" + (name2 || "");
+                    const cached = xujieCache[key];
+                    if (cached) return cached;
+                    const list = [];
+                    try {
+                        for (const name of [name1, name2]) {
+                            if (!name) continue;
+                            const ch = lib.character[name];
+                            const arr = ch ? (Array.isArray(ch.skills) ? ch.skills : ch[3]) : null;
+                            if (!Array.isArray(arr)) continue;
+                            for (const s of arr) {
+                                if (lib.skill[s] && lib.skill[s].shuoyeXujie && !list.includes(s)) list.push(s);
+                            }
+                        }
+                    } catch (e) {}
+                    xujieCache[key] = list;
+                    return list;
+                };
+                const patchedGetSkills = function () {
+                    try {
+                        if (this.skills) {
+                            const isSummon = !!(this.storage && (this.storage.shuoye_summon || this.storage.shuoyeBossMinion));
+                            if (this._shuoyeNeedN1 !== this.name1 || this._shuoyeNeedN2 !== this.name2 || this._shuoyeNeedSummon !== isSummon) {
+                                this._shuoyeNeedN1 = this.name1;
+                                this._shuoyeNeedN2 = this.name2;
+                                this._shuoyeNeedSummon = isSummon;
+                                this._shuoyeNeed = isSummon ? EMPTY_LIST : xujieOf(this.name1, this.name2);
+                            }
+                            const need = this._shuoyeNeed;
+                            if (need && need.length) {
+                                for (let i = 0; i < need.length; i++) {
+                                    const s = need[i];
+                                    if (!this.skills.includes(s)) {
+                                        this.skills.push(s);
+                                        game.log(this, "的虚界技", "#y【" + (get.translation(s) || s) + "】", "不可被失去");
+                                    }
+                                }
+                            }
+                        }
+                    } catch (e) {}
+                    return baseGetSkills.apply(this, arguments);
+                };
+                patchedGetSkills._shuoyeWjPatched = true;
+                proto.getSkills = patchedGetSkills;
+            }
+            // 4.6）虚界技“不可被无效”：disableSkill(原因, 被禁用的技能) 里第二个参数是虚界技时直接拒绝
             if (proto && typeof proto.disableSkill == "function" && !proto.disableSkill._shuoyeWjPatched) {
                 const baseDisable = proto.disableSkill;
                 const patchedDisable = function (skill, target) {
@@ -1221,6 +1435,33 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
         },
         group: ["shuoye_wj_xujie_damcap", "shuoye_wj_xujie_juehui"],
         subSkill: {},
+        // 虚界技“不可被失去”的兜底修复：有的扩展绕过 removeSkill 直接改 skills 数组
+        // （例：错乱时空·莎布【破梦之晓】里的 `links[0].skills.remove(m)`），守卫拦不到。
+        // 在安全时机（回合开始 / 自己的阶段开始）用正规 addSkill 补回来 —— 名字和 addSkillTrigger 都走一遍。
+        // 不能放在 getSkills 里：引擎 addSkill 开头就是 `if (this.skills.includes(skill)) return;`
+        // （player.js:10919），名字先被 push 进去的话 addSkillTrigger 永远不会执行，技能会“名字在、效果没了”。
+        trigger: { global: ["roundStart", "phaseBegin"] },
+        filter(event, player) {
+            const list = lib.shuoyeWj.xujieSkillsOf(player);
+            if (!list.length) return false;
+            if (!player.skills) return false;
+            for (const s of list) {
+                if (!player.skills.includes(s)) return true;
+            }
+            return false;
+        },
+        async content(event, trigger, player) {
+            const list = lib.shuoyeWj.xujieSkillsOf(player);
+            for (const s of list) {
+                if (player.skills && !player.skills.includes(s)) {
+                    player.addSkill(s, null, true);
+                    game.log(player, "的虚界技", "#y【" + (get.translation(s) || s) + "】", "不可被失去");
+                }
+            }
+            try {
+                player.update();
+            } catch (e) {}
+        },
     };
 }
 
