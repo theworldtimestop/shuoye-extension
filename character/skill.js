@@ -30420,9 +30420,9 @@ shuoye_shanxian: {
     },
 //#noname-kit-end skill:shuoye_chanliuzi_kuangbao
 //#noname-kit-begin skill:shuoye_chanliuzi_buqu
-    //【缠流子】不屈（【失救】时全员获得）：扣减体力时若体力值不大于X，
-    // 可将牌堆顶X张牌置于武将牌上为「创」，无重复点数则本次扣减后不进入濒死流程；
-    // 回复1点体力后，若「创」数与体力之和大于1，选择一张「创」置入弃牌堆。
+    //【缠流子】不屈（【失救】时全员获得）：旧周泰时机——只在濒死时翻「创」，
+    // 翻出的一张「创」若无重复点数则取消此次濒死，否则照常进入濒死流程；
+    // 回复1点体力后，若「创」数与体力之和大于1，将一张「创」置入弃牌堆。
     shuoye_chanliuzi_buqu: {
         thundertext: true,
         mark: true,
@@ -30433,54 +30433,51 @@ shuoye_shanxian: {
         },
         // 锁定技，必须发动（trigger + forced 会被 get.is.locked 判为锁定技）
         forced: true,
-        trigger: { player: "changeHp" },
+        trigger: { player: "chooseToUseBefore" },
         filter(event, player) {
-            const num = Number(event.num) || 0;
-            if (num >= 0) return false;
-            if (!player.isAlive()) return false;
-            return player.hp <= -num;
+            if (event.type != "dying") return false;
+            if (event.dying != player) return false;
+            if (!player.isDying()) return false;
+            const parent = event.getParent();
+            return !(parent && parent._shuoyeChanBuqu);
         },
         async content(event, trigger, player) {
-            const X = -Number(trigger.num);
-            if (X <= 0) return;
-            const cards = get.cards(X);
-            if (!cards || !cards.length) return;
-            const next = player.addToExpansion(cards, "gain2");
+            const parent = trigger.getParent();
+            if (parent) parent._shuoyeChanBuqu = true;
+            const flip = get.cards();
+            if (!flip || !flip.length) return;
+            const card = flip[0];
+            const next = player.addToExpansion(card, "gain2");
             next.gaintag.add("shuoye_chanliuzi_buqu");
             await next;
             const all = player.getExpansions("shuoye_chanliuzi_buqu");
             try {
                 await player.showCards(all, "不屈的创");
             } catch (e) {}
-            const nums = [];
+            const number = Number(get.number(card));
             let dup = false;
-            for (const card of all) {
-                // 其它扩展可能造出点数 >13 或根本没有点数的牌：统一用 Number 归一，
-                // 非有限数值的牌不参与重复判定，避免两张“无点数”牌被误判为重复。
-                const number = Number(get.number(card));
-                if (!Number.isFinite(number)) continue;
-                if (nums.includes(number)) {
-                    dup = true;
-                    break;
+            if (Number.isFinite(number)) {
+                for (const other of all) {
+                    if (other == card) continue;
+                    const value = Number(get.number(other));
+                    if (!Number.isFinite(value)) continue;
+                    if (value == number) {
+                        dup = true;
+                        break;
+                    }
                 }
-                nums.push(number);
             }
             if (!dup) {
-                // 濒死判定在哪一层做，nodying 就要标在哪一层：
-                // 一体会把伤害转成 loseHp，真正做濒死判定的是 loseHp 的 content，
-                // 只标在外层 damage 上就会出现“不屈生效了却被推进濒死”。先找 loseHp，再退回 damage。
-                let parent = trigger.getParent && trigger.getParent("loseHp");
-                if (!parent && trigger.getParent) parent = trigger.getParent("damage");
-                if (parent) parent.nodying = true;
-                trigger.nodying = true;
-                game.log(player, "的【不屈】生效，此次扣减体力后不进行濒死流程");
+                trigger.cancel();
+                trigger.result = { bool: true };
+                lib.shuoyeChan.delStorage(player, "shuoye_chanliuzi_buqu_fail");
+                game.log(player, "的【不屈】生效，取消此次濒死");
             } else {
                 lib.shuoyeChan.setStorage(player, "shuoye_chanliuzi_buqu_fail", true);
-                game.log(player, "的【不屈】失败");
+                game.log(player, "的【不屈】失败，点数重复，照常进入濒死流程");
             }
-            if (player.hp > 0) lib.shuoyeChan.delStorage(player, "shuoye_chanliuzi_buqu_fail");
         },
-        group: ["shuoye_chanliuzi_buqu_guard", "shuoye_chanliuzi_buqu_recover"],
+        group: ["shuoye_chanliuzi_buqu_recover"],
         onremove(player, skill) {
             const cards = player.getExpansions(skill);
             if (cards.length) player.loseToDiscardpile(cards);
@@ -30488,9 +30485,8 @@ shuoye_shanxian: {
             if (player.hp <= 0 && player.isAlive()) player.dying({});
         },
         subSkill: {
-            // 漏网之鱼：不屈只能把 nodying 标在「当次扣血事件」上，
-            // 如果濒死是被其它途径（别的技能直接调 dying、体力已≤0 后又进濒死流程…）打开的，
-            // 这里在濒死事件开始前直接取消，真正做到“有创且点数不重复就不进濒死”。
+            // 保留但已不挂在 group 上（旧周泰式不屈自己会 cancel 此次濒死，不再需要这层兜底）。
+            // 如果其它技能想复用“有创且点数不重复就不进濒死”的判定，可继续调它。
             guard: {
                 charlotte: true,
                 fixed: true,

@@ -322,6 +322,9 @@ const translates = {
     shuoye_wj_ym_xuwu_info: "你对一名角色造成的牌伤害均延时至其回合结束后依次结算",
     shuoye_wj_ym_xuwu_mark: "阎魔刀",
     shuoye_wj_ym_xuwu_mark_info: "【虚无刀界】延后结算的伤害标记，悬停显示「阎魔刀：累计伤害」。",
+    shuoye_wj_buqu: "不屈",
+    shuoye_wj_buqu_info:
+        "锁定技，当你处于濒死状态时，你将牌堆顶的一张牌置于你的武将牌上，称为“创”。若此牌的点数与你武将牌上已有的“创”点数均不同，则取消此次濒死；否则照常进入濒死流程。",
     //#noname-kit-end translate:shuoye_wj_ym_xuwu
     //#noname-kit-begin translate:shuoye_wj_ym_ciyuan
     shuoye_wj_ym_ciyuan: wjName("次元斩", "shuoye_wj_ym_ciyuan"),

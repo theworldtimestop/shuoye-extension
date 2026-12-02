@@ -347,6 +347,64 @@ const equipSkills = {
         },
     },
     //#noname-kit-end skill:shuoye_wj_ym_jue_lock
+    //#noname-kit-begin skill:shuoye_wj_buqu
+    // 【次元斩·绝】给目标加的【不屈】：旧周泰时机（只在濒死时翻「创」），且不回体力。
+    shuoye_wj_buqu: {
+        forced: true,
+        mark: true,
+        marktext: "创",
+        intro: {
+            content: "expansion",
+            markcount: "expansion",
+        },
+        trigger: { player: "chooseToUseBefore" },
+        filter(event, player) {
+            if (event.type != "dying") return false;
+            if (event.dying != player) return false;
+            if (!player.isDying()) return false;
+            const parent = event.getParent();
+            return !(parent && parent._shuoyeWjBuqu);
+        },
+        async content(event, trigger, player) {
+            const parent = trigger.getParent();
+            if (parent) parent._shuoyeWjBuqu = true;
+            const cards = get.cards();
+            if (!cards || !cards.length) return;
+            const card = cards[0];
+            const next = player.addToExpansion(card, "gain2");
+            next.gaintag.add("shuoye_wj_buqu");
+            await next;
+            const all = player.getExpansions("shuoye_wj_buqu");
+            try {
+                await player.showCards(all, "不屈的创");
+            } catch (e) {}
+            const number = Number(get.number(card));
+            let dup = false;
+            if (Number.isFinite(number)) {
+                for (const other of all) {
+                    if (other == card) continue;
+                    const value = Number(get.number(other));
+                    if (!Number.isFinite(value)) continue;
+                    if (value == number) {
+                        dup = true;
+                        break;
+                    }
+                }
+            }
+            if (dup) {
+                game.log(player, "的", "#g【不屈】", "点数重复，照常进入濒死流程");
+                return;
+            }
+            trigger.cancel();
+            trigger.result = { bool: true };
+            game.log(player, "的", "#g【不屈】", "生效，取消此次濒死");
+        },
+        onremove(player, skill) {
+            const cards = player.getExpansions(skill);
+            if (cards.length) player.loseToDiscardpile(cards);
+        },
+    },
+    //#noname-kit-end skill:shuoye_wj_buqu
     //#noname-kit-begin skill:shuoye_wj_ym_ciyuan
     shuoye_wj_ym_ciyuan: {
         shuoyeXujie: true,

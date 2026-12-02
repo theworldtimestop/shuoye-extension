@@ -1616,7 +1616,7 @@ shuoye_kuanggu: "狂骨",
 //#noname-kit-end translate:shuoye_chanliuzi_kuangbao
 //#noname-kit-begin translate:shuoye_chanliuzi_buqu
     shuoye_chanliuzi_buqu: "不屈",
-    shuoye_chanliuzi_buqu_info: "锁定技，当你扣减体力时，若你的体力值不大于X，你将牌堆顶的X张牌置于你的武将牌上，称为“创”，若没有与此“创”点数相同的其他“创”，你于此次扣减体力后之后不进行濒死流程（X为你此次扣减的体力点数）。当你回复1点体力后，若“创”数与你的体力之和大于1，你将一张“创”置入弃牌堆。",
+    shuoye_chanliuzi_buqu_info: "锁定技，当你处于濒死状态时，你将牌堆顶的一张牌置于你的武将牌上，称为“创”。若此牌的点数与你武将牌上已有的“创”点数均不同，则取消此次濒死；否则照常进入濒死流程。当你回复1点体力后，若“创”数与你的体力之和大于1，你将一张“创”置入弃牌堆。",
 //#noname-kit-end translate:shuoye_chanliuzi_buqu
 //#noname-kit-begin translate:shuoye_chanliuzi_shenyi_free
     shuoye_chanliuzi_shenyi_free: "神衣",

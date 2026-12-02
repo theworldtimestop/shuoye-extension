@@ -120,16 +120,19 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                     if (lib.skill[skill] && lib.skill[skill].shuoyeXujie) delete target.disabledSkills[skill];
                 }
             } catch (e) {}
-            // 给的是【缠流子】版老不屈（shuoye_chanliuzi_buqu，skill.js:30424）：
-            // 它只在“创”无重复点数时给当次扣血标 nodying（跳过濱死流程），
-            // **不会把体力回复到 1**，所以逐条绝毁能把体力真实打到 -1，
-            // 交给 shuoyeJuehuiDamage 结尾的“体力 ≤ -1 → 强制死亡”判死。
-            // 引擎标准【不屈】（character/shenhua.js:8203）会 recover(1 - hp) 把体力拉回 1，
-            // 导致 -1 判定永远不成立，目标反而能靠翻牌活下来（实测确认）。
-            // 【不屈】给了就一直留着（用户确认：不屈一直给就行），收尾不收回
-            if (lib.skill.shuoye_chanliuzi_buqu && !target.hasSkill("shuoye_chanliuzi_buqu")) {
+            // 【维吉尔】专用不屈 shuoye_wj_buqu（weijier_equip.js）：
+            // 旧周泰时机——只在“处于濒死状态”时翻「创」，不在体力>0 时提前发动；
+            // 与引擎标准不屈（shenhua.js:8203）的区别是不 recover(1-hp)，
+            // 所以逐条绝毁能把体力真实打到 -1，交给绝毁伤害结尾的强制阵亡。
+            // 【不屈】给了就一直留着（用户确认），收尾不收回
+            // 已有任意一种不屈（引擎的 buqu / 缠流子版 / 我们的）就不重复给，避免同一次濒死翻两族「创」
+            const alreadyBuqu =
+                target.hasSkill("buqu") ||
+                target.hasSkill("shuoye_chanliuzi_buqu") ||
+                target.hasSkill("shuoye_wj_buqu");
+            if (!alreadyBuqu && lib.skill.shuoye_wj_buqu) {
                 try {
-                    target.addSkill("shuoye_chanliuzi_buqu");
+                    target.addSkill("shuoye_wj_buqu");
                 } catch (e) {}
             }
             // 期间不可回复或调整体力：回复靠临时技能（recoverBegin），
@@ -175,7 +178,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             // 调试主动技中途结算也走这里，只是恢复得更早，不算错）。
             // 否则被 disableSkill 禁掉的技能永远不会恢复，目标若靠护甲活下来就变成废人。
             // 【不屈】按用户要求一直留着，这里不收回。
-            // 恢复放在释放体力锁之前：万一恢复后的技能触发濱死，仍在“不可回复”窗口内。
+            // 恢复放在释放体力锁之前：万一恢复后的技能触发濒死，仍在“不可回复”窗口内。
             // 恢复技能只能手工删 reason —— 引擎的 enableSkill 会把别人的禁用原因一起清掉。
             try {
                 // 只移除我们自己的 reason，不动其它来源（放逐/封印等）的禁用。

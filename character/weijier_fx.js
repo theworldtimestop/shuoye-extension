@@ -9,9 +9,9 @@ import { lib, game, ui, get, ai, _status } from "noname";
 //   1.5-2.0s  光环 0.5s 收回到维吉尔（第 2 秒收完），雾气被吸回去
 //   2.0-3.0s  收缩到位立刻开斩：被斩角色高亮（全灰里唯一的彩色）+ 又长又细的刀光（每道蓝刀都贴一道白刀）杂乱铺满全场 + 整屏/武将牌抖动
 //   3.0-7.8s  斩击停止，满屏刀光定格在画面上不再变化
-//   7.8-8.0s  画面裂成玻璃（全屏随机碎片）
-//   8.0s      出伤：玻璃碎掉、碎片受重力往下掉，世界同时恢复彩色（伤害由 lib.shuoyeWj.ciyuanjueSettle 结算）
-//   9.4s      碎片落完，撤掉全部特效
+//   8.23-8.4s 画面裂成玻璃（全屏随机碎片）
+//   8.4s      出伤：玻璃碎掉、碎片受重力往下掉，世界同时恢复彩色（伤害由 lib.shuoyeWj.ciyuanjueSettle 结算）
+//   9.8s      碎片落完，撤掉全部特效
 //
 // 约定：
 //   1. 需要下发到客机的函数只能引用 window.shuoyeWjFx 与可序列化参数（playerid / 数字），
@@ -25,16 +25,17 @@ const FX_LAYER_ID = "shuoye-wj-jue-layer";
 const FX_VOICE = "ext:朔夜/audio/skill/shuoye_wj_ym_ciyuanjue1.mp3";
 
 // ---- 时间轴（毫秒）----
-const FX_TOTAL = 8000; // 台词第 8 秒出伤害
+const FX_TOTAL = 8400; // 台词第 8.4 秒出伤害（比最初的 8.0s 往后拖了 0.4s）
 const FX_HIT_AT = 2000; // 光圈 0.5s 收完的那一刻：目标高亮 + 斩击开始
 const FX_FREEZE_AT = 3000; // 斩击到第 3 秒停止，刀光定格在画面上
-const FX_BREAK_AT = 7830; // 画面开始裂成玻璃
-const FX_SHATTER_AT = 8000; // 出伤：玻璃碎掉、碎片往下掉 + 世界恢复彩色
-const FX_RESTORE_AT = 9400; // 碎片落完，撤掉全部特效
+const FX_BREAK_AT = 8230; // 画面开始裂成玻璃（比出伤早 170ms）
+const FX_SHATTER_AT = 8400; // 出伤：玻璃碎掉、碎片往下掉 + 世界恢复彩色
+const FX_RESTORE_AT = 9800; // 碎片落完，撤掉全部特效
 const FX_DEDUPE = 260; // 双路广播去重窗口
 
 const CSS = `
-.swj-jue-root{position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:2147483000;overflow:hidden;}
+/* 特效层是 #window 的 100% 子节点：尺寸与 transform 全部继承，不用自己算缩放 */
+.swj-jue-root{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:2147483000;overflow:hidden;}
 .swj-jue-root div,.swj-jue-root canvas{pointer-events:none;}
 .swj-jue-dome,.swj-jue-ring,.swj-jue-ring2,.swj-jue-ring-back{position:absolute;left:var(--vx);top:var(--vy);width:calc(var(--R) * 2);height:calc(var(--R) * 2);margin-left:calc(var(--R) * -1);margin-top:calc(var(--R) * -1);border-radius:50%;box-sizing:border-box;transform-origin:50% 50%;will-change:transform,opacity;}
 /* 球壳：给平铺的光环补一层立体感（中心透明，边缘发亮的球面） */
@@ -70,7 +71,7 @@ radial-gradient(ellipse at 52% 88%,rgba(90,175,255,.26),rgba(30,90,200,.08) 44%,
 background:radial-gradient(circle at 50% 50%,rgba(170,226,255,.55),rgba(70,150,240,.30) 42%,rgba(30,80,190,0) 72%);
 animation:swjJueFogDrift var(--fdur,9s) ease-in-out infinite alternate;}
 /* 目标高亮：全灰画面里唯一恢复彩色的那一块（原牌被灰化，这里是头像副本） */
-.swj-jue-hit{position:absolute;box-sizing:border-box;border-radius:6px;overflow:hidden;transform-origin:50% 50%;
+.swj-jue-hit{position:absolute;box-sizing:border-box;border-radius:6px;overflow:hidden;transform-origin:50% 50%;z-index:2;
 box-shadow:0 0 0 2px rgba(150,220,255,.92),0 0 18px 5px rgba(90,185,255,.85),0 0 46px 14px rgba(40,120,230,.55),inset 0 0 26px 8px rgba(190,238,255,.5);
 animation:swjJueHitIn .2s ease-out forwards,swjJueShake .5s ease-out infinite;}
 .swj-jue-hit > .swj-jue-face{position:absolute;left:0;top:0;width:100%;height:100%;border-radius:6px;
@@ -79,14 +80,29 @@ background-size:cover;background-position:center;filter:brightness(1.16) saturat
 .swj-jue-spot{position:absolute;border-radius:50%;filter:blur(14px);mix-blend-mode:screen;
 background:radial-gradient(circle,rgba(150,215,255,.55),rgba(60,140,240,.24) 46%,rgba(20,60,160,0) 72%);
 animation:swjJueSpotPulse 1.4s ease-in-out infinite;}
-.swj-jue-flash{position:absolute;inset:0;opacity:0;
+.swj-jue-flash{position:absolute;inset:0;opacity:0;z-index:5;
 background:radial-gradient(circle at var(--fx) var(--fy),rgba(240,252,255,.95),rgba(140,210,255,.45) 26%,rgba(40,100,220,0) 62%);
 animation:swjJueFlash .55s ease-out forwards;}
-.swj-jue-canvas{position:absolute;left:0;top:0;width:100%;height:100%;}
+/* 刀光要压在牌上：画布在高层，高亮副本在下 */
+.swj-jue-canvas{position:absolute;left:0;top:0;width:100%;height:100%;z-index:3;backface-visibility:hidden;}
+/* 光环/雾气画布在最底层（只盖在游戏画面上，在高亮副本之下） */
+.swj-jue-canvas.swj-jue-aura{z-index:1;}
+/* 玻璃要盖在刀光与高亮之上；闪光再盖一层 */
+.swj-jue-glass{z-index:4;}
 /* 把被灰化的战场压暗（比在整屏元素上挂 brightness 滤镜便宜得多） */
 .swj-jue-veil{position:absolute;left:0;top:0;width:100%;height:100%;background:rgba(8,10,16,.42);}
-/* 手机端减负：大面积/带运动的元素不再挂 filter（每帧重栅格化会闪屏） */
+/* 手机端减负：特效内部不再用任何 filter / mix-blend-mode（每帧重栅格化会闪屏） */
 .swj-jue-mobile .swj-jue-dome{filter:none;}
+/* 环上的虚线在无限旋转，手机端停掉（大元素上的持续 transform 也是闪的诱因） */
+.swj-jue-mobile .swj-jue-ring::before{animation:none;}
+/* 手机端把环的发光削薄（大半径 + 多层大 blur box-shadow 是重栅格的主要开销） */
+.swj-jue-mobile .swj-jue-ring{box-shadow:0 0 10px 2px rgba(95,185,255,.8),inset 0 0 16px 4px rgba(150,222,255,.45);}
+.swj-jue-mobile .swj-jue-ring-back{box-shadow:0 0 8px 2px rgba(95,185,255,.75),inset 0 0 12px 3px rgba(150,222,255,.4);}
+.swj-jue-mobile .swj-jue-ring2{box-shadow:none;}
+.swj-jue-mobile .swj-jue-fog{filter:none;mix-blend-mode:normal;}
+.swj-jue-mobile .swj-jue-mist-base{filter:none;}
+.swj-jue-mobile .swj-jue-spot{filter:none;mix-blend-mode:normal;}
+/* 手机端整屏不用滤镜，靠这层遮罩压暗 */
 .swj-jue-mobile .swj-jue-hit > .swj-jue-face{filter:none;}
 .swj-jue-mobile .swj-jue-hit > .swj-jue-face::after{background:linear-gradient(150deg,rgba(200,240,255,.45),rgba(200,240,255,.06) 62%);}
 @keyframes swjJueDomeIn{0%{transform:scale(var(--s0));opacity:0}18%{opacity:.9}100%{transform:scale(1);opacity:.92}}
@@ -101,15 +117,17 @@ animation:swjJueFlash .55s ease-out forwards;}
 @keyframes swjJueMistSuck{0%{opacity:1;transform:scale(1)}68%{opacity:.8;transform:scale(.45)}100%{opacity:0;transform:scale(.05)}}
 @keyframes swjJueFogDrift{0%{transform:translate3d(var(--dx1,0px),var(--dy1,0px),0) scale(.9)}100%{transform:translate3d(var(--dx2,0px),var(--dy2,0px),0) scale(1.18)}}
 /* 真武将牌跟着一起抖（两边同时开始，不会错开） */
-.swj-jue-card-shake{animation:swjJueShake .5s ease-out infinite !important;will-change:translate;}
+.swj-jue-card-shake{animation:swjJueShake .5s ease-out infinite !important;position:relative;}
 /* 整屏震动：打在最外层 #window 上，振幅随时间递减（和【解】的画布震动同一个衰减思路） */
-.swj-jue-screen-shake{animation:swjJueScreenShake 1s linear both !important;}
-@keyframes swjJueScreenShake{0%{translate:0 0}4%{translate:-12px 8px}9%{translate:13px -9px}14%{translate:-11px -7px}19%{translate:12px 8px}24%{translate:-9px 5px}30%{translate:10px -6px}36%{translate:-7px -4px}42%{translate:8px 5px}48%{translate:-5px 3px}55%{translate:6px -4px}62%{translate:-4px -2px}70%{translate:3px 2px}78%{translate:-2px 1px}86%{translate:1px -1px}100%{translate:0 0}}
-@keyframes swjJueHitIn{from{opacity:0;transform:scale(.84)}to{opacity:1;transform:scale(1)}}
+.swj-jue-screen-shake{animation:swjJueScreenShake 1s ease-in-out both !important;}
+@keyframes swjJueScreenShake{0%,100%{margin-left:0;margin-top:0}4%{margin-left:-10px;margin-top:7px}9%{margin-left:11px;margin-top:-8px}14%{margin-left:-9px;margin-top:-6px}19%{margin-left:10px;margin-top:7px}24%{margin-left:-8px;margin-top:5px}30%{margin-left:9px;margin-top:-5px}36%{margin-left:-6px;margin-top:-4px}42%{margin-left:7px;margin-top:4px}48%{margin-left:-5px;margin-top:3px}55%{margin-left:6px;margin-top:-4px}62%{margin-left:-4px;margin-top:-2px}70%{margin-left:3px;margin-top:2px}78%{margin-left:-2px;margin-top:1px}86%{margin-left:1px;margin-top:-1px}}
+@keyframes swjJueHitIn{from{opacity:0}to{opacity:1}}
 /* 抖动用独立的 translate / rotate 属性，不占 transform：
    主题常用 transform 给牌排位，动 transform 会把牌摆歪；这两个属性是另一条通道，能叠加 */
-@keyframes swjJueShake{0%{translate:0 0;rotate:0deg}12%{translate:-6px 4px;rotate:-1.1deg}26%{translate:7px -5px;rotate:1.2deg}40%{translate:-5px -3px;rotate:-.9deg}56%{translate:6px 4px;rotate:.8deg}70%{translate:-3px 2px;rotate:-.5deg}86%{translate:2px -2px;rotate:.3deg}100%{translate:0 0;rotate:0deg}}
-@keyframes swjJueSpotPulse{0%,100%{opacity:.55;transform:scale(.94)}50%{opacity:.95;transform:scale(1.08)}}
+/* 抖动照【怒焰威关羽】的 nysgs-wusheng 做法：用 margin 位移，不动 transform三件套
+   （transform / translate / rotate 在手机上会让大图层每帧重栅格，margin 只是便宜的位置偏移） */
+@keyframes swjJueShake{0%,100%{margin-left:0;margin-top:0}12%{margin-left:-5px;margin-top:4px}26%{margin-left:6px;margin-top:-5px}40%{margin-left:-4px;margin-top:-3px}56%{margin-left:5px;margin-top:4px}70%{margin-left:-3px;margin-top:2px}86%{margin-left:2px;margin-top:-2px}}
+@keyframes swjJueSpotPulse{0%,100%{opacity:.55}50%{opacity:.95}}
 @keyframes swjJueFlash{0%{opacity:.95}100%{opacity:0}}
 `;
 
@@ -161,11 +179,11 @@ function findPlayerByPid(pid) {
 // 不换算的话，100vw/100vh 与 rect 都会与实际画面对不上，特效整体错位。
 // （跟本包【乙骨优太】全屏视频 / 招式特效的 fitVideoToScreen 是同一套口径）
 function fxZoom() {
-    // 先实测：body 的「视觉宽 ÷ 布局宽」就是它的 transform 缩放（ui.updatez 设的 scale）。
-    // 只取 body 一层，不含 #window 自己的主题变换，坐标基准才对得上。
-    // 比直接读 game.documentZoom 稳：浏览器/主题缩放变了也能跟上。
+    // 特效层挂在 #window 里，所以基准取 #window：
+    // 「视觉宽 ÷ 布局宽」就是它（含 body 缩放、主题变换）的复合缩放。
+    // 这比读 game.documentZoom 稳：手机上主题/浏览器又缩放一层也不会偏。
     try {
-        const el = typeof document !== "undefined" ? document.body : null;
+        const el = document.getElementById("window");
         if (el && typeof el.getBoundingClientRect == "function" && el.offsetWidth > 20) {
             const r = el.getBoundingClientRect();
             const z = r.width / el.offsetWidth;
@@ -181,12 +199,32 @@ function fxZoom() {
 
 function fxStage() {
     const z = fxZoom();
+    // 特效层尺寸 = #window 的布局尺寸（特效层就是它的 100% 子节点），
+    // 不需要再自己算屏幕 ÷ zoom，也就不会因为缩放口径不一致而错位。
+    try {
+        const win = document.getElementById("window");
+        if (win && win.offsetWidth > 20 && win.offsetHeight > 20) {
+            return { w: Math.max(1, win.offsetWidth), h: Math.max(1, win.offsetHeight), z: z };
+        }
+    } catch (e) {}
     try {
         const w = (document.documentElement.clientWidth || window.innerWidth || 0) / z;
         const h = (document.documentElement.clientHeight || window.innerHeight || 0) / z;
         return { w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)), z: z };
     } catch (e) {}
     return { w: 1, h: 1, z: 1 };
+}
+
+// 视口坐标的中心（画布用：解 那套不需要任何缩放换算）
+function visualBox(node) {
+    let r = null;
+    try {
+        r = node && node.getBoundingClientRect();
+    } catch (e) {}
+    if (r && r.width > 4 && r.height > 4) {
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
+    }
+    return null;
 }
 
 // 取几何中心（抖动开始前先量一次，斩击中心就不会跟着抖）
@@ -197,7 +235,19 @@ function measure(node, vw, vh) {
     } catch (e) {}
     const z = fxZoom();
     if (r && r.width > 4 && r.height > 4) {
-        return { x: (r.left + r.width / 2) / z, y: (r.top + r.height / 2) / z, w: r.width / z, h: r.height / z };
+        // 换算到「特效层坐标系」：先 ÷ 缩放得到布局坐标，再减掉 #window 的原点
+        // （主题给 #window 加偏移时也能对得上；默认原点就是 0,0）
+        let ox = 0;
+        let oy = 0;
+        try {
+            const win = document.getElementById("window");
+            if (win && typeof win.getBoundingClientRect == "function") {
+                const wr = win.getBoundingClientRect();
+                ox = wr.left / z;
+                oy = wr.top / z;
+            }
+        } catch (e) {}
+        return { x: (r.left + r.width / 2) / z - ox, y: (r.top + r.height / 2) / z - oy, w: r.width / z, h: r.height / z };
     }
     return { x: vw / 2, y: vh / 2, w: Math.max(80, vw * 0.1), h: Math.max(110, vh * 0.16) };
 }
@@ -241,10 +291,7 @@ function shakeScreen(on) {
         try {
             if (ui.background && ui.background.classList) list.push(ui.background);
         } catch (e) {}
-        try {
-            const layer = document.getElementById(FX_LAYER_ID);
-            if (layer && layer.classList) list.push(layer);
-        } catch (e) {}
+        // 特效层在 #window 里，会跟着一起抖，不能再单独加一遍（会双倍位移）
         for (let i = 0; i < list.length; i++) {
             if (on) list[i].classList.add("swj-jue-screen-shake");
             else list[i].classList.remove("swj-jue-screen-shake");
@@ -277,25 +324,39 @@ function fxDispatch(run, ...args) {
 }
 
 // ---------------------------------------------------------------- 世界灰化
-// 逐个 body 子节点加灰化滤镜（跳过本特效自己的层），演出结束原样还回去。
-// 用「逐节点」而不是 documentElement：演出层是 body 的直接子节点，不会被一起灰掉，
-// 于是全场发灰、只有被斩角色的高亮层保持蓝色。
+// 特效层现在挂在 #window 里，所以不能整体灰化 #window，改成：
+//   1. 灰化 body 的其余子节点（背景等）
+//   2. 灰化 #window 的其余子节点（战场、按钮、手牌…），跳过本特效层
+// 这样全场发灰、只有特效层（高亮/刀光/碎玻璃）保持彩色。
+// 同时把 transition 临时关掉：全局 div{transition:all .5s} 会让整屏滤镜做 0.5s 渐变动画，
+// 手机上每帧都要重栅格化一遍，看起来就是“闪动”。
 function grayWorldOn() {
     try {
         if (window._shuoyeWjJueGray) return;
         if (typeof document === "undefined" || !document.body) return;
         const saved = [];
+        const add = (el) => {
+            try {
+                if (!el || !el.style || !el.tagName) return;
+                if (el.id === FX_LAYER_ID) return;
+                const tag = el.tagName;
+                if (tag === "SCRIPT" || tag === "STYLE" || tag === "AUDIO" || tag === "LINK") return;
+                saved.push([el, el.style.filter || "", el.style.transition || ""]);
+                el.style.transition = "none";
+                // 照【博卓卡斯替】那种灰度口径（一中杀是 grayscale(70%)），压暗交给 .swj-jue-veil
+                el.style.filter = "grayscale(0.7)";
+            } catch (e) {}
+        };
         const kids = document.body.children;
         for (let i = 0; i < kids.length; i++) {
             const el = kids[i];
-            if (!el || !el.style) continue;
-            if (el.id === FX_LAYER_ID) continue;
-            const tag = el.tagName;
-            if (tag === "SCRIPT" || tag === "STYLE" || tag === "AUDIO" || tag === "LINK") continue;
-            saved.push([el, el.style.filter || ""]);
-            // 只用一个 grayscale：整屏大元素挂多条滤镜 + 亮度/对比度，手机上很容易闪。
-            // 压暗改由特效层里的半透明遮罩（.swj-jue-veil）做，比滤镜便宜得多。
-            el.style.filter = "grayscale(1)";
+            if (!el) continue;
+            if (el.id === "window") {
+                const subs = el.children;
+                for (let j = 0; j < subs.length; j++) add(subs[j]);
+                continue;
+            }
+            add(el);
         }
         window._shuoyeWjJueGray = saved;
     } catch (e) {}
@@ -308,10 +369,20 @@ function grayWorldOff() {
         if (!saved || !saved.length) return;
         for (let i = 0; i < saved.length; i++) {
             const el = saved[i][0];
-            const prev = saved[i][1];
+            const prevFilter = saved[i][1];
+            const prevTran = saved[i][2];
             try {
                 if (!el || !el.style) continue;
-                el.style.filter = prev;
+                el.style.transition = "none";
+                el.style.filter = prevFilter;
+                // 下一拍再把 transition 还回去，免得这一下也走过渡
+                (function (node, tran) {
+                    setTimeout(function () {
+                        try {
+                            node.style.transition = tran;
+                        } catch (e) {}
+                    }, 32);
+                })(el, prevTran);
             } catch (e) {}
         }
     } catch (e) {}
@@ -328,8 +399,10 @@ function clearFx() {
     window._shuoyeWjJueTimers = [];
     try {
         if (window._shuoyeWjJueRaf) cancelAnimationFrame(window._shuoyeWjJueRaf);
+        if (window._shuoyeWjJueRafAura) cancelAnimationFrame(window._shuoyeWjJueRafAura);
     } catch (e) {}
     window._shuoyeWjJueRaf = null;
+    window._shuoyeWjJueRafAura = null;
     try {
         if (window._shuoyeWjJueResize) window.removeEventListener("resize", window._shuoyeWjJueResize);
     } catch (e) {}
@@ -344,6 +417,15 @@ function clearFx() {
         grayWorldOff();
     } catch (e) {}
     try {
+        // 斩击/玻璃画布现在是 body 的直接子节点（照【解】），要单独收掉
+        const list = document.querySelectorAll(".swj-jue-slash, .swj-jue-glass");
+        for (let i = 0; i < list.length; i++) {
+            try {
+                if (list[i].parentNode) list[i].parentNode.removeChild(list[i]);
+            } catch (e) {}
+        }
+    } catch (e) {}
+    try {
         const layer = document.getElementById(FX_LAYER_ID);
         if (layer && layer.parentNode) layer.parentNode.removeChild(layer);
     } catch (e) {}
@@ -354,10 +436,11 @@ function startSlash(layer, tnode, lowPerf, box) {
     const stage = fxStage();
     const vw = stage.w;
     const vh = stage.h;
-    // 分辨率按「布局像素 × 实际缩放」取，手机上才不会糊
-    const ratio = Math.min(2.5, (window.devicePixelRatio || 1) * stage.z);
+    const mobile = Math.abs(stage.z - 1) > 0.01;
+    // 手机端位图封顶 1.25 倍（DPR 放大在手机上会把像素量顶到几倍，帧率吃不住）
+    const ratio = mobile ? Math.min(1.25, (window.devicePixelRatio || 1) * stage.z) : Math.min(2.5, window.devicePixelRatio || 1);
     // 手机端不用 canvas 的 blur 滤镜（软件光栅化 + 大面积，容易闪），改用宽柔光层
-    const useBlur = !lowPerf && Math.abs(stage.z - 1) < 0.01;
+    const useBlur = !lowPerf && !mobile;
     const canvas = document.createElement("canvas");
     canvas.className = "swj-jue-canvas swj-jue-slash";
     canvas.width = Math.max(1, Math.round(vw * ratio));
@@ -386,7 +469,8 @@ function startSlash(layer, tnode, lowPerf, box) {
     };
     const onResize = function () {
         try {
-            aim = measure(tnode, vw, vh);
+            const s2 = fxStage();
+            aim = measure(tnode, s2.w, s2.h);
         } catch (e) {}
     };
     try {
@@ -637,6 +721,126 @@ function startSlash(layer, tnode, lowPerf, box) {
     window._shuoyeWjJueRaf = requestAnimationFrame(frame);
 }
 
+// ---------------------------------------------------------------- 光环 / 球壳 / 雾气（全部用 canvas）
+// 以前是四个 div + CSS 的 transform:scale 动画，超大元素每帧重栅格在手机上就是“闪”。
+// 现在改成一张画布逐帧画的圆/径向渐变：没有任何 CSS 变换，也不碰游戏 DOM。
+function startAura(layer, vx, vy, vr, R, lowPerf) {
+    try {
+        if (typeof document === "undefined" || !layer) return;
+        const stage = fxStage();
+        const vw = stage.w;
+        const vh = stage.h;
+        const mobile = Math.abs(stage.z - 1) > 0.01;
+        const ratio = mobile ? Math.min(1.25, (window.devicePixelRatio || 1) * stage.z) : Math.min(2.5, window.devicePixelRatio || 1);
+        const canvas = document.createElement("canvas");
+        canvas.className = "swj-jue-canvas swj-jue-aura";
+        canvas.width = Math.max(1, Math.round(vw * ratio));
+        canvas.height = Math.max(1, Math.round(vh * ratio));
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.scale(ratio, ratio);
+        layer.appendChild(canvas);
+
+        const vmin = Math.min(vw, vh);
+        const blobs = [];
+        const count = lowPerf ? 3 : 6;
+        for (let i = 0; i < count; i++) {
+            blobs.push({
+                x: Math.random() * vw,
+                y: Math.random() * vh,
+                r: (0.26 + Math.random() * 0.3) * vmin,
+                ph: Math.random() * Math.PI * 2,
+                sp: 0.7 + Math.random() * 0.8,
+            });
+        }
+
+        const GROW = 1500; // 散开
+        const SHRINK = 500; // 收回（第 2 秒收完）
+        const startAt = performance.now();
+        const easeOut = (p) => 1 - Math.pow(1 - p, 3);
+
+        const frame = function () {
+            const t = performance.now() - startAt;
+            ctx.clearRect(0, 0, vw, vh);
+            if (t >= GROW + SHRINK + 80) {
+                try {
+                    if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
+                } catch (e) {}
+                window._shuoyeWjJueRafAura = null;
+                return;
+            }
+
+            // ① 蓝色雾气：0.5s 起淡入，1.5s 满，2.0s 向维吉尔收拢消失
+            let mistA = 0;
+            if (t >= 400) mistA = t < GROW ? Math.min(1, (t - 400) / 900) : Math.max(0, 1 - (t - GROW) / SHRINK);
+            if (mistA > 0.02) {
+                const suck = t < GROW ? 1 : 1 - 0.9 * ((t - GROW) / SHRINK);
+                for (let i = 0; i < blobs.length; i++) {
+                    const b = blobs[i];
+                    const dx = Math.sin(t / (900 * b.sp) + b.ph) * vmin * 0.05;
+                    const dy = Math.cos(t / (1100 * b.sp) + b.ph) * vmin * 0.04;
+                    const cx = vx + (b.x - vx) * suck + dx;
+                    const cy = vy + (b.y - vy) * suck + dy;
+                    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, b.r);
+                    g.addColorStop(0, "rgba(178,230,255," + (0.3 * mistA).toFixed(3) + ")");
+                    g.addColorStop(0.45, "rgba(80,160,245," + (0.16 * mistA).toFixed(3) + ")");
+                    g.addColorStop(1, "rgba(30,80,190,0)");
+                    ctx.fillStyle = g;
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, b.r, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+
+            // ② 半径：0~1.5s 从武将牌扩到全场边缘，1.5~2.0s 收回
+            let radius = 0;
+            let ringA = 0;
+            if (t < GROW) {
+                const p = t / GROW;
+                radius = vr + (R - vr) * easeOut(p);
+                ringA = Math.min(1, p * 5);
+            } else {
+                const p = Math.min(1, (t - GROW) / SHRINK);
+                radius = R + (vr - R) * (1 - Math.pow(1 - p, 2));
+                ringA = 0.95 * (1 - p * 0.35);
+            }
+            if (ringA > 0.02 && radius > 2) {
+                // 球壳（体积感：边缘发亮的球面）
+                const dg = ctx.createRadialGradient(vx, vy, radius * 0.5, vx, vy, radius);
+                dg.addColorStop(0, "rgba(90,180,255,0)");
+                dg.addColorStop(0.7, "rgba(120,205,255," + (0.1 * ringA).toFixed(3) + ")");
+                dg.addColorStop(0.88, "rgba(70,150,255," + (0.18 * ringA).toFixed(3) + ")");
+                dg.addColorStop(1, "rgba(20,70,180,0)");
+                ctx.fillStyle = dg;
+                ctx.beginPath();
+                ctx.arc(vx, vy, radius, 0, Math.PI * 2);
+                ctx.fill();
+                // 主环
+                if (!mobile) {
+                    ctx.shadowColor = "rgba(95,185,255,.95)";
+                    ctx.shadowBlur = 14;
+                }
+                ctx.lineWidth = Math.max(2, 3.2 * ringA);
+                ctx.strokeStyle = "rgba(130,208,255," + (0.95 * ringA).toFixed(3) + ")";
+                ctx.beginPath();
+                ctx.arc(vx, vy, radius, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.shadowBlur = 0;
+                // 内侧亮边（拉开前后层次）
+                ctx.lineWidth = 1;
+                ctx.strokeStyle = "rgba(200,240,255," + (0.45 * ringA).toFixed(3) + ")";
+                ctx.beginPath();
+                ctx.arc(vx, vy, Math.max(1, radius * 0.965), 0, Math.PI * 2);
+                ctx.stroke();
+            }
+            window._shuoyeWjJueRafAura = requestAnimationFrame(frame);
+        };
+        // 光环自己用一个 raf 句柄：不能和斩击/玻璃画布抢 window._shuoyeWjJueRaf，
+        // 否则光环结束时会把斩击循环的句柄置空，清理时取消不掉
+        window._shuoyeWjJueRafAura = requestAnimationFrame(frame);
+    } catch (e) {}
+}
+
 // ---------------------------------------------------------------- 目标高亮
 function startHit(layer, tnode, box) {
     if (!box || box.w < 4 || box.h < 4) return null;
@@ -701,7 +905,8 @@ function startGlass(layer, box) {
         const stage = fxStage();
         const vw = stage.w;
         const vh = stage.h;
-        const ratio = Math.min(2.5, (window.devicePixelRatio || 1) * stage.z);
+        const mobile = Math.abs(stage.z - 1) > 0.01;
+        const ratio = mobile ? Math.min(1.25, (window.devicePixelRatio || 1) * stage.z) : Math.min(2.5, window.devicePixelRatio || 1);
         const canvas = document.createElement("canvas");
         canvas.className = "swj-jue-canvas swj-jue-glass";
         canvas.width = Math.max(1, Math.round(vw * ratio));
@@ -805,8 +1010,10 @@ function startGlass(layer, box) {
                 ctx.fillRect(0, 0, vw, vh);
                 ctx.lineWidth = 1.3;
                 ctx.strokeStyle = "rgba(238,251,255,.92)";
-                ctx.shadowColor = "rgba(150,215,255,.95)";
-                ctx.shadowBlur = 10;
+                if (!mobile) {
+                    ctx.shadowColor = "rgba(150,215,255,.95)";
+                    ctx.shadowBlur = 10;
+                }
                 for (let i = 0; i < shards.length; i++) {
                     poly(shards[i].pts);
                     ctx.stroke();
@@ -829,8 +1036,10 @@ function startGlass(layer, box) {
                     ctx.fill();
                     ctx.lineWidth = 1.2;
                     ctx.strokeStyle = "rgba(242,252,255,.9)";
-                    ctx.shadowColor = "rgba(150,215,255,.75)";
-                    ctx.shadowBlur = 8;
+                    if (!mobile) {
+                        ctx.shadowColor = "rgba(150,215,255,.75)";
+                        ctx.shadowBlur = 8;
+                    }
                     ctx.stroke();
                     alive = true;
                     continue;
@@ -851,8 +1060,10 @@ function startGlass(layer, box) {
                 ctx.fill();
                 ctx.lineWidth = 1.2;
                 ctx.strokeStyle = "rgba(242,252,255," + (0.9 * a).toFixed(3) + ")";
-                ctx.shadowColor = "rgba(150,215,255," + (0.7 * a).toFixed(3) + ")";
-                ctx.shadowBlur = 8 * a;
+                if (!mobile) {
+                    ctx.shadowColor = "rgba(150,215,255," + (0.7 * a).toFixed(3) + ")";
+                    ctx.shadowBlur = 8 * a;
+                }
                 ctx.stroke();
                 ctx.restore();
             }
@@ -911,16 +1122,17 @@ function playJue(pidV, pidT) {
         const vr = Math.max(14, Math.min(vbox.w, vbox.h) / 2);
         // 铺满全场所需的半径：从维吉尔武将牌到最远屏幕角的距离
         const far = Math.max(Math.hypot(vx, vy), Math.hypot(vw - vx, vy), Math.hypot(vx, vh - vy), Math.hypot(vw - vx, vh - vy));
-        const R = Math.max(160, far * 1.03);
+        let R = Math.max(160, far * 1.03);
+        // 手机端把光环外径收回一点：原本直径 ≥ 2 倍屏幕，缩放动画每帧重栅格很贵，
+        // 收到 0.62 倍屏幕长边后元素面积小一个量级，肉眼看依旧铺满画面
+        const mobileLayer = Math.abs(stage.z - 1) > 0.01;
+        if (mobileLayer) R = Math.min(R, Math.max(vw, vh) * 0.62);
         const s0 = Math.max(0.01, Math.min(0.5, vr / R));
 
         const layer = document.createElement("div");
         layer.id = FX_LAYER_ID;
         // 手机端（body 被 scale 过）打上减负类：大件不再用 filter
         layer.className = "swj-jue-root" + (Math.abs(stage.z - 1) > 0.01 ? " swj-jue-mobile" : "");
-        // 用布局尺寸写死宽高（100vw/100vh 在手机端会被 body 的 scale 缩成左上角一块）
-        layer.style.width = vw + "px";
-        layer.style.height = vh + "px";
         layer.style.setProperty("--vx", vx + "px");
         layer.style.setProperty("--vy", vy + "px");
         layer.style.setProperty("--R", R + "px");
@@ -931,46 +1143,15 @@ function playJue(pidV, pidT) {
         veil.className = "swj-jue-veil";
         layer.appendChild(veil);
 
-        // 球壳 + 主光环 + 内侧滞后环 + 收缩环
-        const dome = document.createElement("div");
-        dome.className = "swj-jue-dome";
-        const ring = document.createElement("div");
-        ring.className = "swj-jue-ring";
-        const ring2 = document.createElement("div");
-        ring2.className = "swj-jue-ring2";
-        const ringBack = document.createElement("div");
-        ringBack.className = "swj-jue-ring-back";
-        layer.appendChild(dome);
-        layer.appendChild(ring2);
-        layer.appendChild(ring);
-        layer.appendChild(ringBack);
+        // 挂到 #window 里：自动继承它（含 body）的全部 transform，
+        // 不再靠 100vw/100vh / 手算缩放，手机上不会只占左上角一块
+        const hostWin = document.getElementById("window");
+        if (hostWin) hostWin.appendChild(layer);
+        else document.body.appendChild(layer);
 
-        // 蓝色雾气
-        const mist = document.createElement("div");
-        mist.className = "swj-jue-mist";
-        const mistBase = document.createElement("div");
-        mistBase.className = "swj-jue-mist-base";
-        mist.appendChild(mistBase);
-        const fogCount = lowPerf ? 3 : 6;
-        for (let i = 0; i < fogCount; i++) {
-            const fog = document.createElement("div");
-            fog.className = "swj-jue-fog";
-            const size = 24 + Math.random() * 30; // vmin
-            fog.style.width = size + "vmin";
-            fog.style.height = size + "vmin";
-            fog.style.left = Math.random() * 84 + "vw";
-            fog.style.top = Math.random() * 78 + "vh";
-            fog.style.setProperty("--dx1", (Math.random() * 10 - 5).toFixed(1) + "vmin");
-            fog.style.setProperty("--dy1", (Math.random() * 10 - 5).toFixed(1) + "vmin");
-            fog.style.setProperty("--dx2", (Math.random() * 16 - 8).toFixed(1) + "vmin");
-            fog.style.setProperty("--dy2", (Math.random() * 16 - 8).toFixed(1) + "vmin");
-            fog.style.setProperty("--fdur", (7 + Math.random() * 6).toFixed(1) + "s");
-            fog.style.animationDelay = (Math.random() * 2.4).toFixed(2) + "s";
-            mist.appendChild(fog);
-        }
-        layer.appendChild(mist);
-
-        document.body.appendChild(layer);
+        // 光环 / 球壳 / 雾气全部改成 canvas 绘制：
+        // 不再用 CSS 的 transform 缩放动画（超大元素逐帧重栅格 = 手机上“闪”的最后一处源头）
+        startAura(layer, vx, vy, vr, R, lowPerf);
         // 斩击中心（2.0s 时量一次，收尾那一斩的打光沿用同一个点）
         let hitBox = null;
 
@@ -983,29 +1164,48 @@ function playJue(pidV, pidT) {
             hitBox = r;
             addFlash(layer, r.x, r.y);
             startHit(layer, tnode, r);
+            // 画布用视口坐标（解 的定位法），DOM 层用布局坐标
             startSlash(layer, tnode, lowPerf, r);
-            shakeCard(tplayer);
-            shakeScreen(true);
+            // 手机端只抖高亮副本：真牌抖动会让包着它的灰化容器每帧重栅格化，就是闪的来源
+            if (Math.abs(stage.z - 1) < 0.01) shakeCard(tplayer);
+            // 手机端也不整屏抖（保留画布内部的刀光抖动）
+            if (Math.abs(stage.z - 1) < 0.01) shakeScreen(true);
         }, FX_HIT_AT);
 
-        // 7.83s：画面裂成玻璃（满屏随机碎片，裂纹从被斩角色身上爬开）
+        // 8.23s：画面裂成玻璃（满屏随机碎片，裂纹从被斩角色身上爬开）
         later(function () {
             shakeScreen(false);
-            const r = hitBox || measure(tnode, vw, vh);
-            startGlass(layer, r);
+            startGlass(layer, hitBox || measure(tnode, vw, vh));
         }, FX_BREAK_AT);
 
-        // 8.0s：出伤的那一瞬——玻璃碎掉、碎片往下掉，世界同时恢复彩色
+        // 8.4s：出伤的那一瞬——玻璃碎掉、碎片往下掉，世界同时恢复彩色
         later(function () {
             try {
-                const old = layer.querySelectorAll(".swj-jue-slash, .swj-jue-hit");
+                // 画布在 body 上，高亮层在特效层里，分开收
+                const old = document.querySelectorAll(".swj-jue-slash");
                 for (let i = 0; i < old.length; i++) old[i].remove();
+                const hitEls = layer.querySelectorAll(".swj-jue-hit");
+                for (let i = 0; i < hitEls.length; i++) hitEls[i].remove();
             } catch (e) {}
             clearShake();
+            // 碎玻璃开始下落的同一帧就把世界接回彩色：滤镜 + 压暗遮罩一起撤
+            // （遮罩属于特效层，不会随滤镜一起消失，之前就是它把画面继续压到 9.8s，看起来“滤镜晚了好久”）
             grayWorldOff();
+            try {
+                const v = layer.querySelector(".swj-jue-veil");
+                if (v) {
+                    v.style.transition = "opacity .12s linear";
+                    v.style.opacity = "0";
+                    later(function () {
+                        try {
+                            if (v.parentNode) v.parentNode.removeChild(v);
+                        } catch (e) {}
+                    }, 160);
+                }
+            } catch (e) {}
         }, FX_SHATTER_AT);
 
-        // 9.4s：碎片落完，撤掉全部特效
+        // 9.8s：碎片落完，撤掉全部特效
         later(function () {
             try {
                 if (window._shuoyeWjJueRaf) cancelAnimationFrame(window._shuoyeWjJueRaf);
@@ -1141,7 +1341,7 @@ try {
 } catch (e) {}
 
 // 技能侧入口：await lib.shuoyeWj.jueCutscene(player, target)
-// 下发演出/台词（各端各自播），然后等满 8 秒，让伤害正好落在台词第 8 秒。
+// 下发演出/台词（各端各自播），然后等满 FX_TOTAL，让伤害正好落在台词第 8.4 秒。
 // 每次加载都重新赋值（热重载时 lib.shuoyeWj 已存在，写成 if (!...) 的话新版永远不生效）
 if (lib.shuoyeWj && typeof lib.shuoyeWj == "object") {
     lib.shuoyeWj.jueCutscene = async function (player, target) {
@@ -1168,7 +1368,7 @@ if (lib.shuoyeWj && typeof lib.shuoyeWj == "object") {
                     if (api && typeof api.voice === "function") api.voice();
                 } catch (e) {}
             };
-            // 关闭动画时不画特效（只放台词），但结算仍按台词第 8 秒走
+            // 关闭动画时不画特效（只放台词），但结算仍按台词第 8.4 秒走
             if (!animOff) fxDispatch(runFx, pidV, pidT);
             fxDispatch(runVoice);
             await new Promise(function (resolve) {
