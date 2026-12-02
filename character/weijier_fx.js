@@ -34,7 +34,7 @@ const FX_RESTORE_AT = 9400; // 碎片落完，撤掉全部特效
 const FX_DEDUPE = 260; // 双路广播去重窗口
 
 const CSS = `
-.swj-jue-root{position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483000;overflow:hidden;}
+.swj-jue-root{position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:2147483000;overflow:hidden;}
 .swj-jue-root div,.swj-jue-root canvas{pointer-events:none;}
 .swj-jue-dome,.swj-jue-ring,.swj-jue-ring2,.swj-jue-ring-back{position:absolute;left:var(--vx);top:var(--vy);width:calc(var(--R) * 2);height:calc(var(--R) * 2);margin-left:calc(var(--R) * -1);margin-top:calc(var(--R) * -1);border-radius:50%;box-sizing:border-box;transform-origin:50% 50%;will-change:transform,opacity;}
 /* 球壳：给平铺的光环补一层立体感（中心透明，边缘发亮的球面） */
@@ -146,13 +146,42 @@ function findPlayerByPid(pid) {
     return null;
 }
 
+// ---------------------------------------------------------------- 坐标换算（手机端关键）
+// 手机端（deviceZoom 生效时）document.body 会被整块 scale：
+//   body 布局尺寸 = 屏幕尺寸 / zoom，再加 transform: scale(zoom)
+// 所以本文件所有尺寸/坐标都用「body 布局坐标系」：
+//   屏幕尺寸 -> documentElement.clientWidth / zoom
+//   元素 rect -> getBoundingClientRect() / zoom
+// 不换算的话，100vw/100vh 与 rect 都会与实际画面对不上，特效整体错位。
+// （跟本包【乙骨优太】全屏视频 / 招式特效的 fitVideoToScreen 是同一套口径）
+function fxZoom() {
+    try {
+        const z = game.documentZoom || 1;
+        return z > 0 ? z : 1;
+    } catch (e) {}
+    return 1;
+}
+
+function fxStage() {
+    const z = fxZoom();
+    try {
+        const w = (document.documentElement.clientWidth || window.innerWidth || 0) / z;
+        const h = (document.documentElement.clientHeight || window.innerHeight || 0) / z;
+        return { w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)), z: z };
+    } catch (e) {}
+    return { w: 1, h: 1, z: 1 };
+}
+
 // 取几何中心（抖动开始前先量一次，斩击中心就不会跟着抖）
 function measure(node, vw, vh) {
     let r = null;
     try {
         r = node && node.getBoundingClientRect();
     } catch (e) {}
-    if (r && r.width > 4 && r.height > 4) return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
+    const z = fxZoom();
+    if (r && r.width > 4 && r.height > 4) {
+        return { x: (r.left + r.width / 2) / z, y: (r.top + r.height / 2) / z, w: r.width / z, h: r.height / z };
+    }
     return { x: vw / 2, y: vh / 2, w: Math.max(80, vw * 0.1), h: Math.max(110, vh * 0.16) };
 }
 
@@ -289,20 +318,22 @@ function clearFx() {
 
 // ---------------------------------------------------------------- 斩击（居中于被斩角色）
 function startSlash(layer, tnode, lowPerf, box) {
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const stage = fxStage();
+    const vw = stage.w;
+    const vh = stage.h;
+    // 分辨率按「布局像素 × 实际缩放」取，手机上才不会糊
+    const ratio = Math.min(2.5, (window.devicePixelRatio || 1) * stage.z);
     const canvas = document.createElement("canvas");
     canvas.className = "swj-jue-canvas swj-jue-slash";
-    canvas.width = Math.max(1, Math.round(vw * dpr));
-    canvas.height = Math.max(1, Math.round(vh * dpr));
+    canvas.width = Math.max(1, Math.round(vw * ratio));
+    canvas.height = Math.max(1, Math.round(vh * ratio));
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    ctx.scale(dpr, dpr);
+    ctx.scale(ratio, ratio);
     layer.appendChild(canvas);
 
     const diag = Math.hypot(vw, vh);
-    // 斩击只活这么久（2.0s -> 4.0s），之后定格
+    // 斩击只活这么久（2.0s -> 3.0s），之后定格
     const LIVE = FX_FREEZE_AT - FX_HIT_AT;
     const blades = [];
     const sparks = [];
@@ -632,16 +663,17 @@ function addFlash(layer, x, y) {
 function startGlass(layer, box) {
     try {
         if (typeof document === "undefined" || !layer) return;
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const stage = fxStage();
+        const vw = stage.w;
+        const vh = stage.h;
+        const ratio = Math.min(2.5, (window.devicePixelRatio || 1) * stage.z);
         const canvas = document.createElement("canvas");
         canvas.className = "swj-jue-canvas swj-jue-glass";
-        canvas.width = Math.max(1, Math.round(vw * dpr));
-        canvas.height = Math.max(1, Math.round(vh * dpr));
+        canvas.width = Math.max(1, Math.round(vw * ratio));
+        canvas.height = Math.max(1, Math.round(vh * ratio));
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
-        ctx.scale(dpr, dpr);
+        ctx.scale(ratio, ratio);
         layer.appendChild(canvas);
 
         const cx = box && box.w > 4 ? box.x : vw / 2;
@@ -834,16 +866,14 @@ function playJue(pidV, pidT) {
         const tplayer = findPlayerByPid(pidT);
         const tnode = tplayer && tplayer.node && tplayer.node.avatar ? tplayer.node.avatar : null;
 
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        let vrect = null;
-        try {
-            vrect = vnode ? vnode.getBoundingClientRect() : null;
-        } catch (e) {}
-        const hasV = !!(vrect && vrect.width > 4 && vrect.height > 4);
-        const vx = hasV ? vrect.left + vrect.width / 2 : vw / 2;
-        const vy = hasV ? vrect.top + vrect.height / 2 : vh / 2;
-        const vr = hasV ? Math.max(14, Math.min(vrect.width, vrect.height) / 2) : 22;
+        // 尺寸/坐标全部换算到 body 布局坐标系（手机端 body 被 scale 过，不换算就错位）
+        const stage = fxStage();
+        const vw = stage.w;
+        const vh = stage.h;
+        const vbox = measure(vnode, vw, vh);
+        const vx = vbox.x;
+        const vy = vbox.y;
+        const vr = Math.max(14, Math.min(vbox.w, vbox.h) / 2);
         // 铺满全场所需的半径：从维吉尔武将牌到最远屏幕角的距离
         const far = Math.max(Math.hypot(vx, vy), Math.hypot(vw - vx, vy), Math.hypot(vx, vh - vy), Math.hypot(vw - vx, vh - vy));
         const R = Math.max(160, far * 1.03);
@@ -852,6 +882,9 @@ function playJue(pidV, pidT) {
         const layer = document.createElement("div");
         layer.id = FX_LAYER_ID;
         layer.className = "swj-jue-root";
+        // 用布局尺寸写死宽高（100vw/100vh 在手机端会被 body 的 scale 缩成左上角一块）
+        layer.style.width = vw + "px";
+        layer.style.height = vh + "px";
         layer.style.setProperty("--vx", vx + "px");
         layer.style.setProperty("--vy", vy + "px");
         layer.style.setProperty("--R", R + "px");

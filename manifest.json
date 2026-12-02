@@ -1,6 +1,6 @@
 {
   "version": "0.1.55",
-  "update": "新增：维吉尔",
+  "update": "新增维吉尔",
   "files": {
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
     "audio/die/shuoye_lixin1.mp3": "38f6358fb73b555f59238043602e0066c78fd674",
@@ -319,7 +319,7 @@
     "character/voices.js": "20a197e08ea33d93d25276a52f4c66c90a37588d",
     "character/weijier.js": "cb658d3c6d7eb64297f7f7316dcb425e84d0110b",
     "character/weijier_equip.js": "634a4fc7e84ee1d8f7e4e3338b850ffc6ed4030d",
-    "character/weijier_fx.js": "5b0d256e3c6adc7489a0a035cee8dece4c846a54",
+    "character/weijier_fx.js": "2fe58985ac7dd9023fcde85d12ddd0c6f2f8ec87",
     "character/weijier_lib.js": "b7df9a49ed17fb001670d97c7495ea51363801e1",
     "character/weijier_rank.js": "e54cd22db5bb840adc19ec2abd46cd9846514ac2",
     "character/weijier_skill.js": "bc0014a359267f2f6193ba91c50c8ac65cf1a11b",
