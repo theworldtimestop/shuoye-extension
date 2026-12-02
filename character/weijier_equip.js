@@ -178,7 +178,7 @@ const equipSkills = {
         marktext: "刀",
         intro: {
             name: "虚无刀界",
-            content: "你对其造成的牌伤害延时至其回合结束后依次结算",
+            content: "你对其造成的伤害延时至其回合结束后依次结算",
         },
         trigger: { source: "damageBegin3" },
         filter(event, player) {
@@ -276,9 +276,25 @@ const equipSkills = {
         forced: true,
         trigger: { global: "phaseAfter" },
         filter(event, player) {
+            // 触发型技能的 filter 收到的 event 就是“触发它的那个事件本身”
+            // （引擎 lib.filter.filterTrigger 把触发源直接交给 filter，library/index.js:10837；
+            //   本包其它 global: "phaseAfter" 技能也是直接读 event.player）。
+            // global phaseAfter 只由回合主 phase 事件在阶段序列走完后触发（content.js:4304-4315），
+            // 所以 event 就是目标这一回合的 phase 事件，event.player 即该回合的角色。
+            const key = event && event.player ? event.player.playerid : null;
+            if (key == null) return false;
             const data = player.storage.shuoye_wj_ym_xuwu || {};
-            const key = event.player.playerid;
-            return !!(data[key] && data[key].length);
+            if (!data[key] || !data[key].length) return false;
+            // 「回合结束后」而不是「结束阶段」：
+            // 旧写法往上找父事件、判 currentPhase === "phaseJieshu"：既跳过了 event 自己（带
+            // currentPhase 的正是 phase 事件本身，父事件没有这个字段），又把结算绑死在“最后跑的
+            // 是结束阶段”——结束阶段被跳过/被替换（庞德公那类）、或回合被提前结束时就会漏结算，
+            // 延后的伤害只能挂到下一轮才打出去。
+            // 现在改看阶段序列是否走完：phaseList 里每跑完一个阶段 event.num++（content.js:4302），
+            // 走到 phaseAfter 时必然 num >= phaseList.length，与“最后一个阶段是哪个”无关。
+            if (event.name !== "phase") return false;
+            if (Array.isArray(event.phaseList) && typeof event.num === "number" && event.num < event.phaseList.length) return false;
+            return true;
         },
         async content(event, trigger, player) {
             const data = player.storage.shuoye_wj_ym_xuwu || {};
@@ -329,22 +345,72 @@ const equipSkills = {
         mark: true,
         marktext: "绝",
         intro: {
-            content: "不可回复或调整体力",
+            // 标记的悬停标题。注意：**不**给这个技能写 translate（name/_info），
+            // 这样本体的技能面板（get/index.js:5054）和十周年UI的角色卡技能区
+            //（ui/character/skins/shizhounian.js:266-267，只认“有名字+有描述”）都不会把它当技能列出来；
+            // 标题靠这里的 intro.name，标记字样靠 marktext，均不产生 translate 条目。
+            name: "次元斩·绝",
+            // 悬停标记能看到“本回合到底锁了哪些技能”，方便核对封技能是否真的生效。
+            // 优先读 storage（房主广播下来的名单，客机也能正常显示）；
+            // 没广播到（旧存档/异常）时回退到本地的 disabledSkills。
+            content(storage, player) {
+                const head = "不可回复或调整体力，本回合不可复活";
+                let list = null;
+                try {
+                    if (player && player.storage && Array.isArray(player.storage.shuoye_wj_jue_disabled)) {
+                        list = player.storage.shuoye_wj_jue_disabled.filter((skill) => !!lib.skill[skill]);
+                    }
+                } catch (e) {}
+                if (!list) {
+                    list = [];
+                    try {
+                        if (player && player.disabledSkills) {
+                            for (const skill in player.disabledSkills) {
+                                const reasons = player.disabledSkills[skill];
+                                const hit = Array.isArray(reasons) ? reasons.includes("shuoye_wj_ym_ciyuanjue") : reasons === "shuoye_wj_ym_ciyuanjue";
+                                if (hit && lib.skill[skill]) list.push(skill);
+                            }
+                        }
+                    } catch (e) {}
+                }
+                if (!list.length) return head + "<br>本回合失效技能：无";
+                return head + "<br>本回合失效技能：" + get.translation(list);
+            },
         },
-        trigger: { player: "recoverBegin" },
-        filter(event, player) {
+        // 已阵亡/已离场的角色也要能收到“本回合结束”：filterTrigger 对 isDead 会跳过非 forceDie
+        // 技能（library/index.js:10803）、对 isOut/removed 会跳过非 forceOut 技能（10806）。
+        // 不加这两个标记，人一死（或被移除）这个技能就再也收不到回合结束，锁会永远解不掉。
+        forceDie: true,
+        forceOut: true,
+        // 两个用途：① 锁回复体力；② 本回合 phaseAfter 时自清（把技能封锁 + 体力锁一起解掉）。
+        // 故意**不用** addTempSkill：引擎 content.die 会把 tempSkills 全部 removeSkill
+        //（content.js:11668-11670），删除时跑 onremove → 目标一阵亡锁就解了，
+        // 而用户口径是“本回合锁”（死了、被救援、被复活都得算失效）。
+        trigger: { player: "recoverBegin", global: "phaseAfter" },
+        filter(event, player, name) {
+            if (name === "phaseAfter") return true;
             return !!player.storage.shuoye_wj_jue_locking;
         },
         async content(event, trigger, player) {
+            // 本回合结束：自清，onremove 里统一恢复技能与体力锁
+            if (event.triggername === "phaseAfter") {
+                try {
+                    player.removeSkill("shuoye_wj_ym_jue_lock");
+                } catch (e) {}
+                return;
+            }
             trigger.num = 0;
             game.log(player, "因", "#g【次元斩·绝】", "无法回复体力");
         },
         onremove(player) {
             delete player.storage.shuoye_wj_jue_locking;
+            delete player.storage.shuoye_wj_jue_disabled;
             lib.shuoyeWj.syncState((p) => {
+                if (!p.storage) return;
                 delete p.storage.shuoye_wj_jue_locking;
+                delete p.storage.shuoye_wj_jue_disabled;
             }, player);
-            // 本回合结束（phaseAfter）：恢复被【次元斩·绝】禁用的技能
+            // 本回合结束：恢复被【次元斩·绝】禁用的技能
             try {
                 lib.shuoyeWj.clearJueDisable(player);
             } catch (e) {}
@@ -352,7 +418,13 @@ const equipSkills = {
     },
     //#noname-kit-end skill:shuoye_wj_ym_jue_lock
     //#noname-kit-begin skill:shuoye_wj_buqu
-    // 【次元斩·绝】给目标加的【不屈】：旧周泰时机（只在濒死时翻「创」），且不回体力。
+    // 【次元斩·绝】给目标加的【不屈】：老周泰式（照官方 gzbuqu，shenhua.js:8096-8201）。
+    // 顺序：伤害/失去体力先把体力扣到 0 以下 → 这才翻「创」→ 点数全不重复就把这次伤害标成
+    // nodying，引擎在 content.damage:11289 处直接跳过濒死流程，人就带着负体力活着（免死）。
+    // “翻几张”也照官方：体力负几点就翻几张——所以 1 血吃 2 点伤害（掉到 -1）会翻两张，
+    // 两张点数一重复就是不屈失败、照常进濒死。
+    // 这里不再用 chooseToUseBefore + cancel 那套（那是新版不屈靠回复体力免死的写法，
+    // 本包的【不屈】不回体力，取消求桃并不能避免最后一步的 player.die）。
     shuoye_wj_buqu: {
         forced: true,
         mark: true,
@@ -361,51 +433,51 @@ const equipSkills = {
             content: "expansion",
             markcount: "expansion",
         },
-        trigger: { player: "chooseToUseBefore" },
+        trigger: { player: "changeHp" },
         filter(event, player) {
-            if (event.type != "dying") return false;
-            if (event.dying != player) return false;
-            if (!player.isDying()) return false;
-            const parent = event.getParent();
-            return !(parent && parent._shuoyeWjBuqu);
+            if (!(event.num < 0)) return false;
+            if (!(player.hp <= 0)) return false;
+            if (!player.isAlive()) return false;
+            // 目标身上如果已经有别的不屈（引擎 buqu / 国战 gzbuqu / 缠流子版），
+            // 让那一个生效：三个都是 changeHp 触发，同时生效会各翻一族「创」
+            //（白烧牌、双重保护），所以这边单向让位（对方不判断我们，不会死锁）。
+            if (player.hasSkill("buqu") || player.hasSkill("gzbuqu") || player.hasSkill("shuoye_chanliuzi_buqu")) return false;
+            return true;
         },
         async content(event, trigger, player) {
-            const parent = trigger.getParent();
-            if (parent) parent._shuoyeWjBuqu = true;
-            const cards = get.cards();
+            // 与官方 gzbuqu 同公式：按“体力被打到多负”决定翻几张「创」
+            const count = Math.max(1, -trigger.num - Math.max(player.hp - trigger.num, 1) + 1);
+            const cards = get.cards(count);
             if (!cards || !cards.length) return;
-            const card = cards[0];
-            const next = player.addToExpansion(card, "gain2");
+            const next = player.addToExpansion(cards, "gain2");
             next.gaintag.add("shuoye_wj_buqu");
             await next;
             const all = player.getExpansions("shuoye_wj_buqu");
             try {
                 await player.showCards(all, "不屈的创");
             } catch (e) {}
-            const number = Number(get.number(card));
-            let dup = false;
-            if (Number.isFinite(number)) {
-                for (const other of all) {
-                    if (other == card) continue;
-                    const value = Number(get.number(other));
-                    if (!Number.isFinite(value)) continue;
-                    if (value == number) {
-                        dup = true;
-                        break;
-                    }
+            // 所有「创」点数互不相同 → 免死；出现重复 → 不屈失败，照常进濒死
+            const nums = [];
+            for (const card of all) {
+                const value = Number(get.number(card));
+                if (!Number.isFinite(value)) continue;
+                if (nums.includes(value)) {
+                    game.log(player, "的", "#g【不屈】", "点数重复，照常进入濒死流程");
+                    return;
                 }
+                nums.push(value);
             }
-            if (dup) {
-                game.log(player, "的", "#g【不屈】", "点数重复，照常进入濒死流程");
-                return;
-            }
-            trigger.cancel();
-            trigger.result = { bool: true };
-            game.log(player, "的", "#g【不屈】", "生效，取消此次濒死");
+            const evt = typeof trigger.getParent == "function" ? trigger.getParent() : trigger.parent;
+            if (evt && (evt.name === "damage" || evt.name === "loseHp")) evt.nodying = true;
+            game.log(player, "的", "#g【不屈】", "生效，本次不进入濒死流程");
         },
         onremove(player, skill) {
             const cards = player.getExpansions(skill);
             if (cards.length) player.loseToDiscardpile(cards);
+            // 同官方国战不屈：创被移走后体力仍不大于 0 就正常进濒死。
+            // 但强杀窗口（shuoyeForceDeath 会把带 changeHp 触发的技能剥掉）里不要再补一个濒死，
+            // 那时正在走 player.die，插入的濒死事件只会多弹一次求桃。
+            if (player.hp <= 0 && player.isAlive() && !player._shuoyeForceDying) player.dying({});
         },
     },
     //#noname-kit-end skill:shuoye_wj_buqu

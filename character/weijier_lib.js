@@ -104,10 +104,17 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             const list = target.getSkills(null, false, false).filter((skill) => {
                 const info = lib.skill[skill];
                 if (!info) return false;
-                // 【不屈】不锁：绝毁即死正是靠它先触发（旧周泰式翻「创」→ 逐条打到 -1 → 强制阵亡），
-                // 若把它一并失效，目标就直接死了，不屈永远看不到。
-                if (skill === "shuoye_wj_buqu" || skill === "buqu" || skill === "shuoye_chanliuzi_buqu") return false;
-                return !info.charlotte && !info.silent && !info.equipSkill && !info.shuoyeXujie;
+                // 用户要求：“只留着不屈”——除了不屈，其它能看到的技能全部失效
+                // （旧版还排除了 charlotte / silent / equipSkill，导致目标身上那些免死 / 救援类
+                // 隐藏技依然生效，看上去就像“封技能没生效”。）
+                if (skill === "buqu" || skill === "shuoye_chanliuzi_buqu" || skill === "shuoye_wj_buqu") return false;
+                // 虚界技按规则“不可被无效”
+                if (info.shuoyeXujie) return false;
+                // 本包自己的结算锁标记（封了会把整个窗口搞坏）
+                if (skill === "shuoye_wj_ym_jue_lock" || skill === "shuoye_wj_ym_xuwu_mark") return false;
+                // 内部记账类技能（没有翻译名）：封了只会把引擎状态搞乱，不影响玩法
+                if (!(skill in lib.translate)) return false;
+                return true;
             });
             for (const skill of list) {
                 try {
@@ -118,22 +125,44 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                     target.disableSkill("shuoye_wj_ym_ciyuanjue", skill);
                 } catch (e) {}
             }
+            // 便于核对：日志里列出到底锁了哪些技能（“看不到锁技能”时先看这条日志）
+            // 同时把这批次广播到 storage：disabledSkills 只在房主端有（引擎 disableSkill 不广播），
+            // 客机上的标记提示要读 storage 才能和房主一致。
+            try {
+                if (list.length) game.log(target, "的", get.translation(list), "本回合失效");
+                game.broadcastAll((p, value) => {
+                    if (!p) return;
+                    if (!p.storage) p.storage = {};
+                    if (value && value.length) p.storage.shuoye_wj_jue_disabled = value;
+                    else delete p.storage.shuoye_wj_jue_disabled;
+                }, target, list);
+                if (target.storage) {
+                    if (list.length) target.storage.shuoye_wj_jue_disabled = list;
+                    else delete target.storage.shuoye_wj_jue_disabled;
+                }
+            } catch (e) {}
             // 虚界技“不可被无效”：即使引擎的 group 递归把带 shuoyeXujie 标签的技能也禁了，这里再放开
             try {
                 for (const skill of Object.keys(target.disabledSkills || {})) {
                     if (lib.skill[skill] && lib.skill[skill].shuoyeXujie) delete target.disabledSkills[skill];
                 }
             } catch (e) {}
-            // 【维吉尔】专用不屈 shuoye_wj_buqu（weijier_equip.js）：
-            // 旧周泰时机——只在“处于濒死状态”时翻「创」，不在体力>0 时提前发动；
+            // 【维吉尔】专用不屈 shuoye_wj_buqu（weijier_equip.js）：老周泰式，触发在 changeHp。
+            // 体力扣完且不大于 0 时才翻「创」（体力>0 不翻），翻牌不回复体力；
             // 与引擎标准不屈（shenhua.js:8203）的区别是不 recover(1-hp)，
-            // 所以逐条绝毁能把体力真实打到 -1，交给绝毁伤害结尾的强制阵亡。
+            // 所以逐条绝毁能把体力真实打到 -1，交给绝毁伤害结尾的强制阵亡（即死）。
             // 【不屈】给了就一直留着（用户确认），收尾不收回
             // 已有任意一种不屈（引擎的 buqu / 缠流子版 / 我们的）就不重复给，避免同一次濒死翻两族「创」
             const alreadyBuqu =
                 target.hasSkill("buqu") ||
                 target.hasSkill("shuoye_chanliuzi_buqu") ||
+                target.hasSkill("gzbuqu") ||
                 target.hasSkill("shuoye_wj_buqu");
+            // 给的【不屈】是本包的老周泰式实现（shuoye_wj_buqu）：扣完体力才翻「创」，
+            // 负几点翻几张，点数全不重复就给伤害事件打 nodying（人带负体力活着），
+            // 所以看到的是“伤害先打出去（比如打到 -1）→ 再翻牌（往往两张）→ 再由绝毁判死”。
+            // 早期给的是缠流子那套（chooseToUseBefore + 取消求桃）。
+            // 那种写法不回体力，取消求桃并不能阻止 dying 最后一步的 player.die，达不到老周泰效果。
             if (!alreadyBuqu && lib.skill.shuoye_wj_buqu) {
                 try {
                     target.addSkill("shuoye_wj_buqu");
@@ -145,7 +174,16 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 p.storage.shuoye_wj_jue_locking = true;
             }, target);
             target.storage.shuoye_wj_jue_locking = true;
-            target.addTempSkill("shuoye_wj_ym_jue_lock", { global: "phaseAfter" });
+            // “本回合失效”：到期时间 = 本回合结束。
+            // 注意**不能**用 addTempSkill：引擎 content.die 会把 tempSkills 全部 removeSkill
+            //（content.js:11668-11670），删除时跑 onremove → 目标一阵亡锁就解了，
+            // 而口径是“本回合锁”（死了、被救援、被复活都得算失效）。
+            // 改成普通技能 + 自带 global phaseAfter 自清（forceDie: true 保证阵亡后也能收到），
+            // 到期时其 onremove 会调 clearJueDisable 恢复技能、并解掉体力锁，两边同寿命。
+            target.addSkill("shuoye_wj_ym_jue_lock");
+            try {
+                target.markSkill("shuoye_wj_ym_jue_lock");
+            } catch (e) {}
             // 日志里直接写出“累计多少 → 翻倍多少”，方便区分【调试】与正常触发：
             // 正常触发（虚无刀界攒满）传的是账本 records；【调试】主动技固定传 [{num:1}]。
             const rawTotal = (records || []).reduce((sum, item) => sum + (item && typeof item.num === "number" ? item.num : 0), 0);
@@ -178,16 +216,18 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 const num = Math.max(1, Math.min(base, hp + 1));
                 await lib.shuoyeWj.juehui(target, num, player);
             }
-            // “技能失效”持续到**本回合结束**（不是结算期间）：这里**不**恢复。
-            // 由目标身上的 shuoye_wj_ym_jue_lock 到期（phaseAfter）调 clearJueDisable 恢复；
-            // 目标若在结算中阵亡，Player.prototype.die 那层也会顺手清掉，避免复活后技能永久禁用。
+            // “技能失效 / 不可回复或调整体力”都持续到**本回合结束**（用户确认）：这里**不**恢复、
+            // 不解体力锁，统一交给目标身上的 shuoye_wj_ym_jue_lock 到期（本回合 phaseAfter）时处理：
+            // 它的 onremove 会 clearJueDisable 恢复技能，并删掉 storage.shuoye_wj_jue_locking /
+            // storage.shuoye_wj_jue_disabled。注意目标阵亡**不会**提前解锁：锁技能是普通技能
+            //（不是 tempSkills），content.die 只删 tempSkills（content.js:11668-11670），
+            // 而它自己的 global phaseAfter 带了 forceDie/forceOut，死了也照样能收到本回合结束。
+            // 这里只收掉【阎魔刀】的累计标记（记录已经被次元斩·绝消耗掉了）。
             // 【不屈】按用户要求一直留着，这里不收回。
             game.broadcastAll((p) => {
-                delete p.storage.shuoye_wj_jue_locking;
                 delete p.storage.shuoye_wj_ym_xuwu_mark;
                 if (p.hasSkill("shuoye_wj_ym_xuwu_mark")) p.removeSkill("shuoye_wj_ym_xuwu_mark");
             }, target);
-            delete target.storage.shuoye_wj_jue_locking;
             delete target.storage.shuoye_wj_ym_xuwu_mark;
             if (target.hasSkill("shuoye_wj_ym_xuwu_mark")) target.removeSkill("shuoye_wj_ym_xuwu_mark");
         },
@@ -1078,12 +1118,13 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             if (proto && typeof proto.die == "function" && !proto.die._shuoyeWjPatched) {
                 const baseDie = proto.die;
                 const patchedDie = function (reason) {
-                    // 死亡时把【次元斩·绝】留下的“技能失效”清掉：否则被复活的人技能永远禁着
-                    try {
-                        if (this && this.disabledSkills && typeof lib.shuoyeWj.clearJueDisable == "function") {
-                            lib.shuoyeWj.clearJueDisable(this);
-                        }
-                    } catch (e) {}
+                    // 【次元斩·绝】留下的“技能失效 / 体力锁”**不**在死亡时清。
+                    // 口径是“本回合锁”：阵亡、被救援、被复活，这整个回合技能都得是失效状态
+                    //（之前在这里清，结果目标一死锁就解了，看上去就像“根本没锁技能”）。
+                    // 两者都挂在 shuoye_wj_ym_jue_lock 上，本回合 phaseAfter 到期时
+                    // onremove 会一并处理（clearJueDisable + 删 storage.shuoye_wj_jue_locking）。
+                    // 临时技到期对已阵亡的角色同样会跑（gameEvent.trigger 的 doing 循环含 game.dead），
+                    // 所以不会留下永久失效。
                     try {
                         // 【投降】必须放行，而且不能返回 undefined：
                         // 引擎的投降按钮写的是 player.die("nosource").set("_triggered", null).includeOut = true

@@ -2439,6 +2439,13 @@ if (!lib.shuoyeNilu) {
 // 不额外挂监听技能，联机时只在主机结算，客机不需要额外状态。
 async function shuoyeJuehuiDamage(target, num, source) {
     if (!target || typeof target.damage !== "function" || typeof num !== "number" || num <= 0) return null;
+    // 顺序照老周泰：伤害先打出去（体力先变成 0 / -1），之后才由目标自己的【不屈】翻「创」免死。
+    // 【不屈】的实现是 shuoye_wj_buqu（trigger: player changeHp，照官方 gzbuqu）：体力已经扣完
+    // 之后才翻牌，点数全不重复就给这次伤害事件打 nodying，引擎在 content.damage:11289 处跳过濒死。
+    // 所以这里不需要、也不应该“先翻牌 + nodying”——那样翻牌会跑到伤害前面，
+    // 看起来像“先免死再挨打”，也永远看不到『1 血周泰吃酒杀，先掉到 -1 再翻两张创』的次序。
+    // 翻牌点数重复（不屈失败）就照常进入濒死；次元斩·绝 期间体力锁（shuoye_wj_jue_locking）
+    // 会把回复/调高体力全部按成 0，桃救不回来，最后统一由 hp ≤ -1 的强制阵亡收尾。
     const next = source ? target.damage({ num, source }) : target.damage({ num, nosource: true });
     // 标记：【万煌】阴形态的「伤害改为弃牌」跳过绝毁伤害
     next._shuoye_juehui = true;
@@ -2564,6 +2571,11 @@ async function shuoyeForceDeath(target, source) {
             p._shuoyeReviveOriginal = p.revive;
             p.revive = function () {
                 if (this._shuoyeForceDying) return this;
+                // 【次元斩·绝】窗口内同样禁止复活（用户确认：除了给的那张【不屈】，其它都不生效）：
+                // 标记名必须是 shuoye_wj_jue_locking（与 weijier_lib.js 的体力锁同一个键），
+                // 少一个 j 就永远拦不住。标记持续到本回合结束，所以这回合里该角色
+                // 既不能靠自己的复活技、也不能被别人救援拉回来。
+                if (this.storage && this.storage.shuoye_wj_jue_locking) return this;
                 var fn = this._shuoyeReviveOriginal;
                 if (typeof fn !== "function") return this;
                 return fn.apply(this, arguments);
@@ -30420,9 +30432,11 @@ shuoye_shanxian: {
     },
 //#noname-kit-end skill:shuoye_chanliuzi_kuangbao
 //#noname-kit-begin skill:shuoye_chanliuzi_buqu
-    //【缠流子】不屈（【失救】时全员获得）：旧周泰时机——只在濒死时翻「创」，
-    // 翻出的一张「创」若无重复点数则取消此次濒死，否则照常进入濒死流程；
-    // 回复1点体力后，若「创」数与体力之和大于1，将一张「创」置入弃牌堆。
+    //【缠流子】不屈（【失救】时全员获得）：老周泰式（照官方 gzbuqu，shenhua.js:8096-8201）：
+    // 伤害/失去体力先把体力扣到 0 以下 → 这才翻「创」→ 体力负几点翻几张 →
+    // 所有「创」点数互不相同就给这次伤害事件打 nodying，引擎在 content.damage:11289 处跳过濒死流程
+    //（人带负体力活着）；点数重复就是不屈失败，照常进入濒死流程（后续由【狂暴】那套兜底）。
+    // 回复1点体力后，若「创」数与体力之和大于1，将一张「创」置入弃牌堆（见 recover 子技）。
     shuoye_chanliuzi_buqu: {
         thundertext: true,
         mark: true,
@@ -30433,59 +30447,55 @@ shuoye_shanxian: {
         },
         // 锁定技，必须发动（trigger + forced 会被 get.is.locked 判为锁定技）
         forced: true,
-        trigger: { player: "chooseToUseBefore" },
+        // 老周泰式：触发在 changeHp——体力已经扣完之后才翻「创」（见 content）
+        trigger: { player: "changeHp" },
         filter(event, player) {
-            if (event.type != "dying") return false;
-            if (event.dying != player) return false;
-            if (!player.isDying()) return false;
-            const parent = event.getParent();
-            return !(parent && parent._shuoyeChanBuqu);
+            if (!(event.num < 0)) return false;
+            if (!(player.hp <= 0)) return false;
+            return player.isAlive();
         },
-        async content(event, trigger, player) {
-            const parent = trigger.getParent();
-            if (parent) parent._shuoyeChanBuqu = true;
-            const flip = get.cards();
-            if (!flip || !flip.length) return;
-            const card = flip[0];
-            const next = player.addToExpansion(card, "gain2");
+        // 翻 count 张「创」并判定点数是否重复（不传 count 就翻 1 张）。
+        // 重复判定统一走 lib.shuoyeChan.buquDuplicate，与 buquProtecting / recover 子技同一口径。
+        async shuoyeFlipChuang(player, count) {
+            const num = typeof count == "number" && count > 0 ? Math.floor(count) : 1;
+            const flip = get.cards(num);
+            if (!flip || !flip.length) return { cards: [], dup: true };
+            const next = player.addToExpansion(flip, "gain2");
             next.gaintag.add("shuoye_chanliuzi_buqu");
             await next;
             const all = player.getExpansions("shuoye_chanliuzi_buqu");
             try {
                 await player.showCards(all, "不屈的创");
             } catch (e) {}
-            const number = Number(get.number(card));
-            let dup = false;
-            if (Number.isFinite(number)) {
-                for (const other of all) {
-                    if (other == card) continue;
-                    const value = Number(get.number(other));
-                    if (!Number.isFinite(value)) continue;
-                    if (value == number) {
-                        dup = true;
-                        break;
-                    }
-                }
-            }
-            if (!dup) {
-                trigger.cancel();
-                trigger.result = { bool: true };
-                lib.shuoyeChan.delStorage(player, "shuoye_chanliuzi_buqu_fail");
-                game.log(player, "的【不屈】生效，取消此次濒死");
-            } else {
+            return { cards: flip, dup: lib.shuoyeChan.buquDuplicate(player) };
+        },
+        async content(event, trigger, player) {
+            // 与官方 gzbuqu 同公式：体力被打到多负就翻几张「创」（1 血吃 2 点 → 掉到 -1 → 翻两张）
+            const count = Math.max(1, -trigger.num - Math.max(player.hp - trigger.num, 1) + 1);
+            const res = await lib.skill.shuoye_chanliuzi_buqu.shuoyeFlipChuang(player, count);
+            if (!res || !res.cards || !res.cards.length) return;
+            if (res.dup) {
                 lib.shuoyeChan.setStorage(player, "shuoye_chanliuzi_buqu_fail", true);
                 game.log(player, "的【不屈】失败，点数重复，照常进入濒死流程");
+                return;
             }
+            lib.shuoyeChan.delStorage(player, "shuoye_chanliuzi_buqu_fail");
+            // 免死：给这次伤害 / 失去体力事件打 nodying，引擎在 content.damage:11289 处跳过濒死流程
+            const evt = typeof trigger.getParent == "function" ? trigger.getParent() : trigger.parent;
+            if (evt && (evt.name === "damage" || evt.name === "loseHp")) evt.nodying = true;
+            game.log(player, "的【不屈】生效，本次不进入濒死流程");
         },
         group: ["shuoye_chanliuzi_buqu_recover"],
         onremove(player, skill) {
             const cards = player.getExpansions(skill);
             if (cards.length) player.loseToDiscardpile(cards);
-            // 同官方国战不屈（shenhua.js:8109-8118）：创被移去后体力仍不大于0 就正常进濒死
-            if (player.hp <= 0 && player.isAlive()) player.dying({});
+            // 同官方国战不屈（shenhua.js:8109-8118）：创被移去后体力仍不大于0 就正常进濒死。
+            // 强杀窗口（shuoyeForceDeath 会剥掉带 changeHp 触发的技能）里不再补一个濒死，
+            // 那时正在走 player.die，插入的濒死事件只会多弹一次求桃。
+            if (player.hp <= 0 && player.isAlive() && !player._shuoyeForceDying) player.dying({});
         },
         subSkill: {
-            // 保留但已不挂在 group 上（旧周泰式不屈自己会 cancel 此次濒死，不再需要这层兜底）。
+            // 保留但已不挂在 group 上（老周泰式不屈靠 nodying 免死，不再需要这层兜底）。
             // 如果其它技能想复用“有创且点数不重复就不进濒死”的判定，可继续调它。
             guard: {
                 charlotte: true,

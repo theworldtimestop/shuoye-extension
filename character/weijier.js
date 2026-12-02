@@ -319,12 +319,16 @@ const translates = {
     //#noname-kit-end translate:shuoye_wj_ym_shangtiao
     //#noname-kit-begin translate:shuoye_wj_ym_xuwu
     shuoye_wj_ym_xuwu: wjName("虚无刀界", "shuoye_wj_ym_xuwu"),
-    shuoye_wj_ym_xuwu_info: "你对一名角色造成的牌伤害均延时至其回合结束后依次结算",
+    shuoye_wj_ym_xuwu_info: "你对一名角色造成的伤害均延时至其回合结束后依次结算",
+    // 阎魔刀是挂在目标身上的纯标记技（不是真技能），**故意不给 _info 描述**：
+    // 本体的技能面板（get/index.js:5054）和十周年UI的角色卡技能区
+    //（ui/character/skins/shizhounian.js:266-267）都要求“有名字 + 有描述”才列出来，
+    // 十周年UI 那条更是不看 nopop/equipSkill，所以只能靠不给 _info 来藏。
+    // 标记本身的悬停内容是 intro.content 提供的，不依赖这里。
     shuoye_wj_ym_xuwu_mark: "阎魔刀",
-    shuoye_wj_ym_xuwu_mark_info: "【虚无刀界】延后结算的伤害标记，悬停显示「阎魔刀：累计伤害」。",
     shuoye_wj_buqu: "不屈",
     shuoye_wj_buqu_info:
-        "锁定技，当你处于濒死状态时，你将牌堆顶的一张牌置于你的武将牌上，称为“创”。若此牌的点数与你武将牌上已有的“创”点数均不同，则取消此次濒死；否则照常进入濒死流程。",
+        "锁定技，当你扣减体力后体力值不大于0时，你亮出等同于负体力点数的牌置于你的武将牌上，称为「创」。若所有「创」的点数均不相同，则本次不进入濒死流程；否则照常进入濒死流程。",
     //#noname-kit-end translate:shuoye_wj_ym_xuwu
     //#noname-kit-begin translate:shuoye_wj_ym_ciyuan
     shuoye_wj_ym_ciyuan: wjName("次元斩", "shuoye_wj_ym_ciyuan"),
