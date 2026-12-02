@@ -124,6 +124,34 @@ function clearAll() {
 // ---- 分数与同步（节流广播）----
 let pendingScores = {};
 let flushTimer = null;
+// 下发函数（模块级，不是每次 flush 现建）：只引用参数 + window/lib/game。
+// 主机端会被 get.funcInfoOL（get/index.js:2612）转成源码发到客机，
+// 客机用 new Function 重建（infoFuncOL，get/index.js:2626），
+// 重建出来的函数没有任何闭包 → 这里不能碰 SCORE_KEY / pendingScores / update 等模块变量。
+// scores 可以不传：那种情况只做“补开显示 + 刷新”，用于开局让客机也看到全员 D 角标。
+const syncRun = function (scores) {
+    try {
+        var api = (typeof window !== "undefined" && window.shuoyeWjRank) || null;
+        if (!api) return;
+        var opened = false;
+        // 客机可能因为看不到维吉尔的真实武将牌而没启用；收到同步就补开显示
+        if (!api.on) {
+            api.on = true;
+            opened = true;
+        }
+        if (scores) {
+            for (var pid in scores) {
+                var p = (lib.playerOL && lib.playerOL[pid]) || (game.playerMap && game.playerMap[pid]);
+                if (!p) continue;
+                if (!p.storage) p.storage = {};
+                p.storage.shuoye_wj_rank_score = scores[pid];
+                if (!opened && typeof api.update == "function") api.update(p);
+            }
+        }
+        // 刚补开显示时一次性补挂全部角标（此时分数已写好）；否则正常刷新
+        if (typeof api.refresh == "function") api.refresh();
+    } catch (e) {}
+};
 function flushScores() {
     flushTimer = null;
     try {
@@ -131,38 +159,25 @@ function flushScores() {
             pendingScores = {};
             return;
         }
-        // 下发函数：只引用参数 + window/lib/game。主机端会被 get.funcInfoOL（get/index.js:2612）
-        // 转成源码发到客机，客机用 new Function 重建（infoFuncOL，get/index.js:2626），
-        // 重建出来的函数没有任何闭包 → 这里不能碰本模块的 pendingScores / SCORE_KEY / update 等变量。
-        const run = function (scores) {
-            try {
-                var api = (typeof window !== "undefined" && window.shuoyeWjRank) || null;
-                if (!api || !scores) return;
-                var opened = false;
-                for (var pid in scores) {
-                    var p = (lib.playerOL && lib.playerOL[pid]) || (game.playerMap && game.playerMap[pid]);
-                    if (!p) continue;
-                    if (!p.storage) p.storage = {};
-                    p.storage.shuoye_wj_rank_score = scores[pid];
-                    // 客机可能因为看不到维吉尔的真实武将牌而没启用；收到同步就补开显示
-                    if (!api.on) {
-                        api.on = true;
-                        opened = true;
-                    } else if (typeof api.update == "function") {
-                        api.update(p);
-                    }
-                }
-                // 刚补开显示时一次性补挂全部角标（此时分数已写好）
-                if (opened && typeof api.refresh == "function") api.refresh();
-            } catch (e) {}
-        };
         const map = pendingScores;
         pendingScores = {};
         // 合并成一条消息下发：同一次节流窗口里多人变动也只发一次（旧写法是人头各发一条）
         if (!Object.keys(map).length) return;
         try {
-            lib.shuoyeWj.dispatch(run, map);
+            lib.shuoyeWj.dispatch(syncRun, map);
         } catch (e) {}
+    } catch (e) {}
+}
+// 开局就告诉客机“评分已启用”：带上当前绝对分数（开局的全是 0），客机据此补开显示并全部贴 D 角标。
+// 不发的话客机要等到第一次有人得分、第一条分数同步到达时才会显示。
+function broadcastEnable() {
+    try {
+        if (!lib.shuoyeWj || typeof lib.shuoyeWj.dispatch != "function") return;
+        const map = {};
+        (game.players || []).concat(game.dead || []).forEach((p) => {
+            if (p && p.playerid != null) map[p.playerid] = scoreOf(p);
+        });
+        lib.shuoyeWj.dispatch(syncRun, map);
     } catch (e) {}
 }
 function setScore(player, value) {
@@ -327,6 +342,8 @@ function shouldRun() {
         try {
             if (typeof setTimeout == "function") setTimeout(refresh, 200);
         } catch (e) {}
+        // 同步给客机：让它们在 0 分时就显示全员 D 角标，而不是等第一次得分
+        broadcastEnable();
         game.log("【维吉尔】对局评分已启用");
         return true;
     } catch (e) {
