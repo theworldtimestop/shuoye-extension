@@ -2060,6 +2060,51 @@ try {
     };
 }
 
+// 【虚界技】“必定可以响应其他角色的牌”
+// 引擎里“不可响应”的标准写法是把目标塞进 useCard 事件的 directHit 名单：
+//   · 胃炎【壮誓】的子技 shuoye_zhuangshi_power 在 useCard0 里 `trigger.directHit.addArray(game.players)`
+//     （character/skill.js:23287-23295）；
+//   · 之后 content.js:9575 会把名单里的目标标成 卡牌事件.directHit = true，
+//     杀/南蛮/万箭/决斗就直接跳过询问【闪】/【杀】（card/standard.js:155、:1252、:1601、:2026），
+//     无懈的候选人过滤也看这份名单。
+// 所以光有 mod.cardRespondable 是无效的——提示根本不会弹。
+// 这里在 useCard0（step 0 末尾，最早）与 useCardToTargeted（step 10，早于 step 12 生成卡牌事件）
+// 两个时机把“自己”从名单里摘掉：
+//   · useCard0：赶在无懈询问（候选人过滤也看 directHit，card/standard.js:4190）与目标结算之前；
+//   · useCardToTargeted：兜住后面又把自己加回名单的写法。
+// 两处都 lastDo，保证排在其它会往名单里添人的技能之后；已经被摘掉时 filter 不会重复命中。
+{
+    lib.skill.shuoye_wj_xujie_respond = {
+        charlotte: true,
+        silent: true,
+        popup: false,
+        forced: true,
+        locked: true,
+        lastDo: true,
+        _priority: -9999999,
+        trigger: { global: ["useCard0", "useCardToTargeted"] },
+        filter(event, player) {
+            if (!event || !player) return false;
+            const list = event.directHit;
+            const inList = Array.isArray(list) && list.includes(player);
+            const custom = event.customArgs && player.playerid != null ? event.customArgs[player.playerid] : null;
+            if (!inList && !(custom && custom.directHit)) return false;
+            return lib.shuoyeWj.isXujie(player);
+        },
+        async content(event, trigger, player) {
+            try {
+                const list = trigger.directHit;
+                while (Array.isArray(list) && list.includes(player)) list.remove(player);
+            } catch (e) {}
+            try {
+                const custom = trigger.customArgs && player.playerid != null ? trigger.customArgs[player.playerid] : null;
+                if (custom && custom.directHit) delete custom.directHit;
+            } catch (e) {}
+            game.log(player, "的", "#g【虚界技】", "使这张牌可以被响应");
+        },
+    };
+}
+
 // 造成的伤害均视为【绝毁伤害】
 // 同上：group 成员必须单独挂成全局技，否则 trigger 不会进入 lib.hook.globalskill。
 {
@@ -2253,7 +2298,7 @@ lib.shuoyeWj.registerPoptip = wjRegisterPoptip;
 //     init/index.js:528 一个调用点 —— 启动时、还在菜单里，那一刻 game.players 是空的，need 恒为 false，
 //     于是四个技能一个都没挂上：「受到大于1伤害改为1」「伤害锁死」「牌必定能用/响应」全部没生效。
 // 现在无条件注册：各技能的 filter / mod 内部本来就逐个判 isXujie(player)，没有持有者时什么都不做。
-const WJ_XUJIE_GLOBALS = ["shuoye_wj_xujie", "shuoye_wj_xujie_damcap", "shuoye_wj_xujie_juehui", "shuoye_wj_xujie_keep", "shuoye_wj_xujie_gainguard", "shuoye_wj_xujie_refresh"];
+const WJ_XUJIE_GLOBALS = ["shuoye_wj_xujie", "shuoye_wj_xujie_damcap", "shuoye_wj_xujie_juehui", "shuoye_wj_xujie_keep", "shuoye_wj_xujie_gainguard", "shuoye_wj_xujie_refresh", "shuoye_wj_xujie_respond"];
 function wjInstallXujieGlobals() {
     try {
         if (!lib.skill || !lib.skill.global) return;

@@ -44,5 +44,7 @@ const characterTitles = {
 	shuoye_huangtian: "势",
 	shuoye_chanliuzi: "不屈的鲜血",
 	shuoye_sp_chanliuzi: "羞涩的英雄",
+	// 【两仪式】空之境界
+	shuoye_liangyishi: "空之境界",
 };
 export default characterTitles;

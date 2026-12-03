@@ -31194,6 +31194,130 @@ shuoye_shanxian: {
         },
     },
 //#noname-kit-end skill:shuoye_leishen_tianmingshan
+//#noname-kit-begin skill:shuoye_canhua
+    shuoye_canhua: {
+        // 【残花】一名角色弃置牌后，你可交给其一张牌，并获得弃置牌中同花色的牌。
+        // 「是否发动」与「交给其哪一张牌」合成同一次选牌：取消即不发动（走 cost，取消时不记发动）。
+        trigger: { global: "discardAfter" },
+        logTarget: "player",
+        filter(event, player) {
+            const target = event.player;
+            if (!target || !target.isIn()) return false;
+            if (!player.countCards("he")) return false;
+            const suits = [];
+            for (const card of event.cards || []) {
+                if (get.position(card) !== "d") continue;
+                const suit = get.suit(card, false);
+                if (!suits.includes(suit)) suits.push(suit);
+            }
+            if (!suits.length) return false;
+            return player.getCards("he").some(card => suits.includes(get.suit(card, false)));
+        },
+        async cost(event, trigger, player) {
+            const target = trigger.player;
+            const list = [];
+            const counts = {};
+            for (const card of trigger.cards || []) {
+                if (get.position(card) !== "d") continue;
+                list.push(card);
+                const suit = get.suit(card, false);
+                counts[suit] = (counts[suit] || 0) + 1;
+            }
+            // 双保险：filter 通过后到 cost 之间可能有其他同优先级技能先结算，牌被拿走时直接不发动
+            if (!list.length || !player.countCards("he")) {
+                event.result = { bool: false };
+                return;
+            }
+            const prompt =
+                target === player
+                    ? "残花：选择一张牌，然后获得你本次弃置牌中与此牌同花色的牌"
+                    : `残花：交给${get.translation(target)}一张牌，然后获得其本次弃置牌中与此牌同花色的牌`;
+            event.result = await player
+                .chooseCard("he", prompt)
+                .set("prompt2", `本次弃置：${list.length ? get.translation(list) : "无"}`)
+                .set("shuoyeCanhuaCounts", counts)
+                .set("ai", function (card) {
+                    // 客机也会执行此函数：只用全局 get 和事件上的数据，不引用外层变量
+                    const counts2 = get.event().shuoyeCanhuaCounts || {};
+                    const me = get.player();
+                    const num = counts2[get.suit(card, false)] || 0;
+                    return num * 3.5 - get.value(card, me);
+                })
+                .forResult();
+        },
+        async content(event, trigger, player) {
+            const target = trigger.player;
+            const card = (event.cards || [])[0];
+            if (!card) return;
+            const suit = get.suit(card, false);
+            // 自己弃置时「交给其一张牌」对自己没有移动，这张牌只用来确定花色
+            if (target !== player) {
+                await player.give(card, target);
+            }
+            const gain = (trigger.cards || []).filter(card2 => get.position(card2) === "d" && get.suit(card2, false) === suit);
+            if (gain.length) {
+                await player.gain(gain, "gain2");
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_canhua
+//#noname-kit-begin skill:shuoye_moyan
+    shuoye_moyan: {
+        // 【魔眼】你不因此法使用牌造成伤害后，若其手牌中有同花色牌，则其流失1点体力，然后你可以使用其中一张同花色牌。
+        // 描述里流失体力前没有「可」，按强制触发处理（forced），只有「使用其中一张」可选。
+        // 「不因此法」用事件栈判断：本技能自身使用的牌造成的伤害不再触发。
+        forced: true,
+        locked: false,
+        trigger: { source: "damageSource" },
+        logTarget: "player",
+        filter(event, player) {
+            if (!event.card) return false;
+            const evt = event.getParent("shuoye_moyan");
+            if (evt && evt.name === "shuoye_moyan") return false;
+            const suit = get.suit(event.card, player);
+            if (!["heart", "diamond", "club", "spade"].includes(suit)) return false;
+            const target = event.player;
+            if (!target || !target.isIn()) return false;
+            return target.hasCard(card => get.suit(card, target) === suit, "h");
+        },
+        async content(event, trigger, player) {
+            const target = trigger.player;
+            const suit = get.suit(trigger.card, player);
+            await target.loseHp(1);
+            if (!target.isIn()) return;
+            // 这一步的「使用」不计入使用次数（需求：不计次数，且描述保持原文不写这条）
+            const usable = target.getCards("h", card => get.suit(card, target) === suit).filter(card => player.hasUseTarget(card, undefined, false));
+            if (!usable.length) return;
+            const result = await player
+                .chooseButton([`魔眼：你可以使用${get.translation(target)}的一张同花色牌`, usable])
+                .set("ai", function (button) {
+                    // 客机也会执行此函数：只用全局 get 和按钮上的牌
+                    const me = get.player();
+                    const card = button.link;
+                    const owner = get.owner(card);
+                    let value = me.getUseValue(card, false);
+                    if (owner && owner !== me) {
+                        value += -1.5 * get.sgnAttitude(me, owner);
+                    }
+                    return value;
+                })
+                .forResult();
+            if (!result || !result.bool || !result.links || !result.links.length) return;
+            const card = result.links[0];
+            if (!player.hasUseTarget(card, undefined, false)) return;
+            // 候选目标与前面的 hasUseTarget 保持一致（含已死亡角色，具体能否指定仍由 targetEnabled 决定），
+            // 避免「仅能指定死亡角色」的牌在强制定目标时出现无候选的空框
+            await player.chooseUseTarget({
+                card,
+                cards: [card],
+                targets: game.players.concat(game.dead),
+                forced: true,
+                addCount: false,
+                prompt: `魔眼：使用${get.translation(target)}的${get.translation(card)}`,
+            });
+        },
+    },
+//#noname-kit-end skill:shuoye_moyan
 };
 
 // ===== 【神郭嘉】公共小工具 / 局内表现（蓝色前缀 / 动态立绘） =====

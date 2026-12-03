@@ -60,6 +60,8 @@ const quModeAllow = [
 	"shuoye_sp_chanliuzi",
 	// 【雷伊】
 	"shuoye_leiyi",
+	// 【两仪式】
+	"shuoye_liangyishi",
 ];
 
 const characterFilters = {};

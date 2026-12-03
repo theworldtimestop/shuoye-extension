@@ -1694,5 +1694,16 @@ shuoye_kuanggu: "狂骨",
     shuoye_leishen_tianmingshan_ab: "【雷·神天明闪】",
     shuoye_leishen_tianmingshan_info: "你响应一名角色牌后若与被响应牌花色相同，你获得一张未记录花色的牌。",
 //#noname-kit-end translate:shuoye_leishen_tianmingshan
+//#noname-kit-begin translate:shuoye_liangyishi
+    shuoye_liangyishi: "两仪式",
+//#noname-kit-end translate:shuoye_liangyishi
+//#noname-kit-begin translate:shuoye_canhua
+    shuoye_canhua: "残花",
+    shuoye_canhua_info: "一名角色弃置牌后，你可交给其一张牌，并获得弃置牌中同花色的牌。",
+//#noname-kit-end translate:shuoye_canhua
+//#noname-kit-begin translate:shuoye_moyan
+    shuoye_moyan: "魔眼",
+    shuoye_moyan_info: "你不因此法使用牌造成伤害后，若其手牌中有同花色牌，则其流失1点体力，然后你可以使用其中一张同花色牌。",
+//#noname-kit-end translate:shuoye_moyan
 };
 export default translates;

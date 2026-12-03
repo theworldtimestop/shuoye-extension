@@ -706,6 +706,17 @@ shuoye_weiyan: {
         trashBin: [],
     },
 //#noname-kit-end character:shuoye_leiyi
+//#noname-kit-begin character:shuoye_liangyishi
+    shuoye_liangyishi: {
+        sex: "female",
+        hp: 3,
+        maxHp: 3,
+        group: "qun",
+        skills: ["shuoye_canhua", "shuoye_moyan"],
+        img: "extension/朔夜/image/shuoye_liangyishi.jpg",
+        trashBin: [],
+    },
+//#noname-kit-end character:shuoye_liangyishi
 };
 for (let i in characters) {
     characters[i].img = characters[i].img || `extension/朔夜/image/character/${i}.jpg`;

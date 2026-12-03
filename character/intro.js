@@ -80,5 +80,7 @@ const characterIntro = {
 	shuoye_chanliuzi: "动画《斩服少女》（KILL la KILL）的女主角。她是一位为寻找杀父仇人而转学至本能字学园的17岁少女，性格热血且带有不良少女气质，但内心善良温柔。",
 	// 【SP缠流子】羞涩的英雄
 	shuoye_sp_chanliuzi: "这么羞耻的衣服谁穿啊！",
+	// 【两仪式】空之境界
+	shuoye_liangyishi: "作为四大退魔家族之一的两仪家继承人，她拥有直死之魔眼和双重人格特质，体内存在代表阴阳两极的“式”与“织”人格，起源为象征虚无的“根源”",
 };
 export default characterIntro;
