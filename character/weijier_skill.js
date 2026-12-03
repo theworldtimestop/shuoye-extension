@@ -477,12 +477,25 @@ const skills = {
         nobracket: true,
         shuoyeXujie: true,
         fixed: true,
-        enable: "chooseToRespond",
+        // 响应入口有两种：chooseToRespond（南蛮/万箭/决斗的“打出”响应），
+        // 以及本引擎【杀】的“请使用一张闪响应杀”：chooseToUse + type "respondShan"（card/standard.js:161-181）。
+        // 少了 chooseToUse，面对【杀】时技能根本不会出现在按钮里（表现就是“没闪的时候只有取消”）。
+        enable: ["chooseToRespond", "chooseToUse"],
         filter(event, player) {
             return !!lib.shuoyeWj.shunshanInfo(event, player);
         },
         position: "hes",
         selectCard: 1,
+        // 素材必须是“与需被响应牌同名”的牌（用【杀】响应【杀】、用【南蛮入侵】响应【南蛮入侵】）。
+        // 不写 filterCard 的话，引擎（gameEvent.js:757-772 backup）会沿用响应事件原本的 filterCard
+        // （杀只能拿【闪】），于是点了瞬闪之后素材只剩【闪】可选。
+        // ignoreMod：跳过“本回合不能使用/打出某牌”这类 cardEnabled2 mod（技能属于“必定可以响应”体系）。
+        ignoreMod: true,
+        filterCard(card, player, event) {
+            const evt = event || _status.event;
+            const info = lib.shuoyeWj.shunshanInfo(evt, player);
+            return !!info && info.cards.includes(card);
+        },
         viewAs(cards, player) {
             const info = lib.shuoyeWj.shunshanInfo(_status.event, player);
             return { name: info ? info.need : "shan", shuoyeWjShunshan: true };

@@ -301,31 +301,55 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
         },
         // ---- 【瞬闪】：找“需被响应的牌”与“需要的响应牌名” ----
         shunshanInfo(evt, player) {
-            if (!evt || evt.name != "chooseToRespond" || !player) return null;
+            if (!evt || !player) return null;
+            // 响应事件有两种：chooseToRespond（南蛮/万箭/决斗的“打出”响应），
+            // 以及本引擎【杀】的“请使用一张闪响应杀”：chooseToUse + type "respondShan"
+            //（card/standard.js:161-181）。只认前者的话，面对【杀】时瞬闪不会出现在按钮里。
+            const isRespond =
+                evt.name == "chooseToRespond" ||
+                (evt.name == "chooseToUse" && typeof evt.type == "string" && evt.type.startsWith("respond"));
+            if (!isRespond) return null;
+            // 防递归：本技能自己的 filterCard 也会调到这里，而算 need 又需要调“响应事件原本的过滤器”，
+            // 若两边互相调就会栈溢出（表现是点技能就卡死/报错），所以计算期间置 busy。
+            if (evt._shuoyeWjShunshanBusy) return null;
             let causing = null;
+            // respondTo 是引擎在杀/南蛮/万箭/决斗里都会挂的 [来源, 牌]（standard.js:180/1288/1637/2068），最可靠
             try {
-                const use = typeof evt.getParent == "function" ? evt.getParent("useCard") : null;
-                if (use && use.card) causing = use.card;
-                if (!causing && evt.parent && evt.parent.card) causing = evt.parent.card;
+                if (Array.isArray(evt.respondTo) && evt.respondTo[1]) causing = evt.respondTo[1];
             } catch (e) {}
+            if (!causing) {
+                try {
+                    const use = typeof evt.getParent == "function" ? evt.getParent("useCard") : null;
+                    if (use && use.card) causing = use.card;
+                    if (!causing && evt.parent && evt.parent.card) causing = evt.parent.card;
+                } catch (e) {}
+            }
             if (!causing) return null;
             const causeName = get.name(causing, player);
             if (!causeName) return null;
+            // 点开技能后，event.filterCard 会被换成本技能自己的 filterCard（原版备份在 _backup.filterCard），
+            // 判“需要什么响应牌”必须用备份里的原过滤器，否则会无限递归。
+            const baseFilter = evt._backup && typeof evt._backup.filterCard == "function" ? evt._backup.filterCard : evt.filterCard;
             const candidates = ["shan", "sha", "wuxie", "tao", "jiu", "juedou", "wusheng"];
             let need = null;
-            for (const name of candidates) {
-                if (!lib.card[name]) continue;
-                let ok = false;
-                try {
-                    const vcard = get.autoViewAs({ name: name }, []);
-                    ok = !!(evt.filterCard && evt.filterCard(vcard, player, evt));
-                } catch (e) {
-                    ok = false;
+            evt._shuoyeWjShunshanBusy = true;
+            try {
+                for (const name of candidates) {
+                    if (!lib.card[name]) continue;
+                    let ok = false;
+                    try {
+                        const vcard = get.autoViewAs({ name: name }, []);
+                        ok = !!(baseFilter && baseFilter(vcard, player, evt));
+                    } catch (e) {
+                        ok = false;
+                    }
+                    if (ok) {
+                        need = name;
+                        break;
+                    }
                 }
-                if (ok) {
-                    need = name;
-                    break;
-                }
+            } finally {
+                delete evt._shuoyeWjShunshanBusy;
             }
             if (!need || need === causeName) return null;
             const cards = player.getCards("hes", (card) => get.name(card, player) === causeName);
