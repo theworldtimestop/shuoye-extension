@@ -315,9 +315,29 @@ function later(fn, ms) {
 // 房主端 game.online 为 false，broadcast 会把函数序列化发给每台客机（Client.send → “exec”），
 // 客机用 lib.message.client.exec 执行；客机端 game.online 为 true，broadcast 直接 return。
 function fxDispatch(run, ...args) {
+    let sent = false;
     try {
-        game.broadcast(run, ...args);
+        // 房主端：有 node 客户端才走 broadcast（它内部就是逐个 Client.send）
+        if (lib.node && Array.isArray(lib.node.clients) && lib.node.clients.length) {
+            game.broadcast(run, ...args);
+            sent = true;
+        }
     } catch (e) {}
+    if (!sent) {
+        // 兜底：某些联机房间里 lib.node.clients 是空的（转发在远端服务器上），
+        // 这时按玩家对象的 ws 连接逐个单播一份（和本包李信特效的做法一致）
+        try {
+            const all = (game.players || []).concat(game.dead || []);
+            for (let i = 0; i < all.length; i++) {
+                const p = all[i];
+                if (!p || !p.ws || typeof p.ws.send !== "function") continue;
+                if (typeof p.isMine == "function" && p.isMine()) continue;
+                try {
+                    p.ws.send(run, ...args);
+                } catch (e) {}
+            }
+        } catch (e) {}
+    }
     try {
         run(...args);
     } catch (e) {}
@@ -758,11 +778,13 @@ function startAura(layer, vx, vy, vr, R, lowPerf) {
         const SHRINK = 500; // 收回（第 2 秒收完）
         const startAt = performance.now();
         const easeOut = (p) => 1 - Math.pow(1 - p, 3);
+        // 收缩的缓动：慢→快→慢（旧版 DOM 的 cubic-bezier(.4,.05,.5,1) 就是这个手感）
+        const easeInOut = (p) => p * p * (3 - 2 * p);
 
         const frame = function () {
             const t = performance.now() - startAt;
             ctx.clearRect(0, 0, vw, vh);
-            if (t >= GROW + SHRINK + 80) {
+            if (t >= GROW + SHRINK + 40) {
                 try {
                     if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
                 } catch (e) {}
@@ -792,17 +814,20 @@ function startAura(layer, vx, vy, vr, R, lowPerf) {
                 }
             }
 
-            // ② 半径：0~1.5s 从武将牌扩到全场边缘，1.5~2.0s 收回
+            // ② 半径：0~1.5s 从武将牌扩到全场边缘；1.5~2.0s 收回；
+            //    回收时保持亮着，到最后 22% 快速淡掉（与旧版 swjJueRingBack 的收尾一致）
             let radius = 0;
             let ringA = 0;
             if (t < GROW) {
                 const p = t / GROW;
                 radius = vr + (R - vr) * easeOut(p);
                 ringA = Math.min(1, p * 5);
-            } else {
-                const p = Math.min(1, (t - GROW) / SHRINK);
-                radius = R + (vr - R) * (1 - Math.pow(1 - p, 2));
-                ringA = 0.95 * (1 - p * 0.35);
+            } else if (t < GROW + SHRINK) {
+                const p = (t - GROW) / SHRINK;
+                radius = R + (vr - R) * easeInOut(p);
+                // 透明度照旧版 swjJueRingBack：前 78% 几乎不掉，最后 22% 才快速淡掉
+                // 亮着的圈一下子收进牌里：前 78% 几乎不掉透明度，最后 22% 才快速消掉
+                ringA = p < 0.78 ? 0.95 - 0.05 * (p / 0.78) : 0.9 * (1 - (p - 0.78) / 0.22);
             }
             if (ringA > 0.02 && radius > 2) {
                 // 球壳（体积感：边缘发亮的球面）
@@ -1275,6 +1300,10 @@ function bgmResume() {
 function playVoice() {
     try {
         if (_status.video) return;
+        // 同一句台词 0.6s 内只放一次（防双通道/双端召唤重放）
+        const voiceAt = Date.now();
+        if (window._shuoyeWjJueVoiceAt && voiceAt - window._shuoyeWjJueVoiceAt < 600) return;
+        window._shuoyeWjJueVoiceAt = voiceAt;
         // 先停上一发的台词，再停掉场上 BGM，整个次元斩绝期间只留这一句
         stopVoice();
         bgmSilence();
