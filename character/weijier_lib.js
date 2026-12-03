@@ -593,6 +593,17 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                     }
                 } catch (e) {}
             }
+            // 【魔影】死亡即从场上清除（模仿鸽府 GF_removeKuiLei：鸽府包/main/gflib.js:6221-6260）。
+            // 只清本包的魔影（storage.shuoyeWjSummon 严格等于 "moying"）；V 与第三方召唤物按口径不动。
+            // 注意：上面 tag 变量有 || "moying" 的兜底，所以这里不能拿 tag 判断。
+            // shuoyeWjForce 用来绕过本包给 removePlayerOL 打的“虚界技/日轮踢免疫”补丁。
+            // removePlayerOL 会：弃置其牌（上面已弃过，二次为空操作）、退座次、删 DOM 节点、
+            // ui.arena 人数 -1、removed = true，末尾调 dieAfter（魔影的 dieAfter 已被置空，不会触发模式结算）。
+            if (summon.storage && summon.storage.shuoyeWjSummon === "moying") {
+                try {
+                    await game.removePlayerOL(summon, { animate: false, shuoyeWjForce: true });
+                } catch (e) {}
+            }
             return summon;
         },
         // ---- 音画类下发 ----
@@ -1562,6 +1573,10 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                             // BOSS 战里 V 虽然是 BOSS 方小兵，但只认维吉尔当敌人：对其它人一律当“友方”，
                             // 避免 AI 让它去打别人（其它人对 V 的态度不变，照样会把 V 当敌人打）
                             if (get.mode() === "boss" && fs && fs.shuoyeWjSummon === "v") return Math.max(att, 5);
+                            // 【魔影】把主人当友方（硬拦截在【魔能】的 mod 里，这里只是让 AI 不去挑本体）
+                            if (fs && fs.shuoyeWjSummon === "moying" && fs.shuoye_master_pid != null && to.playerid == fs.shuoye_master_pid) {
+                                return Math.max(att, 5);
+                            }
                         }
                     } catch (e) {}
                     return att;
@@ -1731,7 +1746,12 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
         silent: true,
         popup: false,
         forced: true,
-        priority: -10,
+        // 与崔格【维特鲁姆之力】的【保底】子技同档（shuoye_zhili_final：lastDo + priority -9999.5）：
+        // get.priority() = -9999.5 × 100 + silent 的 +1 = -999949（崔格那个是 -999950，差 1）。
+        // 排序上（数字越小越晚）：鸽府包【伤害】(-999900) → 本技能 → 帝录天锋【法咒】(-1000000)，
+        // 也就是“压到 1”是最后一手，之后只有法咒能再覆盖；同档内 lastDo 最后结算。
+        lastDo: true,
+        priority: -9999.5,
         trigger: { player: "damageBegin4" },
         filter(event, player) {
             return event.num > 1 && lib.shuoyeWj.isXujie(player);

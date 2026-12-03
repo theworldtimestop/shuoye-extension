@@ -536,6 +536,29 @@ const skills = {
         nobracket: true,
         forced: true,
         locked: true,
+        // 【魔影】的自我约束：不能打主人的主意。
+        // 唯一例外是【桃】的**濒死救援**（平时也不能给本体回血）。
+        // playerEnabled 的 mod 以“出牌者自己的技能”被问（game/index.js:8486-8511 最后一个参数），
+        // 所以写在魔影自己的技能上就只影响魔影。
+        // 救援链路：引擎 content._save（content.js:13-45）自己构造 chooseToUse，
+        //   filterCard → lib.filter.cardSavable（只看【桃】的 savable: true，不要求自己受伤，
+        //   所以魔影满血也能救人，**不需要**再动【桃】的 enable），
+        //   filterTarget → 先强制“目标必须是濒死者”，再问 playerEnabled mod。
+        // 因此这里只需把“桃 + 主人”的结论定为“主人正在濒死才放行”。
+        mod: {
+            playerEnabled(card, player, target) {
+                try {
+                    const pid = player && player.storage && player.storage.shuoye_master_pid;
+                    if (pid == null || !target || typeof target.playerid != "number") return;
+                    if (target.playerid != pid) return;
+                    if (get.name(card) == "tao") {
+                        // 只用于救濒死的主人（isDying：_status.dying 含它且 hp<=0，player.js:12670-12672）
+                        return !!(typeof target.isDying == "function" && target.isDying());
+                    }
+                    return false;
+                } catch (e) {}
+            },
+        },
         trigger: { global: "useCard1" },
         filter(event, player) {
             // 主人 = 召唤记录里写下的那个 playerid（player.storage.shuoye_master_pid 存的就是主人的 id）。
