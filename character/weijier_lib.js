@@ -1746,12 +1746,12 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
         silent: true,
         popup: false,
         forced: true,
-        // 与崔格【维特鲁姆之力】的【保底】子技同档（shuoye_zhili_final：lastDo + priority -9999.5）：
-        // get.priority() = -9999.5 × 100 + silent 的 +1 = -999949（崔格那个是 -999950，差 1）。
-        // 排序上（数字越小越晚）：鸽府包【伤害】(-999900) → 本技能 → 帝录天锋【法咒】(-1000000)，
-        // 也就是“压到 1”是最后一手，之后只有法咒能再覆盖；同档内 lastDo 最后结算。
+        // 与帝录天锋【法咒】(shuoye_fazhou：lastDo + priority -10000，skill.js:18063-18099) 同档：
+        // get.priority() = -10000 × 100 + silent 的 +1 = -999999，两者完全相同。
+        // 排序上（数字越小越晚）：鸽府包【伤害】(-999900) → 本技能 / 【法咒】(-999999)，
+        // 同档内按 lastDo 最后结算；这样“压到 1”也排在鸽府【伤害】抬回峰值之后。
         lastDo: true,
-        priority: -9999.5,
+        priority: -10000,
         trigger: { player: "damageBegin4" },
         filter(event, player) {
             return event.num > 1 && lib.shuoyeWj.isXujie(player);

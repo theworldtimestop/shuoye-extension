@@ -1,6 +1,6 @@
 {
   "version": "0.1.55",
-  "update": "新增维吉尔，bug修复",
+  "update": "新增维吉尔，修复bug",
   "files": {
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
     "audio/die/shuoye_lixin1.mp3": "38f6358fb73b555f59238043602e0066c78fd674",
@@ -320,7 +320,7 @@
     "character/weijier.js": "5f1660b035316c90c068b01a93a8a5493b3c828c",
     "character/weijier_equip.js": "0b75ff811ecf85a13a9be7e19be0371d7f886ac7",
     "character/weijier_fx.js": "896473b4b10e1f450544f73cbcf54bd39c343fbf",
-    "character/weijier_lib.js": "8c0db2947725a827aa673f3c98c4b366abb1d285",
+    "character/weijier_lib.js": "93d49baf68ca1c957567c491938f76d14472c9da",
     "character/weijier_rank.js": "0a759b1bd8213db23cfa0af2a1f3ad3b146d2425",
     "character/weijier_skill.js": "beddeb1f6db1fe55cfd079182bf76674904506c5",
     "diedai.mp4": "0d60f62a791425b13e785a32211e1fc48381bc6e",
