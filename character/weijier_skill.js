@@ -81,7 +81,15 @@ const skills = {
                     try {
                         player.markSkill("shuoye_wj_nashou");
                     } catch (e) {}
-                    await player.gain(card, "gain2");
+                    // 专属装备“获得”不可被取消 / 不可被改由他人获得：
+                    // 对面的封牌技能是 `gainBegin` 里 `trigger.cancel()`，“改为由其获得”是改 `trigger.player`。
+                    // 打上 shuoyeWjUnstealable 后由 content.gain 的头一步骤锁死三条通路
+                    // （守卫在 weijier_lib.js，写法同【绝毁伤害】那套锁）。
+                    const evt = player.gain(card, "gain2");
+                    try {
+                        evt.shuoyeWjUnstealable = true;
+                    } catch (e) {}
+                    await evt;
                     game.log(player, "获得了", card);
                 }
             }

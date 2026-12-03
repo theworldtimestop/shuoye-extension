@@ -158,7 +158,13 @@ const equipSkills = {
             const equips = target.getCards("e");
             if (equips.length) {
                 const card = equips.randomGet();
-                await player.gain(card, "gain2", "give");
+                // “获得牌”不可被取消 / 不可被改由他人获得：
+                // 标记由 content.gain 的头一步骤处理（weijier_lib.js 里的 gain 守卫）。
+                const evt = player.gain(card, "gain2", "give");
+                try {
+                    evt.shuoyeWjUnstealable = true;
+                } catch (e) {}
+                await evt;
                 game.log(player, "发动了", "#g【上挑坠击】", "，获得了", target, "的", card);
             } else {
                 // 用 getParent() 而不是裸 .parent：联机下事件有 _modparent 重定向（gameEvent.js:138-142），

@@ -1746,20 +1746,236 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
         silent: true,
         popup: false,
         forced: true,
-        // 与帝录天锋【法咒】(shuoye_fazhou：lastDo + priority -10000，skill.js:18063-18099) 同档：
-        // get.priority() = -10000 × 100 + silent 的 +1 = -999999，两者完全相同。
-        // 排序上（数字越小越晚）：鸽府包【伤害】(-999900) → 本技能 / 【法咒】(-999999)，
-        // 同档内按 lastDo 最后结算；这样“压到 1”也排在鸽府【伤害】抬回峰值之后。
+        // 声明方式与帝录天锋【法咒】(skill.js:18063-18099) 对齐（locked / global 角色 + filter 自限定 / lastDo），
+        // 但优先级还得再往下压一档（数字越小越晚）：
+        //   · 鸽府包【伤害】gf_damage_a          get.priority() = -999899
+        //   · 鸽府包真伤 gf_trueDamage_lock / gf_damageBegin5  -9999900
+        //     （main/gflib.js:4470、:4490，priority -99999）
+        //   · 本技能 priority -100000 → get.priority() = -9999999，排在真伤之后压数值。
+        // 光靠排序不够：鸽府真伤给伤害事件打了 _gfTrueNum，并在每一步内容前后用 callHandler
+        // 把 num 抬回峰值（gflib.js:4450 一带），把 num 改成 1 之后照样会被抬回原值
+        // （实测：日志“将7点伤害改为1点”之后仍结算 7 点），所以 content 里还要把 num 锁成“只能更低”。
+        locked: true,
         lastDo: true,
-        priority: -10000,
-        trigger: { player: "damageBegin4" },
+        priority: -100000,
+        trigger: { global: "damageBegin4" },
         filter(event, player) {
-            return event.num > 1 && lib.shuoyeWj.isXujie(player);
+            // 廉价判断放前面：global 角色会对每个角色问一次
+            if (!event || event.name != "damage") return false;
+            if (!player || typeof player.isIn != "function" || !player.isIn()) return false;
+            if (event.player !== player) return false;
+            return (event.num || 0) > 1 && lib.shuoyeWj.isXujie(player);
         },
         async content(event, trigger, player) {
             const num = trigger.num;
             trigger.num = 1;
+            // 「最终覆盖」：之后的写入只允许更低 —— 免伤 / 免疫把伤害降到 0 仍然有效，
+            // 但真伤抬峰值、伤害+1 这类把它抬回去的写法一律无视。
+            try {
+                let lockedNum = 1;
+                Object.defineProperty(trigger, "num", {
+                    configurable: true,
+                    enumerable: true,
+                    get() {
+                        return lockedNum;
+                    },
+                    set(value) {
+                        if (typeof value == "number" && value < lockedNum) lockedNum = value;
+                    },
+                });
+            } catch (e) {}
             game.log(player, "的", "#g【虚界技】", "将", "#y" + num, "点伤害改为", "#y1", "点");
+        },
+    };
+}
+
+// 【上挑坠击】等“获得牌”不可被取消 / 不可被改由他人获得：
+// 另一侧技能封获得牌是典型的 `trigger: {global:"gainBegin"}` → `trigger.cancel()`，
+// “改为由其获得”则是把 `trigger.player` 改掉。
+// 事件上打 shuoyeWjUnstealable 标记后，由 content.gain 数组的头一个步骤把
+// cancel / filterStop / player 三条通路锁死（与【绝毁伤害】 skill.js:2446 一带同款写法）。
+try {
+    const gainContent = lib.element.content.gain;
+    if (Array.isArray(gainContent) && !gainContent._shuoyeWjUnstealableGuard) {
+        const step = function (event, trigger, player) {
+            try {
+                if (!event || !event.shuoyeWjUnstealable) return;
+                // 不能把事件对象本身返回：有的扩展写 `await trigger.cancel()`，await 事件会转成
+                // parent.waitNext()，而父事件正在等这次获得结束，两边互等就会把游戏卡死。
+                // 这里给一个非 thenable 的占位对象（await 立即完成，.set() 链式也能走）。
+                event.cancel = function () {
+                    return {
+                        cancelled: false,
+                        set() {
+                            return this;
+                        },
+                        forResult() {
+                            return Promise.resolve({ bool: false });
+                        },
+                    };
+                };
+                event.filterStop = function () {
+                    return false;
+                };
+                let holder = event.player;
+                Object.defineProperty(event, "player", {
+                    configurable: true,
+                    enumerable: true,
+                    get: function () {
+                        return holder;
+                    },
+                    set: function () {},
+                });
+            } catch (e) {}
+        };
+        step._shuoyeWjGainGuard = true;
+        gainContent.unshift(step);
+        gainContent._shuoyeWjUnstealableGuard = true;
+    }
+} catch (e) {}
+
+// 【虚界技】获得的牌不可被取消 / 不可被改由他人获得
+// （鸽府【前龙门】在 gainBegin 里 trigger.cancel()，【星锢】在 gainBefore 里把牌改给自己）：
+//   · 只在 content.gain 里打补丁没用：【前龙门】(鸽府包 card/card.js:917 起) 触发在 gainBegin，
+//     cancel() 会当场 finish() 事件，content.gain 根本不会执行 ——【拿手好戏】每轮发的阎魔刀
+//     就是这样被吃掉的（旧日志还照打“获得了阎魔刀”）。
+//   · 所以在 gainBefore（firstDo，早于 gainBegin）先把 cancel / filterStop / player 锁死，
+//     并登记“正在被保护的获得”：其他角色另开一次 gain 抢同一张牌（【星锢】那种写法）直接终止。
+{
+    // 正在保护中的获得：[{ event, cards, owner }]
+    const lockedGains = [];
+    const pruneLockedGains = function () {
+        for (let i = lockedGains.length - 1; i >= 0; i--) {
+            const item = lockedGains[i];
+            if (!item || !item.event || item.event.finished || item.event._cancelled) lockedGains.splice(i, 1);
+        }
+        return lockedGains;
+    };
+    const flattenGainCards = function (cards) {
+        const list = [];
+        if (!Array.isArray(cards)) return list;
+        for (const card of cards) {
+            if (!card) continue;
+            if (Array.isArray(card.cards)) {
+                for (const real of card.cards) if (real) list.push(real);
+            } else {
+                list.push(card);
+            }
+        }
+        return list;
+    };
+    // 热重载 / 其它包改 lib.shuoyeWj 时也不让 filter 抛错（filter 抛错会打断整个触发）
+    const isXujiePlayer = function (player) {
+        try {
+            return typeof lib.shuoyeWj?.isXujie == "function" && !!lib.shuoyeWj.isXujie(player);
+        } catch (e) {
+            return false;
+        }
+    };
+    // 返回 "protect"（保护这次获得）/ "block"（有人在抢被保护的牌）/ false
+    const gainGuardMode = function (event, player) {
+        if (!event || !player || event.name != "gain") return false;
+        if (!Array.isArray(event.cards) || !event.cards.length) return false;
+        // 只在“获得者本人”那一份触发里处理，其它角色那一次直接跳过
+        if (event.player !== player) return false;
+        if (event.shuoyeWjUnstealable) return "protect";
+        if (isXujiePlayer(player)) return "protect";
+        const cards = flattenGainCards(event.cards);
+        if (!cards.length) return false;
+        const hit = pruneLockedGains().some((item) => item.owner !== player && cards.some((card) => item.cards.includes(card)));
+        return hit ? "block" : false;
+    };
+    lib.skill.shuoye_wj_xujie_gainguard = {
+        charlotte: true,
+        silent: true,
+        popup: false,
+        forced: true,
+        locked: true,
+        // 必须早于 gainBegin：取消发生在 gainBegin 时，等到 content 阶段就来不及了。
+        // _priority 直接拉到最高：firstDo 列表按 priority 降序执行，同档（9999 → 999900）时
+        // 按座次插入顺序排，别人先手的 firstDo 取消技能就可能跑到我们前面。
+        firstDo: true,
+        _priority: 9999999,
+        trigger: { global: "gainBefore" },
+        filter(event, player) {
+            return !!gainGuardMode(event, player);
+        },
+        async content(event, trigger, player) {
+            const mode = gainGuardMode(trigger, player);
+            if (mode == "protect") {
+                // 锁死“取消 / 终止 / 改由他人获得”三条通路（与【绝毁伤害】skill.js:2446 一带同款写法）
+                try {
+                    // 返回值给一个“非 thenable”的占位对象：
+                    //   · 引擎的 cancel 返回的是 gainCancelled 事件，其它扩展里有 `await trigger.cancel()` 的写法；
+                    //     若把事件对象本身返回回去，await 会转成 parent.waitNext()，而父事件正在等这次获得结束，
+                    //     两边互等会把游戏卡死。这个占位对象不是 thenable，await 会立即完成。
+                    //   · `trigger.cancel().set(...)` 这类链式写法也照样能走（set 直接返回自己）。
+                    const kept = {
+                        cancelled: false,
+                        set() {
+                            return kept;
+                        },
+                        forResult() {
+                            return Promise.resolve({ bool: false });
+                        },
+                    };
+                    trigger.cancel = function (all, target, notrigger) {
+                        if (!notrigger) {
+                            try {
+                                game.log(this.player, "的", "#g【虚界技】", "使获得的牌不可被取消");
+                            } catch (e) {}
+                        }
+                        return kept;
+                    };
+                    trigger.filterStop = function () {
+                        return false;
+                    };
+                    let holder = trigger.player;
+                    Object.defineProperty(trigger, "player", {
+                        configurable: true,
+                        enumerable: true,
+                        get: function () {
+                            return holder;
+                        },
+                        set: function () {},
+                    });
+                    // 另一种“取消获得”的写法不走 cancel()，而是直接把牌清空：trigger.cards = []
+                    // （本包【揽天】就是这种）。这里把 cards 锁成“不能赋成空数组”；
+                    // 引擎自己只会就地 splice 掉被销毁 / 已离手的牌，不会给它赋空数组，所以不受影响。
+                    let holderCards = trigger.cards;
+                    Object.defineProperty(trigger, "cards", {
+                        configurable: true,
+                        enumerable: true,
+                        get: function () {
+                            return holderCards;
+                        },
+                        set: function (value) {
+                            if (Array.isArray(value) && !value.length && Array.isArray(holderCards) && holderCards.length) return;
+                            holderCards = value;
+                        },
+                    });
+                } catch (e) {}
+                const cards = flattenGainCards(trigger.cards);
+                if (cards.length && !lockedGains.some((item) => item.event === trigger)) {
+                    lockedGains.push({ event: trigger, cards: cards, owner: trigger.player });
+                }
+                return;
+            }
+            // block：有人想把被保护的牌改给自己（【星锢】那种）。
+            // 直接收掉这次获得（不触发 gainCancelled），
+            // 避免对面因此再触发【后龙门】一类的“获得被取消时”技能。
+            const cards = flattenGainCards(trigger.cards);
+            const item = pruneLockedGains().find((i) => i.owner !== player && cards.some((card) => i.cards.includes(card)));
+            try {
+                // 直接走引擎的 untrigger + finish，不经过 cancel：
+                //   · 与 cancel(true, null, true) 等价（_triggered 置 5 后 finish，不触发 gainCancelled）；
+                //   · 不会被其它包改写的 cancel 补丁（例如按事件 type 提前 return 的那种）挡掉。
+                if (typeof trigger.untrigger == "function") trigger.untrigger(true);
+                trigger.finish();
+            } catch (e) {}
+            try {
+                game.log(item && item.owner ? item.owner : player, "的", "#g【虚界技】", "使其获得的牌不可被夺取");
+            } catch (e) {}
         },
     };
 }
@@ -1916,7 +2132,7 @@ function wjRegisterPoptip() {
         lib.poptip.add({
             id: "shuoye_wj_xujie_term",
             name: "虚界技",
-            info: "均为全局技能，武将牌上不存在此技能，所以不可被复制，夺取，改变，失去，无效，且不会因改变武将牌而失去。拥有此标签的技能拥有者获得如下效果：你免疫即死效果，失去/跳过阶段，失去体力，失去体力上限，翻面，你的区域不会被废除，受到大于1伤害时改为1，你不会获得除原本拥有技能之外的技能。你造成的伤害均视为【绝毁伤害】，你的牌必定可以使用，必定可以响应其他角色的牌。",
+            info: "均为全局技能，武将牌上不存在此技能，所以不可被复制，夺取，改变，失去，无效，且不会因改变武将牌而失去。拥有此标签的技能拥有者获得如下效果：你免疫即死效果，失去/跳过阶段，失去体力，失去体力上限，翻面，你的区域不会被废除，受到大于1伤害时改为1，你获得的牌不可被取消或改为他人获得，你不会获得除原本拥有技能之外的技能。你造成的伤害均视为【绝毁伤害】，你的牌必定可以使用，必定可以响应其他角色的牌。",
         });
     } catch (e) {}
 }
@@ -1931,12 +2147,32 @@ lib.shuoyeWj.registerPoptip = wjRegisterPoptip;
 //     init/index.js:528 一个调用点 —— 启动时、还在菜单里，那一刻 game.players 是空的，need 恒为 false，
 //     于是四个技能一个都没挂上：「受到大于1伤害改为1」「伤害锁死」「牌必定能用/响应」全部没生效。
 // 现在无条件注册：各技能的 filter / mod 内部本来就逐个判 isXujie(player)，没有持有者时什么都不做。
-const WJ_XUJIE_GLOBALS = ["shuoye_wj_xujie", "shuoye_wj_xujie_damcap", "shuoye_wj_xujie_juehui", "shuoye_wj_xujie_keep"];
+const WJ_XUJIE_GLOBALS = ["shuoye_wj_xujie", "shuoye_wj_xujie_damcap", "shuoye_wj_xujie_juehui", "shuoye_wj_xujie_keep", "shuoye_wj_xujie_gainguard"];
 function wjInstallXujieGlobals() {
     try {
         if (!lib.skill || !lib.skill.global) return;
         for (const gs of WJ_XUJIE_GLOBALS) {
-            if (lib.skill[gs] && !lib.skill.global.includes(gs)) game.addGlobalSkill(gs);
+            if (!lib.skill[gs]) continue;
+            // 热重载时技能已在 lib.skill.global 里，旧写法会跳过注册。
+            // 但 addGlobalSkill 的 hook 键是「角色名_事件名」（game/index.js:5895-5921），
+            // 只要 trigger 的角色变过（例如 damcap 从 player 改成 global），新键就永远挂不上，
+            // 表现为“改了没生效，必须重开游戏”。所以：先按当前定义重新注册，
+            // 再把“把本技能挂在旧角色键上”的残留清掉（避免同一事件跑两次）。
+            try {
+                const info = lib.skill[gs];
+                const roles = info && info.trigger ? Object.keys(info.trigger) : [];
+                if (roles.length && lib.hook && lib.hook.globalskill) {
+                    for (const key in lib.hook.globalskill) {
+                        const idx = key.indexOf("_");
+                        if (idx <= 0) continue;
+                        const role = key.slice(0, idx);
+                        if (roles.includes(role)) continue;
+                        const list = lib.hook.globalskill[key];
+                        if (Array.isArray(list) && list.includes(gs)) list.remove(gs);
+                    }
+                }
+            } catch (e) {}
+            game.addGlobalSkill(gs);
         }
     } catch (e) {}
 }

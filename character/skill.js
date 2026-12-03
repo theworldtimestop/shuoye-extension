@@ -28910,6 +28910,10 @@ shuoye_shanxian: {
                 const target = event.player;
                 if (!target || target.isDead()) return false;
                 if (!(event.cards && event.cards.length > 2)) return false;
+                // 【虚界技】持有者（维吉尔）获得的牌不可被取消：不给这个选项，否则花了牌也没效果
+                try {
+                    if (typeof lib.shuoyeWj?.isXujie == "function" && lib.shuoyeWj.isXujie(target)) return false;
+                } catch (e) {}
             } else {
                 return false;
             }

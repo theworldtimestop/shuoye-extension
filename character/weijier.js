@@ -399,10 +399,10 @@ const translates = {
     shuoye_wj_hj_wuyueyu: wjName("五月雨", "shuoye_wj_hj_wuyueyu"),
     shuoye_wj_hj_wuyueyu_info: "每回合限一次，其他角色发动技能时，其对自己使用五张【刺杀】，然后你令其失去一个技能。",
     //#noname-kit-end translate:shuoye_wj_hj_wuyueyu
-    //#noname-kit-begin translate:shuoye_wj_xujie_term
+//#noname-kit-begin translate:shuoye_wj_xujie_term
     shuoye_wj_xujie_term: "虚界技",
-    shuoye_wj_xujie_term_info: `均为全局技能，武将牌上不存在此技能，所以不可被复制，夺取，改变，失去，无效，且不会因改变武将牌而失去。拥有此标签的技能拥有者获得如下效果：你免疫即死效果，失去/跳过阶段，失去体力，失去体力上限，翻面，你的区域不会被废除，受到大于1伤害时改为1，你不会获得除原本拥有技能之外的技能。你造成的伤害均视为【绝毁伤害】，你的牌必定可以使用，必定可以响应其他角色的牌。`,
-    //#noname-kit-end translate:shuoye_wj_xujie_term
+    shuoye_wj_xujie_term_info: `均为全局技能，武将牌上不存在此技能，所以不可被复制，夺取，改变，失去，无效，且不会因改变武将牌而失去。拥有此标签的技能拥有者获得如下效果：你免疫即死效果，失去/跳过阶段，失去体力，失去体力上限，翻面，你的区域不会被废除，受到大于1伤害时改为1，你获得的牌不可被取消或改为他人获得，你不会获得除原本拥有技能之外的技能。你造成的伤害均视为【绝毁伤害】，你的牌必定可以使用，必定可以响应其他角色的牌。`,
+//#noname-kit-end translate:shuoye_wj_xujie_term
 };
 
 // ===== 四件装备的牌面描述 = 该装备自带的技能 =====
