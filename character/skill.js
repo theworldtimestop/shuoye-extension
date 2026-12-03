@@ -31263,17 +31263,15 @@ shuoye_shanxian: {
 //#noname-kit-end skill:shuoye_canhua
 //#noname-kit-begin skill:shuoye_moyan
     shuoye_moyan: {
-        // 【魔眼】你不因此法使用牌造成伤害后，若其手牌中有同花色牌，则其流失1点体力，然后你可以使用其中一张同花色牌。
-        // 描述里流失体力前没有「可」，按强制触发处理（forced），只有「使用其中一张」可选。
-        // 「不因此法」用事件栈判断：本技能自身使用的牌造成的伤害不再触发。
+        // 【魔眼】你使用牌造成伤害后，若其手牌中有同花色牌，则其流失1点体力，然后你可以使用其中/你手牌中一张同花色牌。
+        // 强制触发（描述里流失体力前没有「可」），只有「使用其中一张」可选。
+        // 增强版：不再排除「因此法使用牌造成的伤害」（可以连锁），且可从其手牌或你自己手牌中使用同花色牌。
         forced: true,
         locked: false,
         trigger: { source: "damageSource" },
         logTarget: "player",
         filter(event, player) {
             if (!event.card) return false;
-            const evt = event.getParent("shuoye_moyan");
-            if (evt && evt.name === "shuoye_moyan") return false;
             const suit = get.suit(event.card, player);
             if (!["heart", "diamond", "club", "spade"].includes(suit)) return false;
             const target = event.player;
@@ -31284,12 +31282,24 @@ shuoye_shanxian: {
             const target = trigger.player;
             const suit = get.suit(trigger.card, player);
             await target.loseHp(1);
-            if (!target.isIn()) return;
-            // 这一步的「使用」不计入使用次数（需求：不计次数，且描述保持原文不写这条）
-            const usable = target.getCards("h", card => get.suit(card, target) === suit).filter(card => player.hasUseTarget(card, undefined, false));
-            if (!usable.length) return;
+            if (_status.over || !player.isIn()) return;
+            // 候选：其手牌中的同花色牌 + 你自己手牌中的同花色牌（都要求按牌自身规则可用，不计次数）
+            const theirCards = target.isIn() ? target.getCards("h", card => get.suit(card, target) === suit) : [];
+            const myCards = player.getCards("h", card => get.suit(card, player) === suit);
+            const usableTheir = theirCards.filter(card => player.hasUseTarget(card, undefined, false));
+            const usableMine = myCards.filter(card => player.hasUseTarget(card, undefined, false));
+            if (!usableTheir.length && !usableMine.length) return;
+            const dialog = ["魔眼：你可以使用一张同花色牌"];
+            if (usableTheir.length) {
+                dialog.push(`${get.translation(target)}的手牌：`);
+                dialog.push(usableTheir);
+            }
+            if (usableMine.length) {
+                dialog.push("你的手牌：");
+                dialog.push(usableMine);
+            }
             const result = await player
-                .chooseButton([`魔眼：你可以使用${get.translation(target)}的一张同花色牌`, usable])
+                .chooseButton(dialog)
                 .set("ai", function (button) {
                     // 客机也会执行此函数：只用全局 get 和按钮上的牌
                     const me = get.player();
@@ -31298,6 +31308,8 @@ shuoye_shanxian: {
                     let value = me.getUseValue(card, false);
                     if (owner && owner !== me) {
                         value += -1.5 * get.sgnAttitude(me, owner);
+                    } else {
+                        value -= 1.5;
                     }
                     return value;
                 })
@@ -31313,7 +31325,7 @@ shuoye_shanxian: {
                 targets: game.players.concat(game.dead),
                 forced: true,
                 addCount: false,
-                prompt: `魔眼：使用${get.translation(target)}的${get.translation(card)}`,
+                prompt: `魔眼：使用${get.translation(card)}`,
             });
         },
     },

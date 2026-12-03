@@ -1703,7 +1703,7 @@ shuoye_kuanggu: "狂骨",
 //#noname-kit-end translate:shuoye_canhua
 //#noname-kit-begin translate:shuoye_moyan
     shuoye_moyan: "魔眼",
-    shuoye_moyan_info: "你不因此法使用牌造成伤害后，若其手牌中有同花色牌，则其流失1点体力，然后你可以使用其中一张同花色牌。",
+    shuoye_moyan_info: "你使用牌造成伤害后，若其手牌中有同花色牌，则其流失1点体力，然后你可以使用其中/你手牌中一张同花色牌。",
 //#noname-kit-end translate:shuoye_moyan
 };
 export default translates;
