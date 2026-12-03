@@ -1698,10 +1698,18 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             },
             // 目标合法性：本 mod 的 owner 是目标，第一个参数 player 才是用牌人，
             // 所以这里判的是“用牌人是否持有虚界技”，与【执世】一致。
+            // 但不能替“自己”开绿灯：引擎的 lib.filter.targetEnabled 先问 mod，
+            // 返回非 "unchanged" 就直接采用、不再看牌自己的 filterTarget（library/index.js:11379-11400）。
+            // 万箭齐发/南蛮入侵 的 filterTarget 本来是 target !== player（card/standard.js:1238、:1588），
+            // 这里返回 true 会让 selectTarget:-1 把使用者自己也自动选成目标（自己吃自己的群体锦囊），
+            // 顺手牵羊/过河拆桥/决斗这类“不能对自己用”的牌同理。
+            // 返回 undefined = 不改，交回引擎按牌本身的 filterTarget 判断，
+            // 所以桃/酒/桃园结义/五谷丰登/铁索连环这类本来就能包含自己的牌不受影响。
             targetEnabled(card, player, target) {
                 if (!lib.shuoyeWj.isXujie(player)) return;
                 const info = get.info(card, false);
                 if (info && info.toself) return;
+                if (target && target === player) return;
                 return true;
             },
         },
