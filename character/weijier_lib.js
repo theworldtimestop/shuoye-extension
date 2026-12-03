@@ -62,20 +62,29 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                     const info = lib.skill[skill];
                     return !!(info && info.shuoyeXujie);
                 });
+            // 只认“真的注册在身上的技能”：自己的 skills 数组，或自己武将牌上的技能表。
+            // 以前还会扫 getSkills()（包含 tempSkills）、additionalSkills、hidden/invisibleSkills，
+            // 于是任何“记账残留”都能把人顶成虚界持有者：
+            //   · 葛叶【幻化】player.addTempSkill([...target.skills]) —— addSkill 被守卫拒了，
+            //     但 addTempSkill 仍把名字写进 tempSkills，getSkills() 就会把我们当成“有虚界技”；
+            //   · 别的扩展直接往 additionalSkills / hiddenSkills 里塞名字同理。
+            // 现在：真持有者（维吉尔）的技能都在 skills 或武将牌技能表里；
+            // 被 addSkillBlocker（放逐/白班）从 getSkills 剔除的也仍在 skills 里，不会漏判。
             let hit = false;
             try {
-                hit = check(player.getSkills(null, false, false));
+                hit = check(player.skills);
             } catch (e) {}
-            // “不可被无效”：放逐/白班这类 addSkillBlocker 会把技能从 getSkills 里剔除，
-            // 所以判不出来时再扫一遗原始技能表（skills / additionalSkills / tempSkills / hiddenSkills）
             if (!hit) {
                 try {
-                    hit = check(player.skills);
-                    if (!hit && player.additionalSkills) {
-                        hit = Object.values(player.additionalSkills).some((value) => check(value));
+                    for (const name of [player.name1, player.name2]) {
+                        if (!name) continue;
+                        const ch = lib.character ? lib.character[name] : null;
+                        const arr = ch ? (Array.isArray(ch.skills) ? ch.skills : ch[3]) : null;
+                        if (check(arr)) {
+                            hit = true;
+                            break;
+                        }
                     }
-                    if (!hit && player.tempSkills) hit = check(Object.keys(player.tempSkills));
-                    if (!hit) hit = check(player.hiddenSkills) || check(player.invisibleSkills);
                 } catch (e) {}
             }
             player._shuoyeXujie = hit;
@@ -769,6 +778,18 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
         // ---- 安装虚界技相关补丁（幂等）----
         installXujie() {
             const W = lib.shuoyeWj;
+            // F3）日志降噪：同一个人身上同一条拒绝日志只打一次。
+            // 葛叶【幻化】每个其他角色回合开始都会 addTempSkill([...目标.skills])，
+            // 旧写法会每回合刷 7 条「无法获得虚界技」，临时技到期再刷 7 条「不可被失去」。
+            const wjLogOnce = function (player, key, args) {
+                try {
+                    if (!player) return;
+                    const map = player._shuoyeWjLogOnce || (player._shuoyeWjLogOnce = {});
+                    if (map[key]) return;
+                    map[key] = true;
+                    game.log.apply(game, args);
+                } catch (e) {}
+            };
             // 0）必定可以使用牌：除 mod.cardEnabled / cardEnabled2 之外，
             // 再在最外层包一层，保证不依赖 priority 顺序也能越过一切封锁。
             // （出杀次数由 lib.filter.cardUsable 管，不在本层）
@@ -935,12 +956,12 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                             const own1 = ownSkillsOf(this.name1);
                             const own2 = ownSkillsOf(this.name2);
                             if (!own1.includes(skill) && !own2.includes(skill)) {
-                                game.log(this, "无法获得虚界技", "#y【" + (get.translation(skill) || skill) + "】");
+                                wjLogOnce(this, "no-xujie:" + skill, [this, "无法获得虚界技", "#y【" + (get.translation(skill) || skill) + "】"]);
                                 return;
                             }
                         }
                         if (typeof skill == "string" && lib.shuoyeWj.isXujie(this) && !lib.shuoyeWj.isOriginalSkill(this, skill) && !this.hasSkill(skill)) {
-                            game.log(this, "无法获得技能", "#y【" + (get.translation(skill) || skill) + "】");
+                            wjLogOnce(this, "no-skill:" + skill, [this, "无法获得技能", "#y【" + (get.translation(skill) || skill) + "】"]);
                             return;
                         }
                     } catch (e) {}
@@ -955,6 +976,44 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 };
                 patchedAddSkill._shuoyeWjPatched = true;
                 proto.addSkill = patchedAddSkill;
+            }
+            // 4.7）临时技“记账残留”清理（葛叶【幻化】那类）：
+            // addTempSkill 在 addSkill 返回后**无条件**写 this.tempSkills[skill]（player.js:11592-11598），
+            // 即使 addSkill 已被上面的守卫拒了一样。而 getSkills() / hasSkill() /
+            // lib.filter.filterEnable / game.checkMod 都认 tempSkills，于是“被拒绝的虚界技”照样当成“拥有”：
+            //   · 技能自己的触发器不会跑（addSkillTrigger 没执行）；
+            //   · 但响应类（【瞬闪】enable:"chooseToRespond"）会出现在可选技能里、能直接发动；
+            //   · 拿手好戏这类 mod 也会经 game.checkMod 生效。
+            // 这里：名字没真正进 skills 时，把 tempSkills 里那条删掉，并补一条广播把修正同步给客机
+            // （addTempSkill 刚广播过未含修正的 tempSkills 表）。
+            if (proto && typeof proto.addTempSkill == "function" && !proto.addTempSkill._shuoyeWjPatched) {
+                const baseAddTempSkill = proto.addTempSkill;
+                const patchedAddTempSkill = function (skill, expire, checkConflict) {
+                    const result = baseAddTempSkill.apply(this, arguments);
+                    try {
+                        if (typeof skill == "string" && lib.skill[skill] && lib.skill[skill].shuoyeXujie && (!Array.isArray(this.skills) || !this.skills.includes(skill))) {
+                            if (this.tempSkills && this.tempSkills[skill] !== void 0) {
+                                delete this.tempSkills[skill];
+                                // 回调只用参数、不引用闭包（联机下会被 toString 下发）
+                                try {
+                                    game.broadcast(
+                                        function (targetPlayer, name2) {
+                                            if (targetPlayer && targetPlayer.tempSkills) delete targetPlayer.tempSkills[name2];
+                                        },
+                                        this,
+                                        skill,
+                                    );
+                                } catch (e) {}
+                            }
+                            try {
+                                W.refreshXujie(this);
+                            } catch (e) {}
+                        }
+                    } catch (e) {}
+                    return result;
+                };
+                patchedAddTempSkill._shuoyeWjPatched = true;
+                proto.addTempSkill = patchedAddTempSkill;
             }
             // 4.4）虚界技“不可被无效”：addSkillBlocker（放逐 / 白班那类“技能失效”）
             // 不走 disableSkill，而是往 storage.skill_blocker 里塞名字，game.filterSkills 会直接剔除它们；
@@ -1014,8 +1073,21 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             // 4.5）虚界技“不可被失去”：clearSkills / removeSkills / 断肠 / 五月雨 / 换将 都汇到
             // changeSkills（player.js:10905）这里：它先建事件，再由 content.changeSkills 调 removeSkill，
             // 日志也是按 event.removeSkill 打的，所以在这一层过滤既不会真的失去、也不会假报日志。
-            const shuoyeIsLostProtected = (s) =>
-                typeof s == "string" && lib.skill[s] && lib.skill[s].shuoyeXujie && !lib.skill[s].equipSkill;
+            // 只保护“这个人真的拥有”的虚界技：名字仅存于 tempSkills（别人的临时技残留）的，
+            // 既不该拦删除（本来就不在 skills 里），也不该刷“不可被失去”（葛叶【幻化】到期那种）。
+            const shuoyeXujieOwned = (player, s) => {
+                if (typeof s != "string") return false;
+                const info = lib.skill[s];
+                if (!info || !info.shuoyeXujie || info.equipSkill) return false;
+                if (Array.isArray(player.skills) && player.skills.includes(s)) return true;
+                for (const name of [player.name1, player.name2]) {
+                    if (!name) continue;
+                    const ch = lib.character ? lib.character[name] : null;
+                    const arr = ch ? (Array.isArray(ch.skills) ? ch.skills : ch[3]) : null;
+                    if (Array.isArray(arr) && arr.includes(s)) return true;
+                }
+                return false;
+            };
             if (proto && typeof proto.changeSkills == "function" && !proto.changeSkills._shuoyeWjPatched) {
                 const baseChangeSkills = proto.changeSkills;
                 const patchedChangeSkills = function (addSkill, removeSkill, popup) {
@@ -1023,7 +1095,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                         remove = removeSkill;
                     try {
                         if (Array.isArray(remove)) {
-                            const blocked = remove.filter(shuoyeIsLostProtected);
+                            const blocked = remove.filter((s) => shuoyeXujieOwned(this, s));
                             if (blocked.length) {
                                 for (const s of blocked) game.log(this, "的虚界技", "#y【" + (get.translation(s) || s) + "】", "不可被失去");
                                 remove = remove.filter((s) => !blocked.includes(s));
@@ -1040,7 +1112,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                             const ownList = own(this.name1).concat(own(this.name2));
                             const blocked = add.filter((s) => typeof s == "string" && lib.skill[s] && lib.skill[s].shuoyeXujie && !ownList.includes(s));
                             if (blocked.length) {
-                                for (const s of blocked) game.log(this, "无法获得虚界技", "#y【" + (get.translation(s) || s) + "】");
+                                for (const s of blocked) wjLogOnce(this, "no-xujie:" + s, [this, "无法获得虚界技", "#y【" + (get.translation(s) || s) + "】"]);
                                 add = add.filter((s) => !blocked.includes(s));
                             }
                         }
@@ -1058,13 +1130,13 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                     let list = skill;
                     try {
                         if (Array.isArray(list)) {
-                            const blocked = list.filter(shuoyeIsLostProtected);
+                            const blocked = list.filter((s) => shuoyeXujieOwned(this, s));
                             if (blocked.length) {
                                 for (const s of blocked) game.log(this, "的虚界技", "#y【" + (get.translation(s) || s) + "】", "不可被失去");
                                 list = list.filter((s) => !blocked.includes(s));
                                 if (!list.length) return this;
                             }
-                        } else if (shuoyeIsLostProtected(list)) {
+                        } else if (shuoyeXujieOwned(this, list)) {
                             game.log(this, "的虚界技", "#y【" + (get.translation(list) || list) + "】", "不可被失去");
                             return this;
                         }
@@ -2080,6 +2152,32 @@ try {
     };
 }
 
+// 【虚界技】持有者缓存：每轮开始作废一次
+// isXujie 的结果缓存在玩家身上（mod / filter 调用太频繁），正常只有技能增删才会变；
+// 这里每轮再兜底作废一次，避免任何异常路径把缓存永久写成 true。
+// 只删缓存不重算：下一次真正需要时再按 skills / 武将牌表现算，开销 O(1)。
+{
+    lib.skill.shuoye_wj_xujie_refresh = {
+        charlotte: true,
+        silent: true,
+        popup: false,
+        forced: true,
+        trigger: { global: "roundStart" },
+        // 全局技会按“每个角色”各问一次，用事件上的标记只跑一次
+        filter(event) {
+            return !event.shuoyeWjCacheCleared;
+        },
+        content(event, trigger, player) {
+            trigger.shuoyeWjCacheCleared = true;
+            try {
+                (game.players || []).concat(game.dead || []).forEach((p) => {
+                    if (p) delete p._shuoyeXujie;
+                });
+            } catch (e) {}
+        },
+    };
+}
+
 // 「V的世界」的流程入口（由 lib.shuoyeWj.installXujie 里的 die 补丁调用）
 // 每次加载都重新赋值（热重载时 lib.shuoyeWj 已存在，写成 if (!...) 的话新版永远不生效）
 if (lib.shuoyeWj) {
@@ -2155,7 +2253,7 @@ lib.shuoyeWj.registerPoptip = wjRegisterPoptip;
 //     init/index.js:528 一个调用点 —— 启动时、还在菜单里，那一刻 game.players 是空的，need 恒为 false，
 //     于是四个技能一个都没挂上：「受到大于1伤害改为1」「伤害锁死」「牌必定能用/响应」全部没生效。
 // 现在无条件注册：各技能的 filter / mod 内部本来就逐个判 isXujie(player)，没有持有者时什么都不做。
-const WJ_XUJIE_GLOBALS = ["shuoye_wj_xujie", "shuoye_wj_xujie_damcap", "shuoye_wj_xujie_juehui", "shuoye_wj_xujie_keep", "shuoye_wj_xujie_gainguard"];
+const WJ_XUJIE_GLOBALS = ["shuoye_wj_xujie", "shuoye_wj_xujie_damcap", "shuoye_wj_xujie_juehui", "shuoye_wj_xujie_keep", "shuoye_wj_xujie_gainguard", "shuoye_wj_xujie_refresh"];
 function wjInstallXujieGlobals() {
     try {
         if (!lib.skill || !lib.skill.global) return;
