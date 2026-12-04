@@ -717,6 +717,18 @@ shuoye_weiyan: {
         trashBin: [],
     },
 //#noname-kit-end character:shuoye_liangyishi
+//#noname-kit-begin character:shuoye_sunhanhua
+    shuoye_sunhanhua: {
+        sex: "female",
+        hp: 3,
+        maxHp: 3,
+        group: "wu",
+        skills: ["shuoye_chongxu", "shuoye_miaojian", "shuoye_lianhua"],
+        img: "extension/朔夜/image/shuoye_sunhanhua.jpg",
+        dieAudios: ["ext:朔夜/audio/die/shuoye_sunhanhua1.mp3"],
+        trashBin: [],
+    },
+//#noname-kit-end character:shuoye_sunhanhua
 };
 for (let i in characters) {
     characters[i].img = characters[i].img || `extension/朔夜/image/character/${i}.jpg`;

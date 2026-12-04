@@ -3458,6 +3458,203 @@ if (!lib.shuoyeMou) {
 }
 
 /** @type { importCharacterConfig['skill'] } */
+// ===== 【孙寒华】冲虚 / 妙剑 / 莲华 公共工具 =====
+// 这里的函数会被 filter / check / ai / 事件函数引用（联机时这些函数会被序列化下发到客机执行），
+// 所以统一挂在全局 lib.shuoyeSh 上，内部只依赖全局的 lib / game / ui / get / _status，
+// 不引用本模块的闭包变量。
+lib.shuoyeSh = {
+    // 卡牌台词：key 由 cardVoiceKey 计算，base = 音频文件名前缀，count = 句数
+    // 音频固定为 ext:朔夜/audio/skill/shuoye_sunhanhua_card_<base><n>.mp3
+    cardVoice: {
+        sha: { base: "sha", count: 1 },
+        sha_fire: { base: "sha_fire", count: 1 },
+        sha_thunder: { base: "sha_thunder", count: 1 },
+        sha_stab: { base: "sha_stab", count: 2 },
+        shan: { base: "shan", count: 1 },
+        tao: { base: "tao", count: 2 },
+        jiu: { base: "jiu", count: 2 },
+        wuzhong: { base: "wuzhong", count: 2 },
+        wuxie: { base: "wuxie", count: 1 },
+        guohe: { base: "guohe", count: 1 },
+        shunshou: { base: "shunshou", count: 1 },
+        juedou: { base: "juedou", count: 2 },
+        nanman: { base: "nanman", count: 1 },
+        wanjian: { base: "wanjian", count: 1 },
+        wugu: { base: "wugu", count: 1 },
+        tiesuo: { base: "tiesuo", count: 1 },
+        lebu: { base: "lebu", count: 2 },
+        shandian: { base: "shandian", count: 2 },
+        huogong: { base: "huogong", count: 1 },
+        bingliang: { base: "bingliang", count: 1 },
+        diaohulishan: { base: "diaohulishan", count: 1 },
+        huoshaolianying: { base: "huoshaolianying", count: 1 },
+        jiedao: { base: "jiedao", count: 1 },
+        lianjunshengyan: { base: "lianjunshengyan", count: 1 },
+        lulitongxin: { base: "lulitongxin", count: 1 },
+        shuiyanqijun: { base: "shuiyanqijun", count: 1 },
+        yiyi: { base: "yiyi", count: 1 },
+        yuanjiao: { base: "yuanjiao", count: 1 },
+        zhibi: { base: "zhibi", count: 1 },
+    },
+    // 骨骼出杀攻击特效音（spineAvatar.js 的 playAttack 里播一次）
+    attackAudio: "ext:朔夜/audio/skill/shuoye_sunhanhua_attack1.mp3",
+    levelNames: ["一级", "二级", "三级"],
+    levelName(level) {
+        return lib.shuoyeSh.levelNames[level - 1] || "一级";
+    },
+    // 是否是孙寒华（本体 / 副将 / 换皮 tempname）
+    isSunhanhua(player) {
+        if (!player) return false;
+        const names = [player.name, player.name1, player.name2];
+        if (Array.isArray(player.tempname)) names.push(...player.tempname);
+        return names.includes("shuoye_sunhanhua");
+    },
+    getLevel(player, skill) {
+        if (!player || !player.storage) return 1;
+        const value = player.storage[skill];
+        return typeof value === "number" && value >= 1 && value <= 3 ? value : 1;
+    },
+    // storage 统一走广播：客机的 filter / 描述 / 标记才能读到同样的等级
+    setLevel(player, skill, level) {
+        if (!player) return;
+        game.broadcastAll(
+            function (p, k, v) {
+                if (!p) return;
+                if (!p.storage) p.storage = {};
+                p.storage[k] = v;
+            },
+            player,
+            skill,
+            level
+        );
+    },
+    // 升级：返回 false 表示已三级（改由调用方摸两张牌）
+    upgrade(player, skill) {
+        const level = lib.shuoyeSh.getLevel(player, skill);
+        if (level >= 3) return false;
+        lib.shuoyeSh.setLevel(player, skill, level + 1);
+        try {
+            player.popup(get.translation(skill) + "·" + lib.shuoyeSh.levelName(level + 1));
+            game.log(player, "的", "#g【" + get.translation(skill) + "】", "升级为", "#g" + lib.shuoyeSh.levelName(level + 1));
+        } catch (e) {}
+        try {
+            player.updateMark(skill, true);
+        } catch (e) {}
+        return true;
+    },
+    // 水属性【杀】= 带“水”属性的【杀】，做法与【浩露】的水杀一致：用 game.createCard 造一张带 vanish 的牌去使用。
+    // 必须是实体牌：引擎的「丢牌动画」靠 event.cards / lose_map.noowner，虚拟牌 cards 为空就什么都不显示（这就是之前“水杀不见了”的原因）。
+    // vanish 表示用完即消失、不污染牌堆；不计次数、不消耗手牌；指定目标不可响应。
+    // 返回 "damage" / "recover" / "none"（按结算结果判定；被规则技改成「回复体力」也算 recover）
+    async useWaterSha(from, to) {
+        if (!from || !to || !from.isIn() || !to.isIn()) return "none";
+        // 无色无点数：避免随机花色让同一张水杀被【仁王盾】等「黑色【杀】无效」随机抵掉，
+        // 也避免联机两端各造出不同花色的牌（get.color 对 suit "none" 会走 lib.color.none）。
+        const card = game.createCard("sha", "none", 0, "shuoye_water");
+        const hp = to.hp;
+        let start = 0;
+        try {
+            start = game.getGlobalHistory("everything").length;
+        } catch (e) {}
+        // 不可响应：directHit（【杀】的 chooseShan 碰到 directHit 直接按不响应处理）
+        const next = from.useCard(card, [to], false);
+        try {
+            next.set("directHit", [to]);
+        } catch (e) {}
+        await next;
+        let damaged = false,
+            recovered = false,
+            healConverted = false;
+        try {
+            const events = game.getGlobalHistory("everything").slice(start);
+            for (const evt of events) {
+                if (!evt) continue;
+                // 实体牌的引用是稳定的，这里再用「同卡 / 水属性」双保险认定这次水杀的伤害
+                // 引擎的 damage 事件被 cancel() 时只写 event._cancelled（gameEvent.js:634），
+                // 并不会写 event.cancelled；两种标记都要看，否则「水杀被规则技改成回复体力」
+                // 仍会被算成造成伤害，冲虚就永远进不了「否则」那一支。
+                const cancelled = !!(evt._cancelled || evt.cancelled);
+                const sameCard = evt.card && evt.card === card;
+                const isWater = typeof evt.hasNature === "function" && evt.hasNature("shuoye_water");
+                const waterShaDamage = evt.name === "damage" && evt.player === to && evt.source === from && (sameCard || isWater);
+                if (waterShaDamage) {
+                    if (!cancelled && evt.num > 0) damaged = true;
+                    // 水杀规则技把这次伤害改成「回复体力」时会在事件上留 shuoyeWaterHeal 标记；
+                    // 就算对方已满血、实际没回血，也按「恢复体力」结算（冲虚的玩法约定）。
+                    if (evt.shuoyeWaterHeal) healConverted = true;
+                }
+                if (evt.name === "recover" && evt.player === to && !cancelled && evt.num > 0) recovered = true;
+            }
+        } catch (e) {}
+        let outcome = "none";
+        if (to.hp < hp) outcome = "damage";
+        else if (to.hp > hp) outcome = "recover";
+        else if (damaged) outcome = "damage";
+        else if (recovered || healConverted) outcome = "recover";
+        // 结算结果写进战报，方便看清是升级还是“摸两张牌”
+        try {
+            game.log("【水杀】结算：", outcome === "damage" ? "造成伤害" : outcome === "recover" ? "回复体力" : "未造成伤害或回复体力");
+        } catch (e) {}
+        return outcome;
+    },
+    // 一组牌里不同花色的数量
+    suitCount(cards) {
+        const map = {};
+        for (const card of cards || []) {
+            let suit;
+            try {
+                suit = get.suit(card);
+            } catch (e) {}
+            if (suit) map[suit] = true;
+        }
+        return Object.keys(map).length;
+    },
+    // 卡牌台词：牌名（杀按属性细分）
+    cardVoiceKey(card) {
+        const name = get.name(card);
+        if (!name) return "";
+        if (name === "sha") {
+            const natures = get.natureList(card) || [];
+            if (natures.includes("fire")) return "sha_fire";
+            if (natures.includes("thunder")) return "sha_thunder";
+            // 【水杀】没有单独的录音，借用【刺杀】那句（冲虚 / 浩露的水杀都走这里）
+            if (natures.includes("shuoye_water")) return "sha_stab";
+            if (natures.includes("stab")) return "sha_stab";
+            return "sha";
+        }
+        return name;
+    },
+    // 孙寒华使用 / 打出牌时优先播她自己的卡牌台词，返回 true 表示已播、不再走引擎原逻辑
+    tryCardVoice(card, player) {
+        try {
+            if (!card || !player) return false;
+            if (!lib.shuoyeSh.isSunhanhua(player)) return false;
+            if (lib.config && lib.config.background_audio === false) return false;
+            if (_status && _status.video) return false;
+            const info = lib.shuoyeSh.cardVoice[lib.shuoyeSh.cardVoiceKey(card)];
+            if (!info) return false;
+            const num = Math.max(1, info.count || 1);
+            const index = 1 + Math.floor(Math.random() * num);
+            game.playAudio("ext:朔夜/audio/skill/shuoye_sunhanhua_card_" + info.base + index + ".mp3");
+            return true;
+        } catch (e) {
+            return false;
+        }
+    },
+};
+
+// 【孙寒华】卡牌台词挂载点：引擎原本按性别播 audio/card/female，这里先让她自己的台词优先（没配的牌仍走原逻辑）
+if (!game._shuoyeShCardVoicePatched) {
+    game._shuoyeShCardVoicePatched = true;
+    const shuoyeShOriginPlayCardAudio = game.playCardAudio;
+    game.playCardAudio = function (card, sex) {
+        try {
+            if (lib.shuoyeSh && lib.shuoyeSh.tryCardVoice(card, sex)) return;
+        } catch (e) {}
+        return shuoyeShOriginPlayCardAudio.apply(this, arguments);
+    };
+}
+
 const skills = {
     //怒涛沧岚
 //#noname-kit-begin skill:shuoye_canghai
@@ -3982,8 +4179,8 @@ const skills = {
                 if (!target || !target.isIn()) {
                     return;
                 }
-                // 【水杀】= 带“水”属性的【杀】（牌名仍是 sha），随机花色点数，createCard 带 vanish 不污染牌堆
-                const card = game.createCard("sha", lib.suit.randomGet(), Math.ceil(Math.random() * 13), "shuoye_water");
+                // 【水杀】= 带“水”属性的【杀】（牌名仍是 sha），无色无点数，createCard 带 vanish 不污染牌堆
+                const card = game.createCard("sha", "none", 0, "shuoye_water");
                 await player.useCard(card, [target], false);
             }
         },
@@ -31330,6 +31527,337 @@ shuoye_shanxian: {
         },
     },
 //#noname-kit-end skill:shuoye_moyan
+//#noname-kit-begin skill:shuoye_chongxu
+    shuoye_chongxu: {
+        audio: "ext:朔夜/audio/skill:2",
+        group: ["shuoye_sunhanhua_kill"],
+        trigger: {
+            player: "phaseBegin",
+        },
+        filter(event, player) {
+            return game.hasPlayer(function (current) {
+                return current !== player && current.isIn();
+            });
+        },
+        // 触发技不会自动询问目标（引擎只认 cost 写入的 event.result.targets / logTarget），
+        // 所以用可取消的 chooseTarget 同时表达「是否发动」与「选哪名角色」。
+        // 注意：cost 必须把结果写进 event.result。引擎在 createTrigger 里用
+        // `result = await next2.forResult()`（content.js:3645）读取事件自身的 result，
+        // 而 content 的 return 值只会落到 event._result（ArrayCompiler），不会被当成发动，
+        // 表现为「弹了选人框、选完却什么都不结算」——这就是之前水杀不生效的原因。
+        async cost(event, trigger, player) {
+            const next = player.chooseTarget("冲虚：选择一名其他角色，与其互相视为使用一张不可响应的【水杀】", function (card, player2, target) {
+                return target !== player2 && target.isIn();
+            });
+            next.set("ai", function (target) {
+                const player2 = get.player();
+                // 自己已经残血时，不去主动和健康的敌人互砍（避免 AI 自杀式发动）
+                if (player2.hp <= 1 && target.hp > 1) return 0;
+                return -get.attitude(player2, target);
+            });
+            const result = await next.forResult();
+            if (result && result.bool && Array.isArray(result.targets) && result.targets.length) {
+                event.result = { bool: true, targets: result.targets };
+            } else {
+                event.result = { bool: false };
+            }
+        },
+        async content(event, trigger, player) {
+            const target = event.target || (event.targets && event.targets[0]);
+            if (!target || !target.isIn()) return;
+            // 互相视为使用一张不可响应的【水杀】：先你后其
+            const result = [];
+            result.push(await lib.shuoyeSh.useWaterSha(player, target));
+            if (target.isIn() && !target.isDead()) result.push(await lib.shuoyeSh.useWaterSha(target, player));
+            else result.push("none");
+            // 均造成伤害 → 升级【妙剑】
+            if (result[0] === "damage" && result[1] === "damage") {
+                if (!lib.shuoyeSh.upgrade(player, "shuoye_miaojian")) {
+                    game.log(player, "的【妙剑】已是三级，改为摸两张牌");
+                    await player.draw(2);
+                }
+                return;
+            }
+            // 均恢复体力 → 升级【莲华】
+            if (result[0] === "recover" && result[1] === "recover") {
+                if (!lib.shuoyeSh.upgrade(player, "shuoye_lianhua")) {
+                    game.log(player, "的【莲华】已是三级，改为摸两张牌");
+                    await player.draw(2);
+                }
+                return;
+            }
+            // 其余情况：被水杀打伤的角色回复1点体力并摸一张牌
+            const victims = [];
+            if (result[0] === "damage" && target.isIn() && target.isAlive()) victims.push(target);
+            if (result[1] === "damage" && player.isIn() && player.isAlive() && !victims.includes(player)) victims.push(player);
+            if (!victims.length) {
+                game.log("冲虚：双方的水杀都没有造成伤害或恢复体力");
+                return;
+            }
+            for (const current of victims) {
+                if (!current.isIn() || !current.isAlive()) continue;
+                await current.recover(1);
+                if (!current.isIn()) continue;
+                await current.draw(1);
+            }
+        },
+        ai: {
+            order: 1,
+            result: {
+                target(player, target) {
+                    return get.effect(target, { name: "sha" }, player, player);
+                },
+            },
+        },
+    },
+//#noname-kit-end skill:shuoye_chongxu
+//#noname-kit-begin skill:shuoye_miaojian
+    shuoye_miaojian: {
+        audio: "ext:朔夜/audio/skill:6",
+        mark: true,
+        marktext: "妙",
+        intro: {
+            name: "妙剑等级",
+            markcount(storage, player) {
+                return lib.shuoyeSh.getLevel(player, "shuoye_miaojian");
+            },
+        },
+        trigger: {
+            source: "damageBegin2",
+            player: "useCard",
+        },
+        // filter / check 的第一个参数是「触发事件」本身：伤害事件的 name 是 "damage"，
+        // 指定目标的牌的触发事件 name 才是 "useCardToTargeted"，区分时机必须用 triggername。
+        filter(event, player, triggername) {
+            const level = lib.shuoyeSh.getLevel(player, "shuoye_miaojian");
+            if (triggername === "damageBegin2") {
+                if (level > 2) return false;
+                const target = event.player;
+                if (!target || target === player || !target.isIn()) return false;
+                // damage 事件被 cancel() 时只写 _cancelled，event.cancelled 恒为假（gameEvent.js:634）
+                if (event._cancelled || event.cancelled || event.num <= 0) return false;
+                if (level === 1) return target.countDiscardableCards(player, "he") > 0;
+                return true;
+            }
+            if (triggername === "useCard") {
+                if (level < 3) return false;
+                if (!event.card || !event.targets || !event.targets.length) return false;
+                if (!get.tag(event.card, "damage")) return false;
+                return event.targets.some(function (current) {
+                    return current !== player && current.isIn();
+                });
+            }
+            return false;
+        },
+        check(event, player, triggername) {
+            if (triggername === "damageBegin2") return get.attitude(player, event.player) < 0;
+            return true;
+        },
+        async content(event, trigger, player) {
+            const level = lib.shuoyeSh.getLevel(player, "shuoye_miaojian");
+            if (event.triggername === "damageBegin2") {
+                const target = trigger.player;
+                if (!target || !target.isIn()) return;
+                // 一级：弃置受伤角色一张牌
+                if (level === 1) {
+                    if (target.countDiscardableCards(player, "he") > 0) await player.discardPlayerCard(target, "he", 1, true);
+                    return;
+                }
+                // 二级：摸一张牌，与其同时弃置任意张牌，此伤害+X（双方弃置花色数差）
+                await player.draw(1);
+                if (!target.isIn()) return;
+                const list = [player, target].sortBySeat();
+                const result = await player
+                    .chooseCardOL(list, "he", true, [0, Infinity], "妙剑：弃置任意张牌", function (card, player2) {
+                        return lib.filter.cardDiscardable(card, player2, "shuoye_miaojian");
+                    })
+                    .set("allowChooseAll", true)
+                    .forResult();
+                const own = [],
+                    other = [],
+                    lose = [];
+                if (result) {
+                    for (let i = 0; i < result.length; i++) {
+                        const current = list[i];
+                        const cards2 = (result[i] && result[i].cards) || [];
+                        if (!current || !cards2.length) continue;
+                        lose.push([current, cards2]);
+                        if (current === player) own.push(...cards2);
+                        else other.push(...cards2);
+                    }
+                }
+                if (lose.length) await game.loseAsync({ lose_list: lose }).setContent("discardMultiple");
+                const num = Math.max(0, lib.shuoyeSh.suitCount(own) - lib.shuoyeSh.suitCount(other));
+                if (num > 0 && !trigger.cancelled) {
+                    trigger.num += num;
+                    game.log(player, "令", get.translation(trigger.card), "造成的伤害+" + num);
+                }
+                return;
+            }
+            // 三级：摸一张牌，弃置一个目标任意张牌（至多为你牌数），然后你弃置等量牌，此牌伤害+X（你弃置牌的花色数）
+            const targets = trigger.targets.filter(function (current) {
+                return current !== player && current.isIn();
+            });
+            if (!targets.length) return;
+            await player.draw(1);
+            let target = targets[0];
+            if (targets.length > 1) {
+                const next = player.chooseTarget("妙剑：选择弃置牌的目标", true, function (card, player2, target2) {
+                    const evt = get.event();
+                    const list = (evt && evt.shuoyeShTargets) || [];
+                    return list.includes(target2);
+                });
+                next.set("shuoyeShTargets", targets);
+                next.set("ai", function (target2) {
+                    const player2 = get.player();
+                    return -get.attitude(player2, target2);
+                });
+                const chosen = await next.forResult();
+                if (!chosen || !chosen.bool || !chosen.targets || !chosen.targets.length) return;
+                target = chosen.targets[0];
+            }
+            if (!target || !target.isIn()) return;
+            const max = Math.min(player.countCards("h"), target.countCards("he"));
+            if (max <= 0) return;
+            const discarded = await player.discardPlayerCard(target, "he", [1, max], true);
+            const targetCards = (discarded && discarded.cards) || [];
+            if (!targetCards.length) return;
+            const need = Math.min(targetCards.length, player.countDiscardableCards(player, "he"));
+            if (need <= 0) return;
+            const ownResult = await player.chooseToDiscard(need, "he", true);
+            const ownCards = (ownResult && ownResult.cards) || [];
+            if (!ownCards.length) return;
+            const num = lib.shuoyeSh.suitCount(ownCards);
+            if (num > 0) {
+                trigger.baseDamage = (typeof trigger.baseDamage === "number" ? trigger.baseDamage : 1) + num;
+                game.log(player, "令", get.translation(trigger.card), "造成的伤害+" + num);
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_miaojian
+//#noname-kit-begin skill:shuoye_lianhua
+    shuoye_lianhua: {
+        audio: "ext:朔夜/audio/skill:6",
+        mark: true,
+        marktext: "莲",
+        intro: {
+            name: "莲华等级",
+            markcount(storage, player) {
+                return lib.shuoyeSh.getLevel(player, "shuoye_lianhua");
+            },
+        },
+        trigger: {
+            player: "damageBegin3",
+            target: "useCardToTargeted",
+        },
+        // 同【妙剑】：区分时机用 triggername（伤害事件 name 为 "damage"，被指定为 "useCardToTargeted"）。
+        filter(event, player, triggername) {
+            const level = lib.shuoyeSh.getLevel(player, "shuoye_lianhua");
+            if (triggername === "damageBegin3") {
+                // 同上：伤害被取消（含被水杀规则技改成回复）时，不再算「受到伤害」
+                return level === 1 && !event._cancelled && !event.cancelled && event.num > 0;
+            }
+            if (triggername === "useCardToTargeted") {
+                if (level < 2) return false;
+                if (!event.card || event.target !== player) return false;
+                const source = event.player;
+                if (!source || source === player || !source.isIn()) return false;
+                if (level === 2) return !!get.tag(event.card, "damage");
+                return true;
+            }
+            return false;
+        },
+        check(event, player) {
+            return true;
+        },
+        async content(event, trigger, player) {
+            const level = lib.shuoyeSh.getLevel(player, "shuoye_lianhua");
+            // 一级：受到伤害时摸一张牌
+            if (event.triggername === "damageBegin3") {
+                await player.draw(1);
+                return;
+            }
+            const source = trigger.player;
+            if (!source || !source.isIn()) return;
+            // 二级：来源选择一项①令你摸一张牌②来源弃置一张牌
+            if (level === 2) {
+                if (source.countDiscardableCards(source, "he") <= 0) {
+                    await player.draw(1);
+                    return;
+                }
+                const next = source.chooseControl(["令" + get.translation(player) + "摸一张牌", "弃置一张牌"]);
+                next.set("prompt", "莲华：令其摸一张牌，或弃置一张牌");
+                next.set("shuoyeShLianhua", player);
+                next.set("ai", function () {
+                    const evt = get.event();
+                    const current = get.player();
+                    const target = evt && evt.shuoyeShLianhua;
+                    if (!target) return 1;
+                    return get.attitude(current, target) > 0 ? 0 : 1;
+                });
+                const control = await next.forResult();
+                if (control && control.control === "弃置一张牌") {
+                    if (source.countDiscardableCards(source, "he") > 0) await source.chooseToDiscard(1, "he", true);
+                    return;
+                }
+                await player.draw(1);
+                return;
+            }
+            if (level < 3) return;
+            // 三级：摸一张牌，然后来源可与你同时弃置一张牌
+            await player.draw(1);
+            if (!source.isIn() || !source.isAlive()) return;
+            if (source.countDiscardableCards(source, "he") <= 0) return;
+            // 你无法弃置时「同时弃置」不成立，也就不必询问来源
+            if (player.countDiscardableCards(player, "he") <= 0) return;
+            const next = source.chooseBool("莲华：是否弃置一张牌，与" + get.translation(player) + "同时弃置？");
+            next.set("shuoyeShLianhua", player);
+            next.set("ai", function () {
+                const evt = get.event();
+                const current = get.player();
+                const target = evt && evt.shuoyeShLianhua;
+                if (!target) return false;
+                return get.attitude(current, target) < 0;
+            });
+            const result = await next.forResult();
+            if (!result || !result.bool) return;
+            const list = [source, player].sortBySeat();
+            const chosen = await player
+                .chooseCardOL(list, "he", true, [1, 1], "莲华：同时弃置一张牌", function (card, player2) {
+                    return lib.filter.cardDiscardable(card, player2, "shuoye_lianhua");
+                })
+                .forResult();
+            if (!chosen) return;
+            const lose = [];
+            for (let i = 0; i < chosen.length; i++) {
+                const current = list[i];
+                const cards2 = (chosen[i] && chosen[i].cards) || [];
+                if (!current || !cards2.length) continue;
+                lose.push([current, cards2]);
+            }
+            if (lose.length) await game.loseAsync({ lose_list: lose }).setContent("discardMultiple");
+        },
+    },
+//#noname-kit-end skill:shuoye_lianhua
+//#noname-kit-begin skill:shuoye_sunhanhua_kill
+    shuoye_sunhanhua_kill: {
+        charlotte: true,
+        silent: true,
+        popup: false,
+        forced: true,
+        audio: false,
+        trigger: {
+            global: "die",
+        },
+        filter(event, player) {
+            if (!event.player || event.player === player || event.source !== player) return false;
+            return player.isAlive();
+        },
+        async content(event, trigger, player) {
+            game.trySkillAudio("shuoye_sunhanhua_kill", player, true, null, { audio: "ext:朔夜/audio/skill:1" });
+        },
+    },
+//#noname-kit-end skill:shuoye_sunhanhua_kill
 };
 
 // ===== 【神郭嘉】公共小工具 / 局内表现（蓝色前缀 / 动态立绘） =====

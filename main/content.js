@@ -581,7 +581,7 @@ export async function content(config, pack) {
 
     // 评级：SSS -> legend，SS -> epic，S -> rare，A -> junk
     const shuoyeRarity = {
-        legend: ["shuoye_weijier", "shuoye_u_aoerjiamali", "shuoye_taikongyishitaer", "shuoye_shuoye", "shuoye_zhenshiqiaotelude", "shuoye_yiguyoutai", "shuoye_lixin", "shuoye_shengyuxieyan", "shuoye_nilu", "shuoye_cuige", "shuoye_chanliuzi"],
+        legend: ["shuoye_weijier", "shuoye_u_aoerjiamali", "shuoye_taikongyishitaer", "shuoye_shuoye", "shuoye_zhenshiqiaotelude", "shuoye_yiguyoutai", "shuoye_lixin", "shuoye_shengyuxieyan", "shuoye_nilu", "shuoye_cuige", "shuoye_chanliuzi", "shuoye_sunhanhua"],
         epic: ["shuoye_ifwutiaowu", "shuoye_weiyan", "shuoye_chengjinji", "shuoye_miaoshitiannv", "shuoye_tianqixinghun", "shuoye_xituo", "shuoye_qiaolienide", "shuoye_chongtiansiling", "shuoye_luxi", "shuoye_wuweijuezhe", "shuoye_kongyuanxingzhe", "shuoye_wuxinchan", "shuoye_shenguojia", "shuoye_dilutianfeng", "shuoye_lx_guang", "shuoye_lx_an", "shuoye_richekuanjian", "shuoye_mankanshizhenzi", "shuoye_bojiaoyang", "shuoye_leidianyayi", "shuoye_nuolan", "shuoye_dihuangzhirong", "shuoye_mou_nutaocanglan", "shuoye_leiyi"],
         rare: [
             "shuoye_zuguoren", "shuoye_ailisi", "shuoye_feiniaomashi", "shuoye_fengchuanxiangzi",
@@ -911,8 +911,10 @@ export async function content(config, pack) {
         const installWaterShaHeal = () => {
             if (!lib.skill.shuoye_water_sha_heal) {
                 lib.skill.shuoye_water_sha_heal = {
-                    ruleSkill: true,
-                    equipSkill: false,
+                    // 不用 ruleSkill：它会给优先级 -75，规则技就会排到 damageBegin3 的普通技能之后。
+                    // 这里要相反：先把「伤害改为回复体力」结算掉，其它「受到伤害时」的技能
+                    // （如孙寒华【莲华】一级）才能从 event._cancelled 看出这次伤害已被取消。
+                    priority: 1,
                     trigger: { source: "damageBegin3" },
                     prompt(trigger, player) {
                         return "水杀：是否将此伤害改为令" + get.translation(trigger.player) + "回复1点体力？";
@@ -935,6 +937,9 @@ export async function content(config, pack) {
                     },
                     async content(event, trigger, player) {
                         const target = trigger.player;
+                        // 留标记给 lib.shuoyeSh.useWaterSha：即使对方已满血、实际没回血，
+                        // 也按「恢复体力」结算（冲虚的玩法约定）。
+                        trigger.set("shuoyeWaterHeal", true);
                         trigger.cancel();
                         player.line(target, "shuoye_water");
                         if (target.isIn() && target.isDamaged()) {

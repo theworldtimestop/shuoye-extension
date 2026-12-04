@@ -63,5 +63,16 @@ const dynamicTranslates = {
         } catch (e) {}
         return text;
     },
+    // 【孙寒华】妙剑 / 莲华：原文一字不改，只在前面标出当前等级
+    shuoye_miaojian(player, skill) {
+        const level = lib.shuoyeSh ? lib.shuoyeSh.getLevel(player, "shuoye_miaojian") : 1;
+        const name = lib.shuoyeSh ? lib.shuoyeSh.levelName(level) : "一级";
+        return `<span class='bluetext'>当前${name}</span><br>${lib.translate[skill + "_info"] || ""}`;
+    },
+    shuoye_lianhua(player, skill) {
+        const level = lib.shuoyeSh ? lib.shuoyeSh.getLevel(player, "shuoye_lianhua") : 1;
+        const name = lib.shuoyeSh ? lib.shuoyeSh.levelName(level) : "一级";
+        return `<span class='bluetext'>当前${name}</span><br>${lib.translate[skill + "_info"] || ""}`;
+    },
 };
 export default dynamicTranslates;

@@ -169,5 +169,26 @@ const voices = {
 	"#ext:朔夜/audio/die/shuoye_shenguojia1:die": "未及引动天能，竟已要坠入轮回……",
 // 【雷伊】技能台词（原版技能页与千幻聆音均读此表；键名 = #ext:包/audio/skill/<技能ID><序号>）
 "#ext:朔夜/audio/skill/shuoye_tianmingshan1": "黑暗笼罩万物，我将是黑暗中最后的那道曙光——以雷霆击碎黑暗！",
+// 【孙寒华】冲虚 / 妙剑 / 莲华（原版技能台词页与千幻聆音技能页均读此表；键名 = #ext:包/audio/skill/<文件名>）
+// 妙剑/莲华各有 6 个语音文件（audio: 6，触发时随机抽一句），全部登记了台词文字：
+// 1~2 句为手杀原版台词，3~6 句为心宇同一的标注台词（文件名里的文字）。
+"#ext:朔夜/audio/skill/shuoye_chongxu1": "节节荣荣，愿气长生，太玄三台，常覆我形。",
+"#ext:朔夜/audio/skill/shuoye_chongxu2": "气为神母，神为气子。神气若俱，长生不死。",
+"#ext:朔夜/audio/skill/shuoye_miaojian1": "有形则斩邪，无形则斩妄。",
+"#ext:朔夜/audio/skill/shuoye_miaojian2": "剑出山河裂，妖氛一剑收。",
+"#ext:朔夜/audio/skill/shuoye_miaojian3": "神锋所指，万魔俱灭",
+"#ext:朔夜/audio/skill/shuoye_miaojian4": "飞剑出鞘，涤荡群妖",
+"#ext:朔夜/audio/skill/shuoye_miaojian5": "以天地正气，闻雷动九霄",
+"#ext:朔夜/audio/skill/shuoye_miaojian6": "丹心照日月，剑气冲牛斗",
+"#ext:朔夜/audio/skill/shuoye_lianhua1": "六甲九章，天圆地方，四时五行，日月为光。",
+"#ext:朔夜/audio/skill/shuoye_lianhua2": "赫赫阳阳，日出东方，吾今祝咒，扫尽不祥。",
+"#ext:朔夜/audio/skill/shuoye_lianhua3": "智慧明净心神定，三魂七魄永安康",
+"#ext:朔夜/audio/skill/shuoye_lianhua4": "贪狼巨门守形骸，禄存廉贞改死灾",
+"#ext:朔夜/audio/skill/shuoye_lianhua5": "逆吾者死，敢有冲当，黄老律令，急离远方。",
+"#ext:朔夜/audio/skill/shuoye_lianhua6": "百醅玄注，七液虚充，火铃交换，灭鬼除凶。",
+// 阵亡 / 胜利（千幻聆音的阵亡按钮读 #<武将>:die；胜利台词无名杀原生无键，这里只把文字登记好）
+"#shuoye_sunhanhua:die": "人生幻化古今同，谁肯将身觉梦中？",
+"#ext:朔夜/audio/die/shuoye_sunhanhua1:die": "人生幻化古今同，谁肯将身觉梦中？",
+"#shuoye_sunhanhua:victory": "神静丹田，身心永固，自然回颜驻色，变体成仙。",
 };
 export default voices;

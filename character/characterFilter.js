@@ -62,6 +62,8 @@ const quModeAllow = [
 	"shuoye_leiyi",
 	// 【两仪式】
 	"shuoye_liangyishi",
+	// 【孙寒华】彩蛋武将
+	"shuoye_sunhanhua",
 ];
 
 const characterFilters = {};

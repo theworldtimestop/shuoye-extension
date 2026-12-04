@@ -216,6 +216,8 @@ const VOICE_GAIN = 3;
 const SANLUN_VOICE_GAIN = 2;
 // 【赵云 / 诺兰 / 马克】技能台词、赵云阵亡语音的倍率（1 = 引擎原音量；2 = 比原先再响一倍）
 const ZHAOYUN_NUOLAN_MAKE_VOICE_GAIN = 2;
+// 【孙寒华】技能台词 / 卡牌台词 / 阵亡语音的倍率（1 = 引擎原音量；2 = 比原先再响一倍）
+const SUNHANHUA_VOICE_GAIN = 2;
 
 function audioBaseVolume() {
 	const setting = lib.config && lib.config.volumn_audio != null ? lib.config.volumn_audio : 8;
@@ -1953,8 +1955,9 @@ export function installLixinFx() {
 						playBoosted(url, null);
 						return;
 					}
-					// 【三轮霞】阴流 / 束缚 的台词：比引擎原音量再响一倍（增益 2），其它角色与音频仍走引擎原逻辑
-					if (/(?:^|\/)(?:skill|die)\//i.test(path) && /shuoye_(?:yinliu|shufu)1(?:\.mp3)?$/i.test(path)) {
+					// 【三轮霞】阴流 / 束缚 的台词、【孙寒华】骨骼出杀攻击音效：比引擎原音量再响一倍（增益 2），
+					// 其它角色与音频仍走引擎原逻辑
+					if (/(?:^|\/)(?:skill|die)\//i.test(path) && /shuoye_(?:(?:yinliu|shufu)1|sunhanhua_attack1)(?:\.mp3)?$/i.test(path)) {
 						if (_status.video && !options.video) {
 							return;
 						}
@@ -1978,6 +1981,32 @@ export function installLixinFx() {
 							sanlunParsed += ".mp3";
 						}
 						return playBoosted(/^https?:/i.test(sanlunParsed) ? sanlunParsed : lib.assetURL + sanlunParsed, null, SANLUN_VOICE_GAIN);
+					}
+					// 【孙寒华】技能台词 / 卡牌台词 / 阵亡语音：比引擎原音量再响一倍（增益 2）
+					if (/(?:^|\/)(?:skill|die)\//i.test(path) && /shuoye_(?:chongxu|miaojian|lianhua|sunhanhua)[\w]*(?:\.mp3)?$/i.test(path)) {
+						if (_status.video && !options.video) {
+							return;
+						}
+						if (lib.config && lib.config.background_speak === false) {
+							return;
+						}
+						// 绕过了引擎的 playAudio，录像的 addVideo 记录得自己补，否则回放里没这几句
+						if (options.addVideo !== false) {
+							try {
+								game.addVideo("playAudio", null, path);
+							} catch (e) {}
+						}
+						let shParsed = path;
+						if (shParsed.startsWith("ext:")) {
+							shParsed = shParsed.replace(/^ext:/, "extension/");
+						} else if (!/^https?:/i.test(shParsed)) {
+							shParsed = shParsed.startsWith("audio/") ? shParsed : "audio/" + shParsed;
+						}
+						// 增益通道自己拼 URL，没有后缀就按引擎默认补 .mp3，否则放不出声
+						if (!/\.(mp3|ogg|wav|m4a)$/i.test(shParsed)) {
+							shParsed += ".mp3";
+						}
+						return playBoosted(/^https?:/i.test(shParsed) ? shParsed : lib.assetURL + shParsed, null, SUNHANHUA_VOICE_GAIN);
 					}
 					// 【赵云 / 诺兰 / 马克】技能台词 + 赵云阵亡语音：比引擎原音量再响一倍（增益 2）
 					// 名单：龙魂/绝境/赤胆/青冈、征服（含使命失败）/维特鲁姆飞行·受到·姿态·肘击·抱摔·冲击·拜年·锁喉、die/shuoye_zhaoyun

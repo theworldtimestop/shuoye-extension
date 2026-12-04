@@ -1705,5 +1705,23 @@ shuoye_kuanggu: "狂骨",
     shuoye_moyan: "魔眼",
     shuoye_moyan_info: "你使用牌造成伤害后，若其手牌中有同花色牌，则其流失1点体力，然后你可以使用其中/你手牌中一张同花色牌。",
 //#noname-kit-end translate:shuoye_moyan
+//#noname-kit-begin translate:shuoye_sunhanhua
+    shuoye_sunhanhua: "孙寒华",
+//#noname-kit-end translate:shuoye_sunhanhua
+//#noname-kit-begin translate:shuoye_chongxu
+    shuoye_chongxu: "冲虚",
+    shuoye_chongxu_info: "你的回合开始时，可与一名其他角色互相视为使用一张不可响应的[水杀]。若均造成伤害/恢复体力，你升级妙剑/莲华，均升级则摸两张牌。否则受伤角色回复一点体力摸一张牌。",
+//#noname-kit-end translate:shuoye_chongxu
+//#noname-kit-begin translate:shuoye_miaojian
+    shuoye_miaojian: "妙剑",
+    shuoye_miaojian_info: "一级：你造成伤害时可弃置目标一张牌。<br>二级：你造成伤害时可摸一张牌，与其同时弃置任意张牌，此牌伤害+X。（双方弃置花色数差）<br>三级：你对其他角色使用伤害牌时可摸一张牌，弃置一个目标任意张牌（至多为你牌数），然后你弃置等量牌。此牌伤害+X。",
+//#noname-kit-end translate:shuoye_miaojian
+//#noname-kit-begin translate:shuoye_lianhua
+    shuoye_lianhua: "莲华",
+    shuoye_lianhua_info: "一级：你受到伤害时摸一张牌。<br>二级：你被伤害牌指定时来源选择一项①令你摸一张牌②弃置一张牌。<br>三级：你被牌指定时摸一张牌，然后来源可与你同时弃置一张牌。",
+//#noname-kit-end translate:shuoye_lianhua
+//#noname-kit-begin translate:shuoye_sunhanhua_kill
+    shuoye_sunhanhua_kill: "孙寒华击杀台词",
+//#noname-kit-end translate:shuoye_sunhanhua_kill
 };
 export default translates;

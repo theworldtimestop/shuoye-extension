@@ -11,6 +11,7 @@ import characterReplaces from "./characterReplace.js";
 import dynamicTranslates from "./dynamicTranslate.js";
 import voices from "./voices.js";
 import { characterSort, characterSortTranslate } from "./sort.js";
+import { installSpineAvatar } from "./spineAvatar.js";
 import { characters as epicCharacters, skills as epicSkills, translates as epicTranslates, titles as epicTitles } from "./epicThree.js";
 // 【维吉尔】并入本包（技能见 weijier_skill.js / weijier_equip.js，补丁与公共函数见 weijier_lib.js）
 import { characters as wjCharacters, cards as wjCards, skills as wjSkills, translates as wjTranslates, intros as wjIntros, titles as wjTitles } from "./weijier.js";
@@ -176,6 +177,12 @@ game.import("character", function () {
             if (!debugOn && idx >= 0) wjChar.skills.splice(idx, 1);
         }
     } catch (e) {}
+    // 【孙寒华】骨骼头像：spine 3.6 运行时挂在 player.node.avatar 上，失败自动回落静态立绘
+    try {
+        installSpineAvatar();
+    } catch (e) {
+        console.warn("[朔夜] 孙寒华骨骼初始化失败", e);
+    }
     return shuoye;
 });
 
