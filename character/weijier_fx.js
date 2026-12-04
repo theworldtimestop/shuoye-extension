@@ -1147,11 +1147,9 @@ function playJue(pidV, pidT) {
         const vr = Math.max(14, Math.min(vbox.w, vbox.h) / 2);
         // 铺满全场所需的半径：从维吉尔武将牌到最远屏幕角的距离
         const far = Math.max(Math.hypot(vx, vy), Math.hypot(vw - vx, vy), Math.hypot(vx, vh - vy), Math.hypot(vw - vx, vh - vy));
-        let R = Math.max(160, far * 1.03);
-        // 手机端把光环外径收回一点：原本直径 ≥ 2 倍屏幕，缩放动画每帧重栅格很贵，
-        // 收到 0.62 倍屏幕长边后元素面积小一个量级，肉眼看依旧铺满画面
-        const mobileLayer = Math.abs(stage.z - 1) > 0.01;
-        if (mobileLayer) R = Math.min(R, Math.max(vw, vh) * 0.62);
+        // 光环已经完全改成 canvas 绘制，画多大都只是多几个像素的描边，
+        // 所以手机端不再需要（也不能）把外径收小——必须真的扩到屏幕边缘最远的那个角
+        const R = Math.max(160, far * 1.03);
         const s0 = Math.max(0.01, Math.min(0.5, vr / R));
 
         const layer = document.createElement("div");
