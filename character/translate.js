@@ -1718,7 +1718,7 @@ shuoye_kuanggu: "狂骨",
 //#noname-kit-end translate:shuoye_miaojian
 //#noname-kit-begin translate:shuoye_lianhua
     shuoye_lianhua: "莲华",
-    shuoye_lianhua_info: "一级：你受到伤害时摸一张牌。<br>二级：你被伤害牌指定时来源选择一项①令你摸一张牌②弃置一张牌。<br>三级：你被牌指定时摸一张牌，然后来源可与你同时弃置一张牌。",
+    shuoye_lianhua_info: "一级：你受到伤害时摸一张牌。<br>二级：你被伤害牌指定时来源选择一项①令你摸一张牌②弃置一张牌。<br>三级：你被其他人牌指定时摸一张牌，然后来源可与你同时弃置一张牌。",
 //#noname-kit-end translate:shuoye_lianhua
 //#noname-kit-begin translate:shuoye_sunhanhua_kill
     shuoye_sunhanhua_kill: "孙寒华击杀台词",

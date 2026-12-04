@@ -16175,7 +16175,7 @@ shuoye_weituan: {
                 if (buffs.norestrict) parts.push("使用牌无任何限制");
                 if (buffs.dmgup) parts.push("造成伤害+" + buffs.dmgup);
                 if (buffs.dmgdown) parts.push("受到伤害-" + buffs.dmgdown);
-                if (buffs.losedraw) parts.push("非因使用失去牌时摸" + get.cnNumber(buffs.losedraw) + "张牌");
+                if (buffs.losedraw) parts.push("非因使用或打出失去牌时摸" + get.cnNumber(buffs.losedraw) + "张牌");
                 if (buffs.convdraw) parts.push("使用或打出转化牌时摸" + get.cnNumber(buffs.convdraw) + "张牌");
                 if (buffs.any2) parts.push("可将两张牌视为任意非装备牌使用或打出");
                 if (buffs.suit3) parts.push("造成伤害时获得目标" + get.cnNumber(buffs.suit3) + "张牌");
@@ -31688,7 +31688,8 @@ shuoye_shanxian: {
                 }
                 if (lose.length) await game.loseAsync({ lose_list: lose }).setContent("discardMultiple");
                 const num = Math.max(0, lib.shuoyeSh.suitCount(own) - lib.shuoyeSh.suitCount(other));
-                if (num > 0 && !trigger.cancelled) {
+                // 引擎的 cancel() 只写 _cancelled（gameEvent.js:627），两种标记都看
+                if (num > 0 && !trigger._cancelled && !trigger.cancelled) {
                     trigger.num += num;
                     game.log(player, "令", get.translation(trigger.card), "造成的伤害+" + num);
                 }
@@ -31761,8 +31762,13 @@ shuoye_shanxian: {
                 if (level < 2) return false;
                 if (!event.card || event.target !== player) return false;
                 const source = event.player;
-                if (!source || source === player || !source.isIn()) return false;
-                if (level === 2) return !!get.tag(event.card, "damage");
+                if (!source || !source.isIn()) return false;
+                if (level === 2) {
+                    // 二级：自己对自己使用伤害牌（火攻自己、决斗/杀自己等）也算「被伤害牌指定」
+                    return !!get.tag(event.card, "damage");
+                }
+                // 三级：只算其他角色的牌指定你（描述即「被其他人牌指定」）
+                if (source === player) return false;
                 return true;
             }
             return false;
@@ -31793,6 +31799,8 @@ shuoye_shanxian: {
                     const current = get.player();
                     const target = evt && evt.shuoyeShLianhua;
                     if (!target) return 1;
+                    // 自己指定自己（火攻自己等）时，摸一张牌总是更划算
+                    if (current === target) return 0;
                     return get.attitude(current, target) > 0 ? 0 : 1;
                 });
                 const control = await next.forResult();

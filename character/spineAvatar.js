@@ -21,6 +21,231 @@ const SPINE_ROOT = "extension/朔夜/spine";
 // 运行时完全自带：assets/spine/spine36.js（真 3.6 血统，读多皮肤骨骼不会错位）
 const RUNTIME_CANDIDATES = [SPINE_ROOT + "/spine36.js"];
 
+/* ---------------- 性能参数 ---------------- */
+// 统一 30 帧：原来跟着屏幕刷新率跑，手机 90/120Hz 会白跑 2~3 倍
+const RENDER_FPS = 30;
+// 头像之外的挂载（选将/大厅/详情页）数量上限，防止一次开一堆 GL 上下文
+const MAX_SURFACE_MOUNTS = 6;
+
+function isMobileLike() {
+	try {
+		if (get && get.is && typeof get.is.phoneLayout === "function" && get.is.phoneLayout()) return true;
+	} catch (e) {}
+	try {
+		if (typeof navigator !== "undefined" && /android|iphone|ipad|ipod|harmony|mobile/i.test(navigator.userAgent || "")) return true;
+	} catch (e) {}
+	return false;
+}
+const MOBILE_LIKE = isMobileLike();
+// canvas 像素倍率上限：手机 1.5、桌面 2（出框全屏再各降 0.5）
+const PIXEL_CAP = MOBILE_LIKE ? 1.5 : 2;
+
+// 所有活着的实例：页面切后台时统一停循环
+const LIVE_INSTANCES = new Set();
+// 素材缓存：同一个骨骼反复挂载（选将/详情/重进）不再重复下载、解码
+const TEXT_CACHE = new Map();
+const BINARY_CACHE = new Map();
+const IMAGE_CACHE = new Map();
+function cachedFetchText(url) {
+	if (!TEXT_CACHE.has(url)) {
+		TEXT_CACHE.set(
+			url,
+			fetchText(url).catch(e => {
+				TEXT_CACHE.delete(url);
+				throw e;
+			})
+		);
+	}
+	return TEXT_CACHE.get(url);
+}
+function cachedFetchBinary(url) {
+	if (!BINARY_CACHE.has(url)) {
+		BINARY_CACHE.set(
+			url,
+			fetchBinary(url).catch(e => {
+				BINARY_CACHE.delete(url);
+				throw e;
+			})
+		);
+	}
+	return BINARY_CACHE.get(url);
+}
+function cachedLoadImage(url) {
+	if (!IMAGE_CACHE.has(url)) {
+		IMAGE_CACHE.set(
+			url,
+			loadImage(url).catch(e => {
+				IMAGE_CACHE.delete(url);
+				throw e;
+			})
+		);
+	}
+	return IMAGE_CACHE.get(url);
+}
+
+/* ---------------- 共享渲染核心（照鸽府：1 个 GL 上下文 + 1 条 RAF + 离屏缓冲 blit） ---------------- */
+// 离屏缓冲尺寸上限
+const MAXBUF = 4096;
+// 离屏超采样倍率（先画大一点再缩回小画布，手机低一档）
+const RENDER_SS = MOBILE_LIKE ? 1.5 : 2;
+// url → GLTexture（同一个上下文内可跳实例共享贴图）
+const TEX_CACHE = new Map();
+// dir/name → { atlas, data }（骨架解析结果复用）
+const DATA_CACHE = new Map();
+const CORE = {
+	canvas: null,
+	gl: null,
+	S: null,
+	shader: null,
+	batcher: null,
+	renderer: null,
+	bufW: 0,
+	bufH: 0,
+	raf: 0,
+	lastDraw: 0,
+	live: new Set(),
+	gen: 0,
+};
+
+function ensureCore(sp) {
+	if (CORE.gl && CORE.S === sp) return CORE;
+	if (!sp.webgl || !sp.webgl.Shader || !sp.webgl.PolygonBatcher || !sp.webgl.SkeletonRenderer) {
+		throw new Error("运行时缺少 webgl 组件");
+	}
+	CORE.S = sp;
+	CORE.canvas = document.createElement("canvas");
+	CORE.canvas.width = 8;
+	CORE.canvas.height = 8;
+	// 共享上下文只建一次；手机默认关抗锯齿
+	const opts = [
+		{ alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false },
+		{ alpha: true, premultipliedAlpha: true },
+	];
+	let gl = null;
+	for (const o of opts) {
+		try {
+			gl = CORE.canvas.getContext("webgl", o) || CORE.canvas.getContext("experimental-webgl", o);
+			if (gl) break;
+		} catch (e) {}
+	}
+	if (!gl) {
+		try {
+			gl = CORE.canvas.getContext("experimental-webgl");
+		} catch (e) {}
+	}
+	if (!gl) throw new Error("WebGL 不可用");
+	CORE.gl = gl;
+	CORE.shader = new sp.webgl.Shader.newTwoColoredTextured(gl);
+	CORE.batcher = new sp.webgl.PolygonBatcher(gl);
+	CORE.renderer = new sp.webgl.SkeletonRenderer(gl);
+	CORE.renderer.premultipliedAlpha = false;
+	gl.enable(gl.BLEND);
+	gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+	gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+	gl.clearColor(0, 0, 0, 0);
+	CORE.bufW = 8;
+	CORE.bufH = 8;
+	CORE.gen += 1;
+	// 上下文丢失（切显卡/显存不足）：标记失效，实例下一帧会报错回落静态图，下次挂载自动重建
+	try {
+		CORE.canvas.addEventListener(
+			"webglcontextlost",
+			event => {
+				try {
+					event.preventDefault();
+				} catch (err) {}
+				CORE.gl = null;
+				CORE.gen += 1;
+			},
+			false
+		);
+	} catch (e) {}
+	// 上下文重建后旧纹理/解析结果全作废
+	TEX_CACHE.clear();
+	DATA_CACHE.clear();
+	return CORE;
+}
+
+function ensureBuf(w, h) {
+	if (CORE.bufW >= w && CORE.bufH >= h) return;
+	const nw = Math.min(MAXBUF, Math.max(CORE.bufW, Math.ceil(w / 64) * 64));
+	const nh = Math.min(MAXBUF, Math.max(CORE.bufH, Math.ceil(h / 64) * 64));
+	CORE.canvas.width = nw;
+	CORE.canvas.height = nh;
+	CORE.bufW = nw;
+	CORE.bufH = nh;
+	const gl = CORE.gl;
+	try {
+		gl.viewport(0, 0, nw, nh);
+		gl.enable(gl.BLEND);
+		gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+		gl.clearColor(0, 0, 0, 0);
+	} catch (e) {}
+}
+
+function coreTick(now) {
+	CORE.raf = requestAnimationFrame(coreTick);
+	if (now - CORE.lastDraw < 1000 / RENDER_FPS - 1.5) return;
+	CORE.lastDraw = now;
+	for (const inst of Array.from(CORE.live)) {
+		try {
+			inst.frame(now);
+		} catch (e) {
+			inst.stop();
+			if (inst.onError) inst.onError(e);
+		}
+	}
+	if (!CORE.live.size) stopCoreIfIdle();
+}
+
+function startCore() {
+	if (CORE.raf || !CORE.gl || !CORE.live.size) return;
+	CORE.lastDraw = 0;
+	CORE.raf = requestAnimationFrame(coreTick);
+}
+
+function stopCoreIfIdle() {
+	if (CORE.live.size || !CORE.raf) return;
+	cancelAnimationFrame(CORE.raf);
+	CORE.raf = 0;
+}
+
+/** 取（并缓存）一套骨架材质：atlas + 解析后的 SkeletonData，同骨骼多实例复用 */
+async function getMaterials(sp, cfg) {
+	const key = cfg.dir + "/" + cfg.name;
+	const hit = DATA_CACHE.get(key);
+	if (hit) return hit;
+	const base = lib.assetURL + cfg.dir;
+	const atlasText = await cachedFetchText(base + "/" + cfg.name + ".atlas");
+	const pages = atlasPages(atlasText);
+	if (!pages.length) throw new Error("atlas 里没解析到贴图页");
+	const images = {};
+	await Promise.all(
+		pages.map(page =>
+			cachedLoadImage(lib.assetURL + cfg.dir + "/" + page).then(img => {
+				images[page] = img;
+			})
+		)
+	);
+	const gl = CORE.gl;
+	const atlas = new sp.TextureAtlas(atlasText, arg => {
+		const page = typeof arg === "string" ? arg : (arg && arg.name) || "";
+		const url = lib.assetURL + cfg.dir + "/" + page;
+		let tex = TEX_CACHE.get(url);
+		if (!tex && images[page]) {
+			tex = new sp.webgl.GLTexture(gl, images[page]);
+			TEX_CACHE.set(url, tex);
+		}
+		return tex;
+	});
+	const bytes = await cachedFetchBinary(base + "/" + cfg.name + ".skel");
+	if (!bytes || !bytes.length) throw new Error("skel 为空");
+	const data = new sp.SkeletonBinary(new sp.AtlasAttachmentLoader(atlas)).readSkeletonData(bytes);
+	const made = { atlas, data };
+	DATA_CACHE.set(key, made);
+	return made;
+}
+
 /** 每个武将的骨骼参数 */
 const BONES = {
 	shuoye_sunhanhua: {
@@ -177,25 +402,23 @@ function atlasPages(text) {
 /* ---------------- 渲染实例 ---------------- */
 
 class BoneInstance {
-	constructor(sp, cfg, atlas, skeletonData, gl, canvas, bg) {
+	constructor(sp, cfg, materials, canvas, bg) {
 		this.sp = sp;
 		this.cfg = cfg;
-		this.gl = gl;
 		this.canvas = canvas;
+		// 头像本身是便宜的 2D canvas，每帧从共享离屏 buffer blit 回来
+		this.ctx2d = canvas.getContext("2d");
 		this.bg = null;
-		this.shader = new sp.webgl.Shader.newTwoColoredTextured(gl);
-		this.batcher = new sp.webgl.PolygonBatcher(gl);
-		this.renderer = new sp.webgl.SkeletonRenderer(gl);
-		this.renderer.premultipliedAlpha = false;
 		this.mvp = new sp.webgl.Matrix4();
-		this.atlas = atlas;
-		this.skeleton = new sp.Skeleton(skeletonData);
+		this.atlas = materials.atlas;
+		this.skeleton = new sp.Skeleton(materials.data);
+		this.gen = CORE.gen;
 		try {
 			if (cfg.skin) this.skeleton.setSkinByName(cfg.skin);
 		} catch (e) {}
 		this.skeleton.setToSetupPose();
 		this.skeleton.updateWorldTransform();
-		this.state = new sp.AnimationState(new sp.AnimationStateData(skeletonData));
+		this.state = new sp.AnimationState(new sp.AnimationStateData(materials.data));
 		this.state.addListener({
 			complete: () => {
 				if (this.onceDone) {
@@ -207,7 +430,17 @@ class BoneInstance {
 		});
 		this.raf = 0;
 		this.lastTime = 0;
+		this.lastDraw = 0;
 		this.disposed = false;
+		this.wantRun = false;
+		this.cssW = 0;
+		this.cssH = 0;
+		this.lastMeasure = 0;
+		this.pixelCap = PIXEL_CAP;
+		this.mbg = new sp.webgl.Matrix4(); // 背景层矩阵复用，避免每帧 new
+		// 不再每个实例一条 RAF：统一交给 coreTick（单条循环 + 30fps 限帧）
+		this._observeSize();
+		LIVE_INSTANCES.add(this);
 		this.fit = cfg.box || cfg.focus ? null : this._calcFit();
 		if (bg && bg.data) {
 			const bsk = new sp.Skeleton(bg.data);
@@ -254,60 +487,131 @@ class BoneInstance {
 		this.start();
 	}
 
-	start() {
-		if (this.raf || this.disposed) return;
-		this.lastTime = 0;
-		const tick = now => {
-			if (this.disposed) return;
-			this.raf = requestAnimationFrame(tick);
-			try {
-				this.frame(now);
-			} catch (e) {
-				this.stop();
-				if (this.onError) this.onError(e);
+	/**
+	 * 记录“实际显示尺寸”（含 #window 的 CSS 缩放）。
+	 * 它很贵（会强制同步布局），所以只在挂载/尺寸变化（ResizeObserver）和每秒一次的低频补量时调，
+	 * 不再像原来那样每帧都调。
+	 */
+	_measure() {
+		let w = 0,
+			h = 0;
+		try {
+			if (this.canvas.getBoundingClientRect) {
+				const r = this.canvas.getBoundingClientRect();
+				w = r.width;
+				h = r.height;
 			}
-		};
-		this.raf = requestAnimationFrame(tick);
+		} catch (e) {}
+		if ((!w || !h) && this.canvas.clientWidth) {
+			w = this.canvas.clientWidth;
+			h = this.canvas.clientHeight;
+		}
+		if (w && h) {
+			this.cssW = w;
+			this.cssH = h;
+		}
+	}
+
+	_observeSize() {
+		try {
+			if (typeof ResizeObserver !== "undefined" && !this._ro) {
+				this._ro = new ResizeObserver(() => this._measure());
+				this._ro.observe(this.canvas);
+				return;
+			}
+		} catch (e) {}
+		this._measure();
+	}
+
+	start() {
+		if (this.disposed) return;
+		this.wantRun = true;
+		this.lastTime = 0;
+		this._measure();
+		CORE.live.add(this);
+		startCore();
 	}
 
 	stop() {
-		if (this.raf) cancelAnimationFrame(this.raf);
-		this.raf = 0;
+		this.wantRun = false;
+		CORE.live.delete(this);
+		stopCoreIfIdle();
+	}
+
+	_cancel() {
+		CORE.live.delete(this);
+		stopCoreIfIdle();
+	}
+
+	/** 页面切到后台：只从渲染集合里摘掉，不改 wantRun，回前台自动继续 */
+	pauseForHidden() {
+		CORE.live.delete(this);
+		stopCoreIfIdle();
+	}
+
+	resumeIfWanted() {
+		if (this.wantRun && !this.disposed) {
+			CORE.live.add(this);
+			startCore();
+		}
 	}
 
 	frame(now) {
 		const sp = this.sp;
-		const gl = this.gl;
 		const canvas = this.canvas;
-		const dpr = Math.max(window.devicePixelRatio || 1, 1);
-		let rectW = 0,
-			rectH = 0;
-		try {
-			const r = canvas.getBoundingClientRect();
-			rectW = r.width;
-			rectH = r.height;
-		} catch (e) {}
-		const cw = Math.max(Math.round(rectW || canvas.clientWidth || 0), 8);
-		const ch = Math.max(Math.round(rectH || canvas.clientHeight || 0), 8);
-		if (canvas.width !== cw * dpr || canvas.height !== ch * dpr) {
-			canvas.width = cw * dpr;
-			canvas.height = ch * dpr;
+		// 共享上下文被重建（极罕见）：本实例材质已作废，报错让上层回落静态图
+		if (this.gen !== CORE.gen) {
+			this.stop();
+			if (this.onError) this.onError(new Error("共享 WebGL 上下文已重建，需要重新挂载"));
+			return;
 		}
+		// 像素倍率封顶：3 倍屏上少画 4 倍像素（全屏出框尤其明显）
+		const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), this.pixelCap || PIXEL_CAP);
+		// 尺寸低频补量（每秒最多一次，ResizeObserver 抓不到的纯 transform 缩放也能跟上）；
+		// 还没布局好就先不画（避免拿 8×8 误判首帧成功）
+		if (now - this.lastMeasure > 1000) {
+			this.lastMeasure = now;
+			this._measure();
+		}
+		if (!this.cssW || !this.cssH) return;
+		const cw = Math.max(Math.round(this.cssW), 8);
+		const ch = Math.max(Math.round(this.cssH), 8);
+		// 输出位图（便宜的 2D canvas，直接贴在头像上）
+		const pxw = Math.round(cw * dpr),
+			pxh = Math.round(ch * dpr);
+		if (canvas.width !== pxw || canvas.height !== pxh) {
+			canvas.width = pxw;
+			canvas.height = pxh;
+		}
+		// 共享离屏 buffer 里自己那块渲染区域（超采样，受 MAXBUF 限制）。
+		// 大画布（出框全屏、选将大预览）不做超采样：本来就是放大显示，再超采样只是白烧
+		const big = cw * ch > 360 * 360;
+		const ss = big ? dpr : Math.max(dpr, RENDER_SS);
+		let rw = Math.max(8, Math.round(cw * ss));
+		let rh = Math.max(8, Math.round(ch * ss));
+		const fitK = Math.min(1, MAXBUF / rw, MAXBUF / rh);
+		rw = Math.max(2, Math.round(rw * fitK));
+		rh = Math.max(2, Math.round(rh * fitK));
+		ensureBuf(rw, rh);
 		let dt = this.lastTime ? (now - this.lastTime) / 1000 : 0;
 		this.lastTime = now;
 		if (dt > 0.1) dt = 0.1;
 
-		gl.viewport(0, 0, canvas.width, canvas.height);
-		gl.clearColor(0, 0, 0, 0);
+		const gl = CORE.gl;
+		// 只清自己这块区域（scissor），渲染完再 blit 回自己的 2D canvas
+		gl.viewport(0, CORE.bufH - rh, rw, rh);
+		gl.enable(gl.SCISSOR_TEST);
+		gl.scissor(0, CORE.bufH - rh, rw, rh);
 		gl.clear(gl.COLOR_BUFFER_BIT);
+		gl.disable(gl.SCISSOR_TEST);
 
 		this.state.update(dt);
 		this.state.apply(this.skeleton);
 		this.skeleton.opacity = 1;
 		this.skeleton.updateWorldTransform();
 
-		const W = canvas.width;
-		const H = canvas.height;
+		const W = rw;
+		const H = rh;
 		const cfg = this.cfg;
 		const box = cfg.box;
 		let scale, camX, camY;
@@ -336,7 +640,7 @@ class BoneInstance {
 				this.bg.skeleton.updateWorldTransform();
 				const bgCfg = this.cfg.bg || {};
 				const bf = this.bg.fit;
-				const mbg = new sp.webgl.Matrix4();
+				const mbg = this.mbg;
 				mbg.ortho2d(0, 0, W, H);
 				const bbox =
 					bgCfg.box ||
@@ -359,12 +663,25 @@ class BoneInstance {
 			}
 		}
 		this._draw(this.mvp, this.skeleton);
+		// blit：离屏 buffer 里这块区域 → 自己的 2D canvas
+		const ctx2d = this.ctx2d;
+		if (ctx2d) {
+			try {
+				ctx2d.imageSmoothingEnabled = true;
+				try {
+					ctx2d.imageSmoothingQuality = "high";
+				} catch (e) {}
+				ctx2d.clearRect(0, 0, pxw, pxh);
+				ctx2d.drawImage(CORE.canvas, 0, 0, rw, rh, 0, 0, pxw, pxh);
+			} catch (e) {}
+		}
 		if (!this.drewAny) {
 			this.drewAny = true;
 			if (this.onFirstFrame) this.onFirstFrame();
 			const err = gl.getError();
 			console.log(
-				"[朔夜·骨骼] 首帧 canvas=" + canvas.width + "x" + canvas.height +
+				"[朔夜·骨骼] 首帧 输出=" + pxw + "x" + pxh +
+				" 渲染=" + rw + "x" + rh +
 				" client=" + canvas.clientWidth + "x" + canvas.clientHeight +
 				" scale=" + scale.toFixed(4) +
 				" drawOrder=" + ((this.skeleton && this.skeleton.drawOrder) || []).length +
@@ -376,20 +693,27 @@ class BoneInstance {
 
 	_draw(mvp, skeleton) {
 		const sp = this.sp;
-		this.shader.bind();
-		this.shader.setUniformi(sp.webgl.Shader.SAMPLER, 0);
-		this.shader.setUniform4x4f(sp.webgl.Shader.MVP_MATRIX, mvp.values);
-		this.batcher.begin(this.shader);
-		this.renderer.draw(this.batcher, skeleton);
-		this.batcher.end();
+		const shader = CORE.shader;
+		shader.bind();
+		shader.setUniformi(sp.webgl.Shader.SAMPLER, 0);
+		shader.setUniform4x4f(sp.webgl.Shader.MVP_MATRIX, mvp.values);
+		CORE.batcher.begin(shader);
+		CORE.renderer.draw(CORE.batcher, skeleton);
+		CORE.batcher.end();
 	}
 
 	dispose() {
 		this.disposed = true;
-		this.stop();
+		this.wantRun = false;
+		this._cancel();
+		LIVE_INSTANCES.delete(this);
 		try {
-			const ext = this.gl && this.gl.getExtension && this.gl.getExtension("WEBGL_lose_context");
-			if (ext) ext.loseContext();
+			if (this._ro) this._ro.disconnect();
+		} catch (e) {}
+		this._ro = null;
+		// 注意：上下文是共享的，绝对不能在这里 loseContext，否则所有头像一起死
+		try {
+			if (this.ctx2d) this.ctx2d.clearRect(0, 0, this.canvas.width, this.canvas.height);
 		} catch (e) {}
 		this.skeleton = null;
 		this.atlas = null;
@@ -398,88 +722,26 @@ class BoneInstance {
 
 /* ---------------- 创建实例 ---------------- */
 
-async function createInstance(cfg, canvas) {
+async function createInstance(cfg, canvas, options) {
 	let step = "运行时";
 	try {
 		const sp = await loadRuntime();
-		step = "WebGL";
-		// 与鸽府一致：多组参数逐层回退，取到能用为止
-		let gl = null;
-		const opts = [
-			{ alpha: true, premultipliedAlpha: true, antialias: true, depth: false, stencil: false },
-			{ alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false },
-			{ alpha: true, premultipliedAlpha: true },
-		];
-		for (const o of opts) {
-			try {
-				gl = canvas.getContext("webgl", o);
-				if (gl) break;
-			} catch (e) {}
-		}
-		if (!gl) {
-			try {
-				gl = canvas.getContext("experimental-webgl");
-			} catch (e) {}
-		}
-		if (!gl) throw new Error("WebGL 不可用");
-		// 鸽府 applyGLState：混合模式 / 预乘 / 清屏色
-		gl.enable(gl.BLEND);
-		gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-		gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-		gl.clearColor(0, 0, 0, 0);
-		if (!sp.webgl || !sp.webgl.Shader || !sp.webgl.PolygonBatcher || !sp.webgl.SkeletonRenderer) throw new Error("运行时缺少 webgl 组件");
-		const base = lib.assetURL + cfg.dir;
-		step = "读 atlas";
-		const atlasText = await fetchText(base + "/" + cfg.name + ".atlas");
-		const pages = atlasPages(atlasText);
-		if (!pages.length) throw new Error("atlas 里没解析到贴图页");
-		step = "读贴图(" + pages.length + " 页)";
-		const images = {};
-		await Promise.all(
-			pages.map(page =>
-				loadImage(lib.assetURL + cfg.dir + "/" + page).then(img => {
-					images[page] = img;
-				})
-			)
-		);
-		step = "建图集";
-		const textures = {};
-		const atlas = new sp.TextureAtlas(atlasText, arg => {
-			const key = typeof arg === "string" ? arg : (arg && arg.name) || "";
-			if (!textures[key] && images[key]) textures[key] = new sp.webgl.GLTexture(gl, images[key]);
-			return textures[key];
-		});
-		step = "读 skel";
-		const skel = await fetchBinary(base + "/" + cfg.name + ".skel");
-		if (!skel || !skel.length) throw new Error("skel 为空");
-		step = "解析骨骼";
-		const skeletonData = new sp.SkeletonBinary(new sp.AtlasAttachmentLoader(atlas)).readSkeletonData(skel);
+		step = "渲染核心";
+		// 全局只有一个 GL 上下文（照鸽府）：头像/副将/选将/出框全部共用这一个
+		ensureCore(sp);
+		step = "读素材";
+		const materials = await getMaterials(sp, cfg);
 		// 背景层（同名目录下的另一份骨骼，比如 BeiJing）
 		let bg = null;
 		if (cfg.bg && cfg.bg.name) {
 			step = "背景素材";
-			const bgText = await fetchText(base + "/" + cfg.bg.name + ".atlas");
-			const bgPages = atlasPages(bgText);
-			const bgImages = {};
-			await Promise.all(
-				bgPages.map(page =>
-					loadImage(lib.assetURL + cfg.dir + "/" + page).then(img => {
-						bgImages[page] = img;
-					})
-				)
-			);
-			const bgTex = {};
-			const bgAtlas = new sp.TextureAtlas(bgText, arg => {
-				const key = typeof arg === "string" ? arg : (arg && arg.name) || "";
-				if (!bgTex[key] && bgImages[key]) bgTex[key] = new sp.webgl.GLTexture(gl, bgImages[key]);
-				return bgTex[key];
-			});
-			const bgSkel = await fetchBinary(base + "/" + cfg.bg.name + ".skel");
-			const bgData = new sp.SkeletonBinary(new sp.AtlasAttachmentLoader(bgAtlas)).readSkeletonData(bgSkel);
-			bg = { data: bgData, atlas: bgAtlas };
+			const bgMaterials = await getMaterials(sp, Object.assign({}, cfg, { name: cfg.bg.name }));
+			bg = { data: bgMaterials.data, atlas: bgMaterials.atlas };
 		}
 		step = "建实例";
-		return new BoneInstance(sp, cfg, atlas, skeletonData, gl, canvas, bg);
+		const inst = new BoneInstance(sp, cfg, materials, canvas, bg);
+		inst.pixelCap = (options && options.pixelCap) || PIXEL_CAP;
+		return inst;
 	} catch (e) {
 		throw new Error("[" + step + "] " + (e && e.message ? e.message : e));
 	}
@@ -621,6 +883,8 @@ function mount2(player) {
 
 function mountHost(host, cfg) {
 	if (!host || mounted.has(host)) return null;
+	// 头像之外的挂载（选将/大厅/详情页）设上限，避免一次开好几个 GL 上下文
+	if (mounted.size >= MAX_SURFACE_MOUNTS) return null;
 	const box = document.createElement("div");
 	box.className = CLS_BOX;
 	box.style.cssText =
@@ -727,6 +991,8 @@ function pruneMounts() {
 let fullBox = null;
 let fullInst = null;
 let fullBusy = false;
+// 每次攻击一个编号：上一次的「4 秒兜底」不会误停下一次的动画
+let fullPlayId = 0;
 
 async function playAttack(player) {
 	const id = targetId(player);
@@ -755,7 +1021,9 @@ async function playAttack(player) {
 					offsetX: atk.offsetX || 0,
 					offsetY: atk.offsetY || 0,
 				}),
-				cv
+				cv,
+				// 全屏画布像素再降半档，手机上一帧少画一半以上
+				{ pixelCap: Math.max(1, PIXEL_CAP - 0.5) }
 			);
 			fullInst.canvas.style.visibility = "hidden";
 		}
@@ -765,21 +1033,24 @@ async function playAttack(player) {
 		try {
 			game.playAudio(lib.shuoyeSh && lib.shuoyeSh.attackAudio ? lib.shuoyeSh.attackAudio : "ext:朔夜/audio/skill/shuoye_sunhanhua_attack1.mp3");
 		} catch (e) {}
-		fullInst.play(cfg.attack, false, () => {
-			if (fullInst) fullInst.canvas.style.visibility = "hidden";
+		const playId = ++fullPlayId;
+		// 播完立刻停循环：全屏 canvas 一直重绘是手机上最伤的一条
+		const finish = () => {
+			if (playId !== fullPlayId || !fullInst) return;
+			fullInst.canvas.style.visibility = "hidden";
+			fullInst.stop();
 			fullBusy = false;
-		});
+		};
+		fullInst.play(cfg.attack, false, finish);
 		// 兜底：动作播完但没触发 complete 时也放行
-		setTimeout(() => {
-			if (fullInst) fullInst.canvas.style.visibility = "hidden";
-			fullBusy = false;
-		}, 4000);
+		setTimeout(finish, 4000);
 	} catch (e) {
 		warnOnce("出框动画失败", e);
 		fullBusy = false;
 		if (fullBox) {
 			try {
-				document.body.removeChild(fullBox);
+				// 容器挂在 ui.window 上（手机端），不能写死 body，否则移除失败、GL 上下文会残留
+				if (fullBox.parentNode) fullBox.parentNode.removeChild(fullBox);
 			} catch (err) {}
 			fullBox = null;
 			fullInst = null;
@@ -1088,14 +1359,30 @@ export function installSpineAvatar() {
 			game.on("gameStart", () => setTimeout(refreshAll, 300));
 		} catch (e) {}
 	}
-	// 兜底轮询：换皮 / 复活 / 重新初始化后补挂
+	// 页面切到后台就停掉所有骨骼循环，回前台自动恢复（省电，避免后台白烧）
+	try {
+		if (typeof document !== "undefined" && document.addEventListener && !document.__shuoyeBoneVis) {
+			document.__shuoyeBoneVis = true;
+			document.addEventListener("visibilitychange", () => {
+				const hidden = !!document.hidden;
+				for (const inst of LIVE_INSTANCES) {
+					try {
+						if (hidden) inst.pauseForHidden();
+						else inst.resumeIfWanted();
+					} catch (e) {}
+				}
+			});
+		}
+	} catch (e) {}
+	// 兜底轮询：换皮 / 复活 / 重新初始化后补挂。
+	// 全文档属性扫描很贵，降到每 4 个 tick（约 2.4s）扫一次；pruneMounts 每 2 个 tick 一次
 	let ticks = 0;
 	const timer = setInterval(() => {
 		ticks++;
 		try {
-			pruneMounts();
+			if (ticks % 2 === 0) pruneMounts();
 			if (ticks <= 60) refreshAll();
-			scanSurfaces();
+			if (ticks % 4 === 0) scanSurfaces();
 		} catch (e) {}
 	}, 600);
 }
