@@ -365,7 +365,7 @@ const translates = {
     //#noname-kit-end translate:shuoye_wj_bw_handi
     //#noname-kit-begin translate:shuoye_wj_my_xuanren
     shuoye_wj_my_xuanren: wjName("旋刃", "shuoye_wj_my_xuanren"),
-    shuoye_wj_my_xuanren_info: "你造成伤害时令其非你的邻位受到一点伤害。",
+    shuoye_wj_my_xuanren_info: "你非因此法造成伤害时，令其非你的邻位受到一点伤害。",
     //#noname-kit-end translate:shuoye_wj_my_xuanren
     //#noname-kit-begin translate:shuoye_wj_my_baiwan
     shuoye_wj_my_baiwan: wjName("百万戳击", "shuoye_wj_my_baiwan"),

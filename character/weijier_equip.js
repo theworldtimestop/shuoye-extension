@@ -720,6 +720,10 @@ const equipSkills = {
         popup: false,
         trigger: { source: "damageEnd" },
         filter(event, player) {
+            // 「非因此法」：旋刃自己这次结算里产生的伤害（含它引发的后续连锁）不再触发旋刃。
+            // 否则那 1 点绝毁伤害的来源也是你，会一路自我触发。
+            // 标记挂在 lib.shuoyeWj 上（本地临时深度，各端按同一事件序列各自置位/复位，不需要广播）。
+            if (lib.shuoyeWj && lib.shuoyeWj._xuanrenDepth > 0) return false;
             const target = event.player;
             if (!target || event.num <= 0) return false;
             return [target.previous, target.next].some((current) => current && current !== player && current !== target && current.isAlive());
@@ -733,7 +737,19 @@ const equipSkills = {
             if (!list.length) return;
             const victim = list.randomGet();
             player.line(victim, "fire");
-            await lib.shuoyeWj.juehui(victim, 1, player);
+            const W = lib.shuoyeWj;
+            if (W && typeof W.juehui == "function") {
+                // 整个绝毁伤害的结算（含其触发的后续事件）期间都算“因此法”，期间不再触发旋刃
+                W._xuanrenDepth = (W._xuanrenDepth || 0) + 1;
+                try {
+                    await W.juehui(victim, 1, player);
+                } finally {
+                    W._xuanrenDepth = (W._xuanrenDepth || 1) - 1;
+                    if (W._xuanrenDepth <= 0) delete W._xuanrenDepth;
+                }
+            } else {
+                await victim.damage(1, player);
+            }
             game.log(player, "发动了", "#g【旋刃】", "，令", victim, "受到一点伤害");
         },
     },
