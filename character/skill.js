@@ -3545,11 +3545,12 @@ lib.shuoyeSh = {
     // 水属性【杀】= 带“水”属性的【杀】，做法与【浩露】的水杀一致：用 game.createCard 造一张带 vanish 的牌去使用。
     // 必须是实体牌：引擎的「丢牌动画」靠 event.cards / lose_map.noowner，虚拟牌 cards 为空就什么都不显示（这就是之前“水杀不见了”的原因）。
     // vanish 表示用完即消失、不污染牌堆；不计次数、不消耗手牌；指定目标不可响应。
+    // 花色固定为 none（无色，不会被【仁王盾】「黑色【杀】无效」抵掉，联机两端也不会各造出不同花色）；
+    // 点数固定为 0（Card.init 本来就把 number 强制成 0）——这意味着会被太空伊什塔尔【原初】
+    // 当成点数 0 的牌记录并无效，这是经用户确认后保留的行为，不要改成虚拟牌。
     // 返回 "damage" / "recover" / "none"（按结算结果判定；被规则技改成「回复体力」也算 recover）
     async useWaterSha(from, to) {
         if (!from || !to || !from.isIn() || !to.isIn()) return "none";
-        // 无色无点数：避免随机花色让同一张水杀被【仁王盾】等「黑色【杀】无效」随机抵掉，
-        // 也避免联机两端各造出不同花色的牌（get.color 对 suit "none" 会走 lib.color.none）。
         const card = game.createCard("sha", "none", 0, "shuoye_water");
         const hp = to.hp;
         let start = 0;
@@ -4179,7 +4180,7 @@ const skills = {
                 if (!target || !target.isIn()) {
                     return;
                 }
-                // 【水杀】= 带“水”属性的【杀】（牌名仍是 sha），无色无点数，createCard 带 vanish 不污染牌堆
+                // 【水杀】= 带“水”属性的【杀】（牌名仍是 sha），无色、点数 0，createCard 带 vanish 不污染牌堆
                 const card = game.createCard("sha", "none", 0, "shuoye_water");
                 await player.useCard(card, [target], false);
             }
@@ -11838,6 +11839,11 @@ shuoye_weituan: {
                 return str;
             },
         },
+        onremove: function (player, skill) {
+            // 失去【双生】时清掉 addAdditionalSkill 挂上的阳/阴子技能，
+            // 否则技能被移除后「回复摸牌 / 造成伤害摸牌」还会继续触发。
+            player.removeAdditionalSkill(skill);
+        },
         enable: "phaseUse",
         usable: 1,
         content: function () {
@@ -11847,17 +11853,18 @@ shuoye_weituan: {
             player.changeZhuanhuanji('shuoye_shuangsheng');
             player.markSkill('shuoye_shuangsheng');
             'step 1'
-            if (player.storage[event.name] == true) game.playAudio('../extension', '朔夜', 'audio/shuoye_shuangsheng_changeZhuanhuanji_false.mp3');
-            else game.playAudio('../extension', '朔夜', 'audio/shuoye_shuangsheng_changeZhuanhuanji_true.mp3');
+            if (player.storage[event.name] == true) game.playAudio('ext:朔夜/audio/shuoye_shuangsheng_changeZhuanhuanji_false.mp3');
+            else game.playAudio('ext:朔夜/audio/shuoye_shuangsheng_changeZhuanhuanji_true.mp3');
             var drawn = player.getCards('h').filter(card => !event.shuangshengBefore.includes(card));
             if (drawn.length) {
                 player.storage[event.name + '_Skill'] = get.suit(drawn[0]);
                 player.markSkill(event.name + '_Skill');
             }
             var storage = player.storage[event.name];
-            // 联机同步：changeZhuanhuanji 只广播标记动画，客机本地的 storage 不会跟着变。
-            // 【阳】的「视为使用桃」在客机上要靠 viewAsFilter/filterCard 读 _Skill 才会出现，
-            // 所以这里把转换状态和当前花色显式广播一次。
+            // 联机同步：技能内容在每个客户端上各执行一遍，changeZhuanhuanji 翻的 storage 本应一致；
+            // 这里再用只依赖参数（playerid / 布尔 / 花色字符串）的函数广播一次，兜住客机 storage 与主机不一致的情况
+            // （【阳】的「视为使用桃」在客机上要靠 viewAsFilter/filterCard 读 _Skill 才会出现）。
+            // 广播的函数不能引用外层变量，否则在客机沙盒里会丢变量报错。
             try {
                 game.broadcastAll(
                     function (pid, state, suit) {
@@ -11904,8 +11911,8 @@ shuoye_weituan: {
                     var suit = player.storage.shuoye_shuangsheng_Skill;
                     return player.countCards('hes', { suit: suit }) > 0;
                 },
-                filterCard: function (card) {
-                    var player = _status.event.player;
+                filterCard: function (card, player) {
+                    player = player || _status.event.player;
                     var suit = player.storage.shuoye_shuangsheng_Skill;
                     return get.suit(card) == suit;
                 },
@@ -11914,7 +11921,15 @@ shuoye_weituan: {
                     name: "tao",
                     isCard: true,
                 },
-                prompt: "视为使用一张【桃】",
+                // 【桃】本身只能对自己使用，这里放开成「对他人或自己使用」：
+                // 目标限定为已受伤角色；濒死求桃时只能指定濒死者（与濒死流程原本的 filterTarget 一致）。
+                selectTarget: 1,
+                filterTarget: function (card, player, target) {
+                    var evt = _status.event;
+                    if (evt && evt.dying && target != evt.dying) return false;
+                    return target.isDamaged();
+                },
+                prompt: "视为对一名已受伤角色使用一张【桃】",
                 check: function (card) {
                     return 10 - get.value(card);
                 },
@@ -12048,16 +12063,23 @@ shuoye_weituan: {
                 filter: function (event, player) {
                     return player.storage.shuoye_shuangsheng && player.storage.shuoye_shuangsheng == true;
                 },
+                prompt: "是否发动【双生】摸一张牌？",
                 "prompt2": "当有角色回复1点体力后，你可以摸一张牌",
                 content: function () {
                     'step 0'
-                    event.count = trigger.num;
+                    event.count = typeof trigger.num == 'number' && trigger.num > 0 ? trigger.num : 1;
                     'step 1'
                     event.count--;
                     player.draw();
                     'step 2'
                     if (event.count > 0 && player.hasSkill('shuoye_shuangsheng')) {
                         player.chooseBool(get.prompt2('shuoye_shuangsheng')).set('frequentSkill', 'shuoye_shuangsheng');
+                    } else {
+                        // 没有剩余点数时必须在这里结束。step 内容里的 result 取的是本事件最后一个子事件的
+                        // result，而 player.draw() 的 draw 事件 result 恒为 { bool: true, cards }，
+                        // 一旦继续往下走到 result.bool 判断，它永远是 true → goto(1) 无限摸牌
+                        // （【阳】用转化桃回复 1 点体力就会触发）。
+                        event.finish();
                     }
                     'step 3'
                     if (result.bool) {
@@ -12073,10 +12095,11 @@ shuoye_weituan: {
                 },
                 filter: function (event, player) {
                     if (!player.storage.shuoye_shuangsheng || player.storage.shuoye_shuangsheng == true) return false;
-                    if (!player.storage.shuoye_shuangsheng_Skill) return;
+                    if (!player.storage.shuoye_shuangsheng_Skill) return false;
                     var suit = player.storage.shuoye_shuangsheng_Skill;
                     return event.card && get.suit(event.card) == suit;
                 },
+                prompt: "是否发动【双生】令此牌造成的伤害翻倍？",
                 "prompt2": function (event, player) {
                     return '你可以令' + get.translation(event.card) + '造成的伤害翻倍';
                 },
@@ -27713,6 +27736,9 @@ shuoye_shanxian: {
                 addCount: false,
                 noai: true,
                 shuoyeSilie: true,
+                // 不可响应：除目标不能闪外，连其他角色的【无懈可击】也一并封掉
+                // （引擎 _wuxie 读 useCard 事件自身的 nowuxie，card/standard.js:3956-3978）
+                nowuxie: true,
             });
             useNext.directHit = [target];
             await useNext;
@@ -27782,6 +27808,8 @@ shuoye_shanxian: {
                     addCount: false,
                     noai: true,
                     shuoyeSilie: true,
+                    // 额外结算同样不可响应（含无懈）
+                    nowuxie: true,
                 });
                 next.directHit = [target];
                 await next;

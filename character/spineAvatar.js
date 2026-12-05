@@ -1325,8 +1325,16 @@ export function installSpineAvatar() {
 		}
 		const useCard = proto.useCard;
 		if (typeof useCard === "function") {
-			proto.useCard = function (card, targets, ...rest) {
-				const r = useCard.call(this, card, targets, ...rest);
+			// 参数必须原样转发：引擎的 useCard 同时支持「位置参数」和「单个对象」两种写法
+			// （player.useCard({ card, targets, addCount, ... })，靠 arguments.length == 1 走 Object.assign）。
+			// 旧写法 function (card, targets, ...rest) 会把单对象调用变成 (对象, undefined)，
+			// 引擎按位置参数解析 → 牌和目标全丢，在 get.info(next.card).noai 处抛错，
+			// 留下一个没有 content 的 useCard 事件，父事件之后执行它就会报 this.content is not a function
+			// （崔格【维特鲁姆撕裂】「然后你对其使用一张牌」正是单对象调用）。
+			proto.useCard = function (...args) {
+				const r = useCard.apply(this, args);
+				// 真实牌以返回的事件为准：单对象写法里 args[0] 只是参数包（没有 name）
+				const card = r && r.card;
 				try {
 					if (targetId(this) && card && get.type2 && get.type2(card) === "trick") {
 						/* 锦囊不算攻击，交给下面的 damage 判定 */
