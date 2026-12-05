@@ -1710,7 +1710,8 @@ shuoye_kuanggu: "狂骨",
 //#noname-kit-end translate:shuoye_sunhanhua
 //#noname-kit-begin translate:shuoye_chongxu
     shuoye_chongxu: "冲虚",
-    shuoye_chongxu_info: "你的回合开始时，可与一名其他角色互相视为使用一张不可响应的[水杀]。若均造成伤害/恢复体力，你升级妙剑/莲华，均升级则摸两张牌。否则受伤角色回复一点体力摸一张牌。",
+    // 【水杀】用 get.poptip 做成可点词条（与【浩露】同一写法，rule 型词条不自带【】，保留 [] 外壳）
+    shuoye_chongxu_info: `你的回合开始时，可与一名其他角色互相视为使用一张不可响应的[${get.poptip("shuoye_water_sha")}]。若均造成伤害/恢复体力，你升级妙剑/莲华，均升级则摸两张牌。否则受伤角色回复一点体力摸一张牌。`,
 //#noname-kit-end translate:shuoye_chongxu
 //#noname-kit-begin translate:shuoye_miaojian
     shuoye_miaojian: "妙剑",
