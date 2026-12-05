@@ -32447,7 +32447,9 @@ shuoye_shanxian: {
         discard: false,
         lose: false,
         // 可夺取的技能：目标武将牌上的常规技能
-        // 排除：标记技 / 子技 / 隐藏与临时技 / 全局技 / 装备技 / 主公技 / 不可夺取(charlotte) / 不可失去(fixed) / 唯一(unique) / 消失(vanish)
+        // 排除：纯标记/纯记录技 / 子技 / 隐藏与临时技 / 全局技 / 装备技 / 主公技 / 不可夺取(charlotte) / 不可失去(fixed) / 唯一(unique) / 消失(vanish)
+        // 注意：带标记显示的正式技能（三轮、原初、神核…）属于有玩法内容的技能，照常可夺；
+        //      只有“除标记外没有任何玩法入口”的纯标记/纯记录技才排除。
         stealable(target) {
             if (!target || typeof target.getSkills != "function") {
                 return [];
@@ -32465,8 +32467,18 @@ shuoye_shanxian: {
                 if (info.charlotte || info.fixed || info.temp || info.unique || info.sub || info.vanish) {
                     return false;
                 }
-                if (info.mark || info.zhuSkill || info.equipSkill) {
+                if (info.zhuSkill || info.equipSkill) {
                     return false;
+                }
+                // 带标记的技能不能一律排除：【三轮】【原初】【神核】这类正式技能也带 mark。
+                // 只有纯标记/纯记录技（如 shuoye_ninglun_mark、shuoye_zonglan_record）才排除：
+                // 它们没有任何可触发/可主动/可修正/带子技/自带结算的内容。
+                // 判断只看技能对象自身，不引用外部变量，联机各端结果一致。
+                if (info.mark || info.marktext) {
+                    const playable = !!(info.trigger || info.enable || info.mod || info.group || info.subSkill || info.content || info.cost || info.chooseButton || info.viewAs);
+                    if (!playable) {
+                        return false;
+                    }
                 }
                 if (Array.isArray(lib.skill.global) && lib.skill.global.includes(skill)) {
                     return false;
@@ -32480,8 +32492,13 @@ shuoye_shanxian: {
             const base = String((target && (target.name1 || target.name)) || "unknown");
             const cloneId = "shuoye_zhihai_" + base.replace(/[^0-9A-Za-z_]/g, "_");
             const info = lib.character[base];
-            const name = (lib.translate[base] || "").toString() || get.rawName2(base) || base;
-            const ab = lib.translate[base + "_ab"];
+            // 召唤物显示名：原名 + “·咎骸”，避免和本体看串
+            // （夺自另一个召唤物时先剥掉旧后缀，不叠成“…·咎骸·咎骸”）
+            const rawName = ((lib.translate[base] || "").toString() || get.rawName2(base) || base).replace(/·咎骸$/, "");
+            const name = rawName + "·咎骸";
+            const baseAb = lib.translate[base + "_ab"];
+            // 有短名(_ab)的武将，战场上名牌显示的是短名，所以短名也得带后缀，否则名牌上看不到“咎骸”
+            const ab = baseAb ? String(baseAb).replace(/·咎骸$/, "") + "·咎骸" : "";
             // 立绘：优先用武将自带的 img；没有的话按引擎默认路径 image/character/<id>.jpg 拼，
             // 失败时 setBackground 会自己回落到默认剪影，不会报错
             const img = (info && info.img) || (base && base != "unknown" ? "image/character/" + base + ".jpg" : "");
@@ -32497,6 +32514,9 @@ shuoye_shanxian: {
                     lib.translate[id] = name2;
                     if (ab2) {
                         lib.translate[id + "_ab"] = ab2;
+                    } else {
+                        // 清掉可能残留的旧短名，保证名牌显示“原名·咎骸”
+                        delete lib.translate[id + "_ab"];
                     }
                     if (intro2 && lib.characterIntro && !lib.characterIntro[id]) {
                         lib.characterIntro[id] = intro2;
