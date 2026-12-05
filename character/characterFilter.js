@@ -64,6 +64,8 @@ const quModeAllow = [
 	"shuoye_liangyishi",
 	// 【孙寒华】彩蛋武将
 	"shuoye_sunhanhua",
+	// 【天循道】魂帝
+	"shuoye_tianxundao",
 ];
 
 const characterFilters = {};

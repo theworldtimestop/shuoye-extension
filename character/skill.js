@@ -3052,7 +3052,7 @@ lib.shuoyeChan.decorateAll = function (translate) {
 // 回调里只允许依赖全局 lib / game / ui / get / _status，禁止引用模块闭包变量。
 if (!lib.shuoyeSpChan) {
     lib.shuoyeSpChan = {
-        // 变身需要的防具张数
+        // 变身需要的装备张数
         need: 5,
         // 装备区里有没有那把复制的【青釭剑】
         hasJian(player) {
@@ -3266,7 +3266,27 @@ if (!lib.shuoyeSpChan) {
             if (!card) return false;
             return get.subtype(card) == "equip2";
         },
-        // 已累计获得的防具数（存在【抽丝】自己的 storage 上，标记的 intro 直接读它）
+        // 装备牌（武器/防具/坐骑/宝物）——【抽丝】的累计口径与可复制范围都用它
+        isEquip(card) {
+            if (!card) return false;
+            return get.type(card) == "equip";
+        },
+        // 开局【双剪】复制并装备的那张【青釭剑】：不计入【抽丝】的累计装备数
+        isStartCard(card) {
+            return !!(card && card.storage && card.storage.shuoye_sp_chanliuzi_start);
+        },
+        // 【抽丝】可复制的牌：目标装备区的实体装备牌；没有实体牌时退回「视为装备」的防具
+        copyableCards(target) {
+            try {
+                if (!target || typeof target.getCards != "function") return [];
+                const cards = target.getCards("e");
+                if (cards && cards.length) return cards;
+            } catch (e) {}
+            const armor = lib.shuoyeSpChan.armorInfo(target);
+            if (armor && armor.name) return [armor];
+            return [];
+        },
+        // 已累计获得的装备数（存在【抽丝】自己的 storage 上，标记的 intro 直接读它）
         getCount(player) {
             if (!player || !player.storage) return 0;
             return Number(player.storage.shuoye_sp_chanliuzi_chousi) || 0;
@@ -24603,6 +24623,8 @@ shuoye_weiyan_enter: {
         },
         ensureGlobal() {
             if (!lib.skill.global.includes("shuoye_sanlun_global")) game.addGlobalSkill("shuoye_sanlun_global");
+            // 技能侧适应：把「在技能内容里 chooseTarget 指定了她」也当成“技能指定你”
+            lib.skill.shuoye_sanlun.installChooseTargetHook();
         },
         getList(player) {
             if (!player || !player.storage) return [];
@@ -24727,13 +24749,28 @@ shuoye_weiyan_enter: {
         // 不会触发任何事件钩子，因此没法用 logSkillAfter 这类 trigger 接。
         // main/content.js 给 Player.prototype.logSkill 打了一层薄补丁转到这里：
         // 只在“技能目标里出现了持有【三轮】且尚未适应的角色”时排一个询问事件。
+        // 场上是否有人持有【三轮】（chooseTarget 钩子的快速开关，避免每局每张选人都加钩子）
+        hasWatcher() {
+            try {
+                const list = game.players.concat(game.dead || []);
+                for (let i = 0; i < list.length; i++) {
+                    const p = list[i];
+                    if (p && typeof p.hasSkill === "function" && p.hasSkill("shuoye_sanlun")) return true;
+                }
+            } catch (e) {}
+            return false;
+        },
         queueSkillAsk(user, name, targets) {
             if (!user || !name || typeof name !== "string") return;
-            if (name.indexOf("shuoye_") === 0) return;
+            // 主机权威：客机上不推询问（否则会多弹一次，addAdapt 的 broadcastAll 在客机上也是 no-op → 状态会各算各的）
+            if (game.online) return;
             if (!lib.skill || !lib.skill[name]) return;
             const info = lib.skill[name];
-            // 装备技 / 子技能的日志不是“武将技能指定你”，不当作可适应对象
-            if (info.equipSkill || info.sub) return;
+            // 技能侧适应（S1）：只排除内部/状态技，不再按包名前缀过滤。
+            // 否则本包技能（如【宁论】）永远进不了“技能”适应。
+            if (info.charlotte || info.silent || info.mark || info.sub || info.equipSkill || info.temp) return;
+            // 技能侧适应（S2）：logSkill 没带目标时，按 info.logTarget 从 createTrigger 事件反推
+            if (!targets) targets = lib.skill.shuoye_sanlun.getLogTargets(info);
             // 该技能是否真的是某人拥有的技能（排除卡牌/装备派生技能）
             if (typeof user.getSkills === "function" && !user.getSkills(false, false, false).includes(name)) return;
             // 主动技的询问交给 useSkillAfter（避免同一次发动弹两次）
@@ -24758,7 +24795,14 @@ shuoye_weiyan_enter: {
                 if (lib.skill.shuoye_sanlun.hasAdapted(target, key)) continue;
                 if (lib.skill.shuoye_sanlun.getList(target).length >= lib.skill.shuoye_sanlun.limit) continue;
                 const queue = (lib.skill.shuoye_sanlun._pendingAsk = lib.skill.shuoye_sanlun._pendingAsk || {});
-                const flag = target.playerid + "|" + name;
+                // 去重按“本回合 + 该玩家 + 该技能”：chooseTarget 与 logSkill 两条路都会进这里，
+                // 同一次发动不能问两次；换回合再清空，确保最多保留一回合的记录。
+                const epoch = Number(game.phaseNumber) || 0;
+                if (queue._epoch !== epoch) {
+                    for (const oldKey in queue) delete queue[oldKey];
+                    queue._epoch = epoch;
+                }
+                const flag = target.playerid + "|" + name + "|" + epoch;
                 if (queue[flag]) continue;
                 const host = lib.skill.shuoye_sanlun.findAskHost();
                 if (!host) continue;
@@ -24766,9 +24810,8 @@ shuoye_weiyan_enter: {
                 try {
                     host.insertAfter(
                         async function (event, trigger, player) {
-                            try {
-                                delete lib.skill.shuoye_sanlun._pendingAsk[event.shuoyeAskFlag];
-                            } catch (e) {}
+                            // 去重标记故意留着：本回合内同一个技能只问一次（chooseTarget 与 logSkill 两条路都会进这里），
+                            // 换回合时 queueSkillAsk 里的 epoch 会整体清空。
                             if (!player || typeof player.isIn !== "function") return;
                             if (!player.isIn() || !player.hasSkill("shuoye_sanlun")) return;
                             await lib.skill.shuoye_sanlun.askAdapt(player, [
@@ -24794,6 +24837,129 @@ shuoye_weiyan_enter: {
                 guard++;
             }
             return null;
+        },
+        // ===== 技能侧适应（S2）：logSkill 没带目标时的兜底 =====
+        // 引擎自动记日志时会把 info.logTarget（"player"/"source"/"target"/"targets"/函数）解析成目标，
+        // 但 logSkill 补丁只转发了 (name, targets)；这里在 logSkill 被调用的当下从 createTrigger 事件反推。
+        getLogTargets(info) {
+            try {
+                if (!info || !info.logTarget) return null;
+                const cur = _status.event;
+                const trigger = cur && cur._trigger;
+                if (!trigger) return null;
+                if (typeof info.logTarget === "function") {
+                    try {
+                        return info.logTarget(trigger, cur.player, cur.triggername);
+                    } catch (e) {
+                        return null;
+                    }
+                }
+                if (typeof info.logTarget === "string") {
+                    const value = trigger[info.logTarget];
+                    if (value) return value;
+                }
+                if (cur.result && cur.result.targets) return cur.result.targets;
+            } catch (e) {}
+            return null;
+        },
+        // ===== 技能侧适应（S4）：把「技能内容里 chooseTarget 指定了她」也算作“技能指定你” =====
+        // 只包一层 Player.prototype.chooseTarget、用 onresult 链取结果；不碰引擎 content，也不改别人的过滤器。
+        installChooseTargetHook() {
+            try {
+                // 主机权威：客机上不包 chooseTarget（客机上不要自己改选择结果/弹询问，否则会与主机不一致）
+                if (game.online) return;
+                const proto = lib.element && lib.element.Player && lib.element.Player.prototype;
+                if (!proto || typeof proto.chooseTarget !== "function" || proto.chooseTarget._shuoyeSanlunHooked) return;
+                const base = proto.chooseTarget;
+                const wrapped = function () {
+                    const evt = base.apply(this, arguments);
+                    try {
+                        // 场上没人持有【三轮】就不挂钩子，避免白加一层 onresult
+                        if (lib.skill.shuoye_sanlun.hasWatcher()) lib.skill.shuoye_sanlun.hookChooseTargetEvent(evt);
+                    } catch (e) {}
+                    return evt;
+                };
+                wrapped._shuoyeSanlunHooked = true;
+                proto.chooseTarget = wrapped;
+            } catch (e) {}
+        },
+        hookChooseTargetEvent(evt) {
+            if (!evt || typeof evt !== "object") return;
+            let impl = evt.onresult;
+            try {
+                // 用访问器链住 onresult：技能之后 .set("onresult", fn) 也不会把我们的检查顶掉
+                Object.defineProperty(evt, "onresult", {
+                    configurable: true,
+                    get() {
+                        const self = this;
+                        return function (result) {
+                            try {
+                                if (typeof impl === "function") impl.call(self, result);
+                            } catch (e) {}
+                            try {
+                                lib.skill.shuoye_sanlun.onChooseTargetResult(self, result);
+                            } catch (e) {}
+                        };
+                    },
+                    set(fn) {
+                        impl = fn;
+                    },
+                });
+            } catch (e) {}
+        },
+        // 这次 chooseTarget 属于哪个技能：从 chooseTarget 事件往上找“发动者真正拥有”的技能
+        getTargeterSkill(evt, user) {
+            if (!evt || !user) return null;
+            let cur = evt;
+            let guard = 0;
+            while (cur && guard < 8) {
+                const parent = typeof cur.getParent === "function" ? cur.getParent() : null;
+                if (!parent || parent === cur) break;
+                const name = parent.name;
+                const info = name ? lib.skill[name] : null;
+                if (info && typeof info === "object" && info.content && !lib.card[name]) {
+                    if (parent.player === user && typeof user.getSkills === "function" && user.getSkills(false, false, false).includes(name)) {
+                        // 内部/状态技不算“武将技能指定你”，继续往上找真正的那个技能
+                        if (!(info.charlotte || info.silent || info.mark || info.sub || info.temp)) return name;
+                    }
+                }
+                cur = parent;
+                guard++;
+            }
+            return null;
+        },
+        onChooseTargetResult(evt, result) {
+            try {
+                if (!evt || !result || !result.bool || !Array.isArray(result.targets) || !result.targets.length) return;
+                const user = evt.player;
+                if (!user) return;
+                const holders = result.targets.filter(function (target) {
+                    return target && target !== user && typeof target.hasSkill === "function" && target.hasSkill("shuoye_sanlun") && !(typeof target.isIn === "function" && !target.isIn());
+                });
+                if (!holders.length) return;
+                const name = lib.skill.shuoye_sanlun.getTargeterSkill(evt, user);
+                if (!name) return;
+                // 已适应：其指定你时整体取消（把她从目标里剔除；剔到空则整体取消）
+                const adapted = holders.filter(function (target) {
+                    return lib.skill.shuoye_sanlun.hasAdapted(target, "skill:" + name);
+                });
+                if (adapted.length) {
+                    result.targets = result.targets.filter(function (target) {
+                        return !adapted.includes(target);
+                    });
+                    if (!result.targets.length) result.bool = false;
+                    for (const target of adapted) {
+                        target.popup("适应");
+                        lib.skill.shuoye_sanlun.flashWheel(target);
+                        game.log(target, "适应了", "#g" + get.translation(name), "，其指定你无效果");
+                    }
+                }
+                // 未适应：走原有询问流程（自带去重与“插询问事件”）
+                const fresh = holders.filter(function (target) {
+                    return !adapted.includes(target);
+                });
+                if (fresh.length) lib.skill.shuoye_sanlun.queueSkillAsk(user, name, fresh);
+            } catch (e) {}
         },
         registerBan(player, skill) {
             game.broadcastAll(
@@ -30801,6 +30967,8 @@ shuoye_shanxian: {
         },
         async content(event, trigger, player) {
             const card = game.createCard2("shuoye_sp_chanliuzi_jian", "spade", 6);
+            // 开局自带的这张不算「累计获得过的装备」（【抽丝】计数会跳过它）
+            if (card && card.storage) card.storage.shuoye_sp_chanliuzi_start = true;
             if (typeof player.$gain2 == "function") player.$gain2(card, false);
             if (typeof game.delayx == "function") await game.delayx();
             await player.equip(card);
@@ -30810,15 +30978,15 @@ shuoye_shanxian: {
 //#noname-kit-end skill:shuoye_sp_chanliuzi_shuangjian
 //#noname-kit-begin skill:shuoye_sp_chanliuzi_chousi
     //【SP缠流子】抽丝：装备复制【青釭剑】时任意伤害牌都无视防具；
-    // 无视防具造成伤害→摸一张牌并复制其防具；累计5张防具→切换武将牌为【缠流子】。
+    // 造成伤害后摸一张牌并选择复制其一张装备；累计获得5张装备→切换武将牌为【缠流子】。
     shuoye_sp_chanliuzi_chousi: {
         group: ["shuoye_sp_chanliuzi_chousi_po", "shuoye_sp_chanliuzi_chousi_hit", "shuoye_sp_chanliuzi_chousi_count"],
         mark: true,
-        marktext: "防",
+        marktext: "装",
         intro: {
             content(storage) {
                 const num = Number(storage) || 0;
-                return "已累计获得防具：" + num + "/" + lib.shuoyeSpChan.need + "<br>达到" + lib.shuoyeSpChan.need + "张后切换武将牌为【缠流子】。";
+                return "已累计获得装备：" + num + "/" + lib.shuoyeSpChan.need + "<br>达到" + lib.shuoyeSpChan.need + "张后切换武将牌为【缠流子】。";
             },
             markcount(storage) {
                 return Number(storage) || 0;
@@ -30866,45 +31034,64 @@ shuoye_shanxian: {
     },
 //#noname-kit-end skill:shuoye_sp_chanliuzi_chousi_po
 //#noname-kit-begin skill:shuoye_sp_chanliuzi_chousi_hit
-    //【SP缠流子】抽丝：无视防具成功并造成伤害后，摸一张牌并复制其防具（复制牌进你的手牌）
-    // 「防具」包括：装备区的真实/虚拟防具牌，以及「视为装备」的防具（见 lib.shuoyeSpChan.armorInfo）
+    //【SP缠流子】抽丝：你造成伤害后，若该角色有装备，摸一张牌并选择复制其一张装备（复制牌进你的手牌）
+    // 复制的牌＝你从目标装备区选中的那张（同名同花色点数，原牌留在对方装备区）
+    // 目标装备区没有实体牌、但有「视为装备」的防具时，退回旧口径复制那张视为防具
     shuoye_sp_chanliuzi_chousi_hit: {
         charlotte: true,
         forced: true,
         logTarget: "player",
         trigger: { source: "damage" },
         filter(event, player) {
-            if (!event.player) return false;
-            if (!event.card) return false;
-            if (get.tag(event.card, "damage") <= 0) return false;
-            // 目标必须真的（或视为）装备着防具，才有「无视防具」与「复制其防具」可言
-            if (!lib.shuoyeSpChan.armorInfo(event.player)) return false;
-            return lib.shuoyeSpChan.armorIgnored(player, event.player, event.card);
+            if (!event.player || event.player == player) return false;
+            if (!(Number(event.num) > 0)) return false;
+            return !!lib.shuoyeSpChan.copyableCards(event.player).length;
         },
         async content(event, trigger, player) {
             const target = trigger.player;
-            const armor = lib.shuoyeSpChan.armorInfo(target);
             await player.draw(1);
-            if (!armor || !armor.name) return;
-            // 非牌名的「视为装备」先注册成真防具，才能当牌发出去（注册走 broadcastAll）
-            lib.shuoyeSpChan.ensureVirtualArmor(armor.name);
-            if (!lib.card || !lib.card[armor.name]) return;
-            // 有实体牌就沿用其花色点数；视为装备则用稳定伪随机花色点数（三端一致）
-            let suit = armor.suit;
-            let number = Number(armor.number) || 0;
+            // 你从目标的装备区里选一张复制
+            let pick = null;
+            const equips = target.getCards("e");
+            if (equips && equips.length) {
+                const result = await player
+                    .chooseButton({
+                        createDialog: ["抽丝：选择复制" + get.translation(target) + "的一张装备", [equips, "card"]],
+                        forced: true,
+                    })
+                    .set("ai", function (button) {
+                        if (!button || !button.link) return 0;
+                        return get.value(button.link) + Math.random();
+                    })
+                    .forResult();
+                if (result.bool && result.links && result.links.length) pick = result.links[0];
+            }
+            if (!pick) {
+                // 没有实体装备牌时退回「视为装备」的防具
+                const armor = lib.shuoyeSpChan.armorInfo(target);
+                if (armor && armor.name) {
+                    lib.shuoyeSpChan.ensureVirtualArmor(armor.name);
+                    if (lib.card && lib.card[armor.name]) pick = armor;
+                }
+            }
+            if (!pick || !pick.name) return;
+            if (!lib.card || !lib.card[pick.name]) return;
+            // 实体牌沿用其花色点数；视为装备用稳定伪随机花色点数（三端一致）
+            let suit = pick.suit;
+            let number = Number(pick.number) || 0;
             if (!suit || !number) {
-                const roll = lib.shuoyeSpChan.fluxRoll(armor.name, target);
+                const roll = lib.shuoyeSpChan.fluxRoll(pick.name, target);
                 if (!suit) suit = roll.suit;
                 if (!number) number = roll.number;
             }
-            const copy = game.createCard2(armor.name, suit, number);
+            const copy = game.createCard2(pick.name, suit, number);
             await player.gain(copy, "gain2");
             game.log(player, "【抽丝】复制了", get.translation(target), "的", copy);
         },
     },
 //#noname-kit-end skill:shuoye_sp_chanliuzi_chousi_hit
 //#noname-kit-begin skill:shuoye_sp_chanliuzi_chousi_count
-    //【SP缠流子】抽丝：累计获得5张防具后切换武将牌为【缠流子】（不受禁将限制，只做一次）
+    //【SP缠流子】抽丝：累计获得5张装备后切换武将牌为【缠流子】（不受禁将限制，只做一次）
     shuoye_sp_chanliuzi_chousi_count: {
         charlotte: true,
         forced: true,
@@ -30915,18 +31102,22 @@ shuoye_shanxian: {
             if (!event.cards || !event.cards.length) return false;
             if (lib.shuoyeSpChan.isDone(player)) return false;
             return event.cards.some(function (card) {
-                return lib.shuoyeSpChan.isArmor(card);
+                if (lib.shuoyeSpChan.isStartCard(card)) return false;
+                return lib.shuoyeSpChan.isEquip(card);
             });
         },
         async content(event, trigger, player) {
+            if (lib.shuoyeSpChan.isDone(player)) return;
             let num = 0;
             for (const card of trigger.cards) {
-                if (lib.shuoyeSpChan.isArmor(card)) num++;
+                // 开局【双剪】自带的那张【青釭剑】不计入
+                if (lib.shuoyeSpChan.isStartCard(card)) continue;
+                if (lib.shuoyeSpChan.isEquip(card)) num++;
             }
             if (num <= 0) return;
             const total = lib.shuoyeSpChan.getCount(player) + num;
             lib.shuoyeSpChan.setCount(player, total);
-            game.log(player, "【抽丝】累计获得防具", "#y" + total + "/" + lib.shuoyeSpChan.need);
+            game.log(player, "【抽丝】累计获得装备", "#y" + total + "/" + lib.shuoyeSpChan.need);
             if (total < lib.shuoyeSpChan.need) return;
             if (lib.shuoyeSpChan.isDone(player)) return;
             if (typeof _status != "undefined" && _status.over) return;
@@ -30934,7 +31125,7 @@ shuoye_shanxian: {
             // 目标武将不存在时不变身，也不置「已变身」标记，避免白白吃掉机会
             if (!lib.character || !lib.character.shuoye_chanliuzi) return;
             lib.shuoyeSpChan.setDone(player);
-            game.log(player, "累计获得" + lib.shuoyeSpChan.need + "张防具，武将牌切换为", "#g【缠流子】");
+            game.log(player, "累计获得" + lib.shuoyeSpChan.need + "张装备，武将牌切换为", "#g【缠流子】");
             await lib.shuoyeSpChan.changeToChanliuzi(player);
         },
     },
@@ -31895,6 +32086,637 @@ shuoye_shanxian: {
         },
     },
 //#noname-kit-end skill:shuoye_sunhanhua_kill
+//#noname-kit-begin skill:shuoye_ninglun
+    shuoye_ninglun: {
+        // 五项减益：键 → 显示名（键会写进角色 storage，跨端只传字符串）
+        getItemNames() {
+            return {
+                hp: "①体力",
+                maxhp: "②体力上限",
+                draw: "③摸牌数",
+                damage: "④造成的伤害",
+                sha: "⑤出杀次数",
+            };
+        },
+        getItemKeys() {
+            return ["hp", "maxhp", "draw", "damage", "sha"];
+        },
+        // 该角色已经被【宁论】减少过的项（整局累计，每名角色每项一次）
+        getUsedItems(target) {
+            if (!target || !target.storage) {
+                return [];
+            }
+            const used = target.storage.shuoye_ninglun_used;
+            return Array.isArray(used) ? used.slice() : [];
+        },
+        // 该角色还没被【宁论】减少过的项
+        getFreeItems(target) {
+            const list = lib.skill.shuoye_ninglun.getUsedItems(target);
+            return lib.skill.shuoye_ninglun.getItemKeys().filter((key) => list.indexOf(key) < 0);
+        },
+        // ③④⑤：数值堆到 storage[skill]（正=加成、负=减益），临时技到期由 onremove: "storage" 清掉
+        addModStack(player, skill, num, expire) {
+            const value = (player.getStorage(skill, 0) || 0) + num;
+            if (!value) {
+                return;
+            }
+            game.broadcastAll(
+                function (current, key, count) {
+                    if (!current.storage) {
+                        current.storage = {};
+                    }
+                    current.storage[key] = count;
+                },
+                player,
+                skill,
+                value
+            );
+            player.addTempSkill(skill, expire);
+        },
+        // 目标下回合要承受的减益先记账，下回合开始时由【宁论·减益】结算
+        addPending(target, key) {
+            game.broadcastAll(
+                function (current, name) {
+                    if (!current.storage) {
+                        current.storage = {};
+                    }
+                    const pending = current.storage.shuoye_ninglun_pending || {};
+                    pending[name] = (pending[name] || 0) + 1;
+                    current.storage.shuoye_ninglun_pending = pending;
+                },
+                target,
+                key
+            );
+            if (!target.hasSkill("shuoye_ninglun_victim")) {
+                target.addSkill("shuoye_ninglun_victim");
+            }
+        },
+        // 你本回合获得的对应加成
+        async gainBuff(player, key) {
+            if (!player.isIn()) {
+                return;
+            }
+            if (key == "hp") {
+                await player.recover(1);
+            } else if (key == "maxhp") {
+                await player.gainMaxHp(1);
+            } else {
+                const map = {
+                    draw: "shuoye_ninglun_mod_draw",
+                    damage: "shuoye_ninglun_mod_damage",
+                    sha: "shuoye_ninglun_mod_sha",
+                };
+                const skill = map[key];
+                if (skill) {
+                    lib.skill.shuoye_ninglun.addModStack(player, skill, 1, { player: "phaseAfter" });
+                }
+            }
+        },
+        // 你的回合开始时；direct + 一次可取消的选目标，本身即“是否发动”
+        trigger: {
+            player: "phaseBegin",
+        },
+        direct: true,
+        filter(event, player) {
+            if (!player.isIn()) {
+                return false;
+            }
+            return game.hasPlayer(function (current) {
+                return current != player && current.isIn() && lib.skill.shuoye_ninglun.getFreeItems(current).length > 0;
+            });
+        },
+        async content(event, trigger, player) {
+            // 联机：filter / ai 会被序列化到客机执行，只能引用全局 lib/game/get，不放闭包变量
+            const result = await player
+                .chooseTarget("###宁论###令一名其他角色下回合一项-1，然后你本回合获得对应加成", 1, function (card, chooser, target) {
+                    if (!target || target == chooser || !target.isIn()) {
+                        return false;
+                    }
+                    return lib.skill.shuoye_ninglun.getFreeItems(target).length > 0;
+                })
+                .set("ai", function (target) {
+                    const current = get.player();
+                    const att = get.attitude(current, target);
+                    if (att >= 0) {
+                        return -1;
+                    }
+                    return -att + Math.random();
+                })
+                .forResult();
+            if (!result.bool || !result.targets || !result.targets.length) {
+                return;
+            }
+            const target = result.targets[0];
+            const names = lib.skill.shuoye_ninglun.getItemNames();
+            const free = lib.skill.shuoye_ninglun.getFreeItems(target);
+            if (!free.length) {
+                return;
+            }
+            const buttons = free.map(function (key) {
+                return [key, `<div class="popup text" style="width:calc(100% - 10px);display:inline-block">${names[key]}-1</div>`];
+            });
+            const choice = await player
+                .chooseButton({
+                    createDialog: [`宁论：选择令${get.translation(target)}下回合减少的一项`, [buttons, "textbutton"]],
+                    forced: true,
+                })
+                .set("shuoyeNinglunTarget", target)
+                .set("ai", function (button) {
+                    if (!button || !button.link) {
+                        return 0;
+                    }
+                    const current = get.player();
+                    const other = get.event().shuoyeNinglunTarget;
+                    const key = button.link;
+                    let score = 1;
+                    if (key == "hp") {
+                        score = current.hp < current.maxHp ? 3 : 1;
+                    } else if (key == "maxhp") {
+                        score = current.maxHp > 3 ? 3 : 2.2;
+                    } else if (key == "draw") {
+                        score = 2.4;
+                    } else if (key == "damage") {
+                        score = other && other.hp > 1 && other.countCards("h") > 0 ? 3.2 : 1.6;
+                    } else if (key == "sha") {
+                        score = 2;
+                    }
+                    return score + Math.random();
+                })
+                .forResult();
+            if (!choice.bool || !choice.links || !choice.links.length) {
+                return;
+            }
+            const key = choice.links[0];
+            if (!names[key]) {
+                return;
+            }
+            player.logSkill("shuoye_ninglun", target);
+            // 记账：整局累计
+            game.broadcastAll(
+                function (current, name) {
+                    if (!current.storage) {
+                        current.storage = {};
+                    }
+                    const used = Array.isArray(current.storage.shuoye_ninglun_used) ? current.storage.shuoye_ninglun_used : [];
+                    if (used.indexOf(name) < 0) {
+                        used.push(name);
+                    }
+                    current.storage.shuoye_ninglun_used = used;
+                },
+                target,
+                key
+            );
+            game.log(target, "下回合", "#y" + names[key] + "-1");
+            // 在被减少的角色身上挂【宁论】标记，悬停可看五项里哪些已经被 -1 过
+            if (!target.hasSkill("shuoye_ninglun_mark")) target.addSkill("shuoye_ninglun_mark");
+            try {
+                target.markSkill("shuoye_ninglun_mark");
+                target.updateMarks();
+            } catch (e) {}
+            lib.skill.shuoye_ninglun.addPending(target, key);
+            await lib.skill.shuoye_ninglun.gainBuff(player, key);
+            // 五项齐全 → 【支骸】
+            if (target.isIn() && player.isIn() && player.hasSkill("shuoye_zhihai") && lib.skill.shuoye_ninglun.getFreeItems(target).length == 0) {
+                await player.useSkill("shuoye_zhihai", [target]);
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_ninglun
+//#noname-kit-begin skill:shuoye_ninglun_victim
+    shuoye_ninglun_victim: {
+        charlotte: true,
+        silent: true,
+        forced: true,
+        popup: false,
+        // 下回合开始时结算【宁论】留下的减益：①②立刻生效，③④⑤只在该回合内生效
+        trigger: {
+            player: "phaseBegin",
+        },
+        filter(event, player) {
+            const pending = player.storage && player.storage.shuoye_ninglun_pending;
+            if (!pending) {
+                return false;
+            }
+            for (const key in pending) {
+                if (pending[key] > 0) {
+                    return true;
+                }
+            }
+            return false;
+        },
+        async content(event, trigger, player) {
+            const pending = (player.storage && player.storage.shuoye_ninglun_pending) || {};
+            const counts = {
+                hp: pending.hp || 0,
+                maxhp: pending.maxhp || 0,
+                draw: pending.draw || 0,
+                damage: pending.damage || 0,
+                sha: pending.sha || 0,
+            };
+            // 先清账，避免中途重入重复结算
+            game.broadcastAll(function (current) {
+                if (current.storage) {
+                    delete current.storage.shuoye_ninglun_pending;
+                }
+            }, player);
+            const itemNames = lib.skill.shuoye_ninglun.getItemNames();
+            const list = [];
+            for (const key in counts) {
+                if (counts[key] > 0) {
+                    list.push(itemNames[key] + (counts[key] > 1 ? "×" + counts[key] : ""));
+                }
+            }
+            if (list.length) {
+                game.log(player, "受到", "#g【宁论】", "减益：", list.join("、"));
+            }
+            if (counts.hp > 0 && player.isIn()) {
+                await player.loseHp(counts.hp);
+            }
+            if (counts.maxhp > 0 && player.isIn()) {
+                await player.loseMaxHp(counts.maxhp);
+            }
+            if (player.isIn()) {
+                if (counts.draw > 0) {
+                    lib.skill.shuoye_ninglun.addModStack(player, "shuoye_ninglun_mod_draw", -counts.draw, { player: "phaseAfter" });
+                }
+                if (counts.damage > 0) {
+                    lib.skill.shuoye_ninglun.addModStack(player, "shuoye_ninglun_mod_damage", -counts.damage, { player: "phaseAfter" });
+                }
+                if (counts.sha > 0) {
+                    lib.skill.shuoye_ninglun.addModStack(player, "shuoye_ninglun_mod_sha", -counts.sha, { player: "phaseAfter" });
+                }
+            }
+            // 没有剩下的待结算就摘掉自己（以后再被减益时由【宁论】重新挂上）
+            const left = player.storage && player.storage.shuoye_ninglun_pending;
+            let remains = false;
+            if (left) {
+                for (const key in left) {
+                    if (left[key] > 0) {
+                        remains = true;
+                    }
+                }
+            }
+            if (!remains && player.hasSkill("shuoye_ninglun_victim")) {
+                player.removeSkill("shuoye_ninglun_victim");
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_ninglun_victim
+//#noname-kit-begin skill:shuoye_ninglun_mod_draw
+    // 【宁论】③摸牌数：本回合每次摸牌+N／下回合每次摸牌-N（数值存 storage，正为加成、负为减益）
+    shuoye_ninglun_mod_draw: {
+        charlotte: true,
+        silent: true,
+        forced: true,
+        popup: false,
+        onremove: "storage",
+        trigger: {
+            player: "drawBegin",
+        },
+        filter(event, player) {
+            if (typeof event.num != "number" || event.num <= 0) {
+                return false;
+            }
+            return !!(player.getStorage("shuoye_ninglun_mod_draw", 0) || 0);
+        },
+        async content(event, trigger, player) {
+            const value = player.getStorage("shuoye_ninglun_mod_draw", 0) || 0;
+            if (!value) {
+                return;
+            }
+            trigger.num = Math.max(0, trigger.num + value);
+        },
+    },
+//#noname-kit-end skill:shuoye_ninglun_mod_draw
+//#noname-kit-begin skill:shuoye_ninglun_mod_damage
+    // 【宁论】④造成的伤害：本回合+N／下回合-N
+    shuoye_ninglun_mod_damage: {
+        charlotte: true,
+        silent: true,
+        forced: true,
+        popup: false,
+        onremove: "storage",
+        trigger: {
+            source: "damageBegin1",
+        },
+        filter(event, player) {
+            if (typeof event.num != "number") {
+                return false;
+            }
+            return !!(player.getStorage("shuoye_ninglun_mod_damage", 0) || 0);
+        },
+        async content(event, trigger, player) {
+            const value = player.getStorage("shuoye_ninglun_mod_damage", 0) || 0;
+            if (!value) {
+                return;
+            }
+            trigger.num = Math.max(0, trigger.num + value);
+        },
+    },
+//#noname-kit-end skill:shuoye_ninglun_mod_damage
+//#noname-kit-begin skill:shuoye_ninglun_mod_sha
+    // 【宁论】⑤出杀次数：本回合+1／下回合-1
+    shuoye_ninglun_mod_sha: {
+        charlotte: true,
+        silent: true,
+        forced: true,
+        popup: false,
+        onremove: "storage",
+        mod: {
+            cardUsable(card, player, num) {
+                if (!card || card.name != "sha") {
+                    return;
+                }
+                const value = player.getStorage("shuoye_ninglun_mod_sha", 0) || 0;
+                if (!value) {
+                    return;
+                }
+                if (typeof num != "number") {
+                    return;
+                }
+                return num + value;
+            },
+        },
+    },
+//#noname-kit-end skill:shuoye_ninglun_mod_sha
+//#noname-kit-begin skill:shuoye_zhihai
+    shuoye_zhihai: {
+        // 由【宁论】在“五项齐全”时以 player.useSkill("shuoye_zhihai", [target]) 调起。
+        // 不能加 direct: true：useSkill 的日志/动效会因 info.direct 被跳过。
+        delay: false,
+        discard: false,
+        lose: false,
+        // 可夺取的技能：目标武将牌上的常规技能
+        // 排除：标记技 / 子技 / 隐藏与临时技 / 全局技 / 装备技 / 主公技 / 不可夺取(charlotte) / 不可失去(fixed) / 唯一(unique) / 消失(vanish)
+        stealable(target) {
+            if (!target || typeof target.getSkills != "function") {
+                return [];
+            }
+            const list = target.getSkills(null, false) || [];
+            const tempSkills = target.tempSkills || {};
+            return list.filter(function (skill) {
+                const info = lib.skill[skill];
+                if (!info || typeof info != "object") {
+                    return false;
+                }
+                if (skill in tempSkills) {
+                    return false;
+                }
+                if (info.charlotte || info.fixed || info.temp || info.unique || info.sub || info.vanish) {
+                    return false;
+                }
+                if (info.mark || info.zhuSkill || info.equipSkill) {
+                    return false;
+                }
+                if (Array.isArray(lib.skill.global) && lib.skill.global.includes(skill)) {
+                    return false;
+                }
+                return !!lib.translate[skill];
+            });
+        },
+        // 同名武将：注册一个只共享“名字/立绘/势力”的隐藏武将。
+        // 各端都要有角色数据，否则客机 player.init 在 lib.character 里找不到会造出空壳。
+        ensureClone(target) {
+            const base = String((target && (target.name1 || target.name)) || "unknown");
+            const cloneId = "shuoye_zhihai_" + base.replace(/[^0-9A-Za-z_]/g, "_");
+            const info = lib.character[base];
+            const name = (lib.translate[base] || "").toString() || get.rawName2(base) || base;
+            const ab = lib.translate[base + "_ab"];
+            // 立绘：优先用武将自带的 img；没有的话按引擎默认路径 image/character/<id>.jpg 拼，
+            // 失败时 setBackground 会自己回落到默认剪影，不会报错
+            const img = (info && info.img) || (base && base != "unknown" ? "image/character/" + base + ".jpg" : "");
+            const sex = (info && info.sex) || (target && target.sex) || "male";
+            const group = (info && info.group) || (target && target.group) || "qun";
+            const intro = (lib.characterIntro && lib.characterIntro[base]) || "";
+            game.broadcastAll(
+                function (id, name2, ab2, img2, sex2, group2, intro2) {
+                    if (!lib.character[id]) {
+                        const data = img2 ? ["img:" + img2, "unseen"] : ["unseen"];
+                        lib.character[id] = get.convertedCharacter([sex2, group2, 1, [], data]);
+                    }
+                    lib.translate[id] = name2;
+                    if (ab2) {
+                        lib.translate[id + "_ab"] = ab2;
+                    }
+                    if (intro2 && lib.characterIntro && !lib.characterIntro[id]) {
+                        lib.characterIntro[id] = intro2;
+                    }
+                },
+                cloneId,
+                name,
+                ab,
+                img,
+                sex,
+                group,
+                intro
+            );
+            return cloneId;
+        },
+        // 操作习惯（同【祈本里香】）：把主人当自己人、主人同阵营当友方（回调里只用全局变量与 pid）
+        installSummon(summon) {
+            if (!summon || !lib.shuoyeWj || typeof lib.shuoyeWj.dispatch != "function") {
+                return;
+            }
+            // 召唤物不参与胜负判定：同【祈本里香】，召唤时把模式结算补丁再压一次（幂等）
+            try {
+                if (typeof lib.shuoyeInstallDieAfterTrap == "function") {
+                    lib.shuoyeInstallDieAfterTrap();
+                }
+                if (typeof lib.shuoyePatchDoudizhuResult == "function") {
+                    lib.shuoyePatchDoudizhuResult();
+                }
+                if (typeof lib.shuoyePatchIdentityResult == "function") {
+                    lib.shuoyePatchIdentityResult();
+                }
+            } catch (e) {}
+            lib.shuoyeWj.dispatch(function (spid) {
+                const current = (lib.playerOL && lib.playerOL[spid]) || (game.playerMap && game.playerMap[spid]);
+                if (!current || !current.storage) {
+                    return;
+                }
+                if (current.ai && current.ai._shuoyeZhihai) {
+                    return;
+                }
+                current.ai = current.ai || {};
+                current.ai._shuoyeZhihai = true;
+                current.ai.modAttitudeFrom = function (from, to, att) {
+                    if (!from || !to || from === to) {
+                        return att;
+                    }
+                    const pid = from.storage && from.storage.shuoye_master_pid;
+                    if (pid == null) {
+                        return att;
+                    }
+                    const all = game.players.concat(game.dead);
+                    let master = null;
+                    for (let i = 0; i < all.length; i++) {
+                        if (all[i] && all[i].playerid == pid) {
+                            master = all[i];
+                            break;
+                        }
+                    }
+                    if (!master) {
+                        return att;
+                    }
+                    if (to === master) {
+                        return 999;
+                    }
+                    if (typeof lib.shuoyeCampOf == "function") {
+                        const myCamp = lib.shuoyeCampOf(master);
+                        if (myCamp != "other" && lib.shuoyeCampOf(to) === myCamp) {
+                            return 5;
+                        }
+                    }
+                    return att;
+                };
+            }, summon.playerid);
+        },
+        async content(event, trigger, player) {
+            const target = event.target || (event.targets && event.targets[0]);
+            if (!target || !target.isIn()) {
+                return;
+            }
+            if (!lib.shuoyeWj || typeof lib.shuoyeWj.summonCreate != "function") {
+                console.error("[朔夜] 支骸：召唤入口缺失", lib.shuoyeWj);
+                return;
+            }
+            // 1）你选择夺取的技能（没有可夺取的就只召唤）
+            let stolen = null;
+            const list = lib.skill.shuoye_zhihai.stealable(target);
+            if (list.length == 1) {
+                stolen = list[0];
+            } else if (list.length > 1) {
+                const buttons = list.map(function (skill) {
+                    const skillInfo = lib.translate[skill + "_info"] || "";
+                    return [skill, `<div class="popup text" style="width:calc(100% - 10px);display:inline-block"><div class="skill">【${get.translation(skill)}】</div><div>${skillInfo}</div></div>`];
+                });
+                const result = await player
+                    .chooseButton({
+                        createDialog: [`支骸：选择夺取${get.translation(target)}的一个技能`, [buttons, "textbutton"]],
+                        forced: true,
+                    })
+                    .set("ai", function (button) {
+                        if (!button || !button.link) {
+                            return 0;
+                        }
+                        return 1 + Math.random();
+                    })
+                    .forResult();
+                if (result.bool && result.links && result.links.length) {
+                    stolen = result.links[0];
+                }
+            }
+            // 2）同名武将：先在各端注册角色数据，再召唤
+            const cloneId = lib.skill.shuoye_zhihai.ensureClone(target);
+            // 局部变量避开模块顶层的 skills 对象，防止看串/后续误改
+            const summonSkills = [];
+            if (stolen) {
+                summonSkills.push(stolen);
+            }
+            summonSkills.push("shuoye_zhihai_skeleton");
+            const summon = await lib.shuoyeWj.summonCreate(player, cloneId, {
+                hp: 1,
+                // 初始手牌 1 张（summonCreate 会在各端初始化完毕后 summon.draw(hand)）
+                hand: 1,
+                group: target.group,
+                skills: summonSkills,
+                tag: "zhihai",
+            });
+            // 召唤失败就不夺技能，避免技能凭空消失
+            if (!summon) {
+                return;
+            }
+            // 3）目标永久失去该技能（夺取，不是复制）
+            if (stolen && target.hasSkill(stolen)) {
+                target.removeSkill(stolen);
+            }
+            lib.skill.shuoye_zhihai.installSummon(summon);
+            if (stolen) {
+                game.log(player, "令", summon, "夺取了", target, "的", "#g【" + get.translation(stolen) + "】");
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_zhihai
+//#noname-kit-begin skill:shuoye_zhihai_skeleton
+    // 【支骸】召唤物的固定数值：体力与上限由召唤时写 1，这里锁摸牌数/伤害/出杀次数
+    shuoye_zhihai_skeleton: {
+        charlotte: true,
+        silent: true,
+        forced: true,
+        popup: false,
+        trigger: {
+            player: "drawBegin",
+            source: "damageBegin4",
+        },
+        filter(event, player) {
+            return typeof event.num == "number" && event.num > 1;
+        },
+        async content(event, trigger, player) {
+            trigger.num = 1;
+        },
+        mod: {
+            // 使用【杀】的次数上限固定为1
+            cardUsable(card, player, num) {
+                if (!card || card.name != "sha") {
+                    return;
+                }
+                if (typeof num != "number") {
+                    return 1;
+                }
+                return Math.min(num, 1);
+            },
+            // 不主动对主人使用【杀】
+            playerEnabled(card, player, target) {
+                if (!card || !target || !player || !player.storage) {
+                    return;
+                }
+                if (get.name(card) != "sha") {
+                    return;
+                }
+                if (player.storage.shuoye_master_pid == null) {
+                    return;
+                }
+                if (target.playerid == player.storage.shuoye_master_pid) {
+                    return false;
+                }
+            },
+        },
+    },
+//#noname-kit-end skill:shuoye_zhihai_skeleton
+//#noname-kit-begin skill:shuoye_ninglun_mark
+    // 【宁论】减益标记：挂在被减少过的角色身上，列出五项里哪些已经被 -1 过
+    // （nopop + charlotte + 无 translate：不上技能栗，悬停标题用 intro.name）
+    shuoye_ninglun_mark: {
+        nopop: true,
+        charlotte: true,
+        silent: true,
+        popup: false,
+        forced: true,
+        mark: true,
+        marktext: "论",
+        intro: {
+            name: "宁论",
+            mark(dialog, storage, player) {
+                const used = lib.skill.shuoye_ninglun.getUsedItems(player);
+                dialog.addText("【宁论】已被减少过的项：");
+                const list = [
+                    ["damage", "伤害"],
+                    ["maxhp", "上限"],
+                    ["hp", "体力"],
+                    ["sha", "出杀数"],
+                    ["draw", "摸牌"],
+                ];
+                for (let i = 0; i < list.length; i++) {
+                    const hit = used.includes(list[i][0]);
+                    dialog.addText(hit ? `<span class="yellowtext">✔ ${list[i][1]}</span>` : `<span style="opacity:0.55">✘ ${list[i][1]}</span>`);
+                }
+            },
+            markcount(storage, player) {
+                return lib.skill.shuoye_ninglun.getUsedItems(player).length;
+            },
+        },
+    },
+//#noname-kit-end skill:shuoye_ninglun_mark
 };
 
 // ===== 【神郭嘉】公共小工具 / 局内表现（蓝色前缀 / 动态立绘） =====

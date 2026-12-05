@@ -467,6 +467,22 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                         try {
                             s.setIdentity();
                         } catch (e) {}
+                        // 友方单位：决斗等模式判定敌友读的是 side，身份徽标写的是「友/敌」
+                        // （mode/versus.js:1284-1288）。原来只写了 identity，召唤物在决斗里会显示成「主/反」。
+                        // 友/敌 是每一端自己的视角：只在本端按 game.me.side 计算，不能把同一结果广播出去。
+                        try {
+                            s.side = m.side;
+                        } catch (e) {}
+                        try {
+                            if (mode === "versus" && s.node && s.node.identity) {
+                                const sameSide = !game.me || game.me === s || (typeof game.me.side !== "undefined" && typeof s.side !== "undefined" && game.me.side == s.side);
+                                s.node.identity.firstChild.innerHTML = sameSide ? "友" : "敌";
+                                s.node.identity.dataset.color =
+                                    typeof s.side === "undefined"
+                                        ? (m.node && m.node.identity && m.node.identity.dataset.color) || "zhu"
+                                        : get.translation(s.side + "Color");
+                            }
+                        } catch (e) {}
                     }
                     for (const skill of cfg.skills) {
                         if (skill && !s.hasSkill(skill)) s.addSkill(skill);
@@ -627,12 +643,12 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 } catch (e) {}
             }
             // 【魔影】死亡即从场上清除（模仿鸽府 GF_removeKuiLei：鸽府包/main/gflib.js:6221-6260）。
-            // 只清本包的魔影（storage.shuoyeWjSummon 严格等于 "moying"）；V 与第三方召唤物按口径不动。
+            // 只清本包的召唤物（storage.shuoyeWjSummon 为 "moying" 或魂帝【支骸】的 "zhihai"）；V 与第三方召唤物按口径不动。
             // 注意：上面 tag 变量有 || "moying" 的兜底，所以这里不能拿 tag 判断。
             // shuoyeWjForce 用来绕过本包给 removePlayerOL 打的“虚界技/日轮踢免疫”补丁。
             // removePlayerOL 会：弃置其牌（上面已弃过，二次为空操作）、退座次、删 DOM 节点、
             // ui.arena 人数 -1、removed = true，末尾调 dieAfter（魔影的 dieAfter 已被置空，不会触发模式结算）。
-            if (summon.storage && summon.storage.shuoyeWjSummon === "moying") {
+            if (summon.storage && (summon.storage.shuoyeWjSummon === "moying" || summon.storage.shuoyeWjSummon === "zhihai")) {
                 try {
                     await game.removePlayerOL(summon, { animate: false, shuoyeWjForce: true });
                 } catch (e) {}
@@ -798,6 +814,84 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             const list = (lib.character && lib.character[player.name1] && lib.character[player.name1][3]) || [];
             const list2 = (lib.character && lib.character[player.name2] && lib.character[player.name2][3]) || [];
             return list.includes(skill) || list2.includes(skill);
+        },
+        // ---- 虚界技「不会被操控」----
+        // 引擎与各扩展的“操控”统一写 player._trueMe = 操控者（神貂蝉【祸心】、大战七阴、极略、
+        // 联机修改、五花木线 都是这个约定），人类玩家还会配合 game.notMe = true + 自动托管。
+        // 所以在虚界持有者身上把 _trueMe 装成拒绝写入的访问器，并拦 game.notMe = true。
+        // 用自有可配置属性（configurable: true）：控制技收尾的 `delete player._trueMe` 仍能生效，
+        // 不会把玩家永久钉在“被操控”状态。
+        controlGuarded(player) {
+            try {
+                const desc = Object.getOwnPropertyDescriptor(player, "_trueMe");
+                return !!(desc && typeof desc.get === "function");
+            } catch (e) {
+                return false;
+            }
+        },
+        installControlGuard(player) {
+            if (!player || typeof player !== "object") return;
+            try {
+                if (!lib.shuoyeWj.isXujie(player)) return;
+                // 先把可能已被写入的 _trueMe（普通属性）清掉
+                if (Object.prototype.hasOwnProperty.call(player, "_trueMe") && !lib.shuoyeWj.controlGuarded(player)) {
+                    try {
+                        delete player._trueMe;
+                    } catch (e) {}
+                }
+                if (lib.shuoyeWj.controlGuarded(player)) return;
+                Object.defineProperty(player, "_trueMe", {
+                    configurable: true,
+                    enumerable: false,
+                    get() {
+                        return undefined;
+                    },
+                    set(value) {
+                        try {
+                            if (value) game.log(player, "的虚界技", "#y不会被操控");
+                        } catch (e) {}
+                    },
+                });
+            } catch (e) {}
+        },
+        installNotMeGuard() {
+            try {
+                const desc = Object.getOwnPropertyDescriptor(game, "notMe");
+                if (desc && typeof desc.get === "function" && desc.get._shuoyeWjControlGuard) return;
+                let store = game.notMe;
+                const getter = function () {
+                    return store;
+                };
+                getter._shuoyeWjControlGuard = true;
+                Object.defineProperty(game, "notMe", {
+                    configurable: true,
+                    enumerable: true,
+                    get: getter,
+                    set(value) {
+                        try {
+                            if (value && game.me && typeof lib.shuoyeWj.isXujie === "function" && lib.shuoyeWj.isXujie(game.me)) {
+                                game.log(game.me, "的虚界技", "#y不会被操控");
+                                return;
+                            }
+                        } catch (e) {}
+                        store = value;
+                    },
+                });
+            } catch (e) {}
+            // 防卫：控制被拒后，控制技的收尾技（神貂蝉 huoxin2.onremove）会拿
+            // player._trueMe（现在恒为 undefined）去调 swapPlayerAuto → 引擎里没有空值守卫，
+            // 可能直接抛错。这里补一个空值返回。
+            try {
+                if (typeof game.swapPlayerAuto == "function" && !game.swapPlayerAuto._shuoyeWjGuard) {
+                    const baseSwapAuto = game.swapPlayerAuto;
+                    const patchedSwapAuto = function (p) {
+                        if (!p) return;
+                        return baseSwapAuto.apply(this, arguments);
+                    };
+                    patchedSwapAuto._shuoyeWjGuard = true;
+                    game.swapPlayerAuto = patchedSwapAuto;
+                }
+            } catch (e) {}
         },
         // ---- 安装虚界技相关补丁（幂等）----
         installXujie() {
@@ -1816,13 +1910,21 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
         // 在安全时机（回合开始 / 自己的阶段开始）用正规 addSkill 补回来 —— 名字和 addSkillTrigger 都走一遍。
         // 不能放在 getSkills 里：引擎 addSkill 开头就是 `if (this.skills.includes(skill)) return;`
         // （player.js:10919），名字先被 push 进去的话 addSkillTrigger 永远不会执行，技能会“名字在、效果没了”。
-        trigger: { global: ["roundStart", "phaseBegin"] },
+        // phaseBeginStart 也接上：控制技（如神貂蝉【祸心·控制】）就是在 global phaseBeginStart 写 _trueMe 的，
+        // 这里能补装 / 清掉守卫，保证它写不进去。
+        trigger: { global: ["roundStart", "phaseBegin", "phaseBeginStart"] },
         filter(event, player) {
+            // ① 虚界技被删了 → 补回（“不可被失去”）
             const list = lib.shuoyeWj.xujieSkillsOf(player);
-            if (!list.length) return false;
-            if (!player.skills) return false;
-            for (const s of list) {
-                if (!player.skills.includes(s)) return true;
+            if (list.length && player.skills) {
+                for (const s of list) {
+                    if (!player.skills.includes(s)) return true;
+                }
+            }
+            // ② 虚界持有者没有操控守卫（或已被写入 _trueMe）→ 装守卫 / 清掉
+            if (typeof lib.shuoyeWj.isXujie == "function" && lib.shuoyeWj.isXujie(player)) {
+                if (!lib.shuoyeWj.controlGuarded(player)) return true;
+                if (player._trueMe) return true;
             }
             return false;
         },
@@ -1834,6 +1936,10 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                     game.log(player, "的虚界技", "#y【" + (get.translation(s) || s) + "】", "不可被失去");
                 }
             }
+            // “不会被操控”：装守卫（内部会先把已写入的 _trueMe 清掉）
+            try {
+                lib.shuoyeWj.installControlGuard(player);
+            } catch (e) {}
             try {
                 player.update();
             } catch (e) {}
@@ -2147,7 +2253,10 @@ try {
             return !!event.player && lib.shuoyeWj.isXujie(player);
         },
         async content(event, trigger, player) {
-            if (trigger.name == "damageBegin1") {
+            // 触发名在 event.triggername 上（官方【孤脉】huicui.js:2269 就是这么写的）；
+            // 伤害事件本身的 name 恒为 "damage"，旧代码写 trigger.name == "damageBegin1" 永远不成立，
+            // 导致下面那一整套锁从未装上 —— 魂帝【宁论】④之类可以随意减免维吉尔的伤害。
+            if (event.triggername == "damageBegin1") {
                 // 锁死「取消 / 终止 / 免疫 / 转移 / 减免」四条通路（与【绝毁伤害】同款）
                 trigger._shuoye_juehui = true;
                 // 注意：不锁 cancel / filterStop ——【虚无刀界】要靠 cancel 把伤害延后，
@@ -2184,7 +2293,7 @@ try {
                         },
                     });
                 } catch (e) {}
-                game.log(trigger, "受到的伤害视为", "#y绝毁伤害");
+                // 不在这里打日志：虚界持有者的每次伤害都会走这条，逐次打会把记录刷爆
                 return;
             }
             // damageEnd：体力不大于 -1 时强制阵亡
@@ -2311,7 +2420,7 @@ function wjRegisterPoptip() {
         lib.poptip.add({
             id: "shuoye_wj_xujie_term",
             name: "虚界技",
-            info: "均为全局技能，武将牌上不存在此技能，所以不可被复制，夺取，改变，失去，无效，且不会因改变武将牌而失去。拥有此标签的技能拥有者获得如下效果：你免疫即死效果，失去/跳过阶段，失去体力，失去体力上限，翻面，你的区域不会被废除，受到大于1伤害时改为1，你获得的牌不可被取消或改为他人获得，你不会获得除原本拥有技能之外的技能。你造成的伤害均视为【绝毁伤害】，你的牌必定可以使用，必定可以响应其他角色的牌。",
+            info: "均为全局技能，武将牌上不存在此技能，所以不可被复制，夺取，改变，失去，无效，且不会因改变武将牌而失去。拥有此标签的技能拥有者获得如下效果：你免疫即死效果，失去/跳过阶段，失去体力，失去体力上限，翻面，不会被操控，你的区域不会被废除，受到大于1伤害时改为1，你获得的牌不可被取消或改为他人获得，你不会获得除原本拥有技能之外的技能。你造成的伤害均视为【绝毁伤害】，你的牌必定可以使用，必定可以响应其他角色的牌。",
         });
     } catch (e) {}
 }
@@ -2380,6 +2489,13 @@ try {
             // 兜底再挂一次（模块加载时已经挂过；lib.skill.global 是数组，addGlobalSkill 有 includes 守卫）
             try {
                 wjInstallXujieGlobals();
+            } catch (e) {}
+            // “不会被操控”：给游戏中已有的虚界持有者补装守卫，并拦 game.notMe
+            try {
+                lib.shuoyeWj.installNotMeGuard();
+                (game.players || []).forEach(function (p) {
+                    lib.shuoyeWj.installControlGuard(p);
+                });
             } catch (e) {}
         });
     }

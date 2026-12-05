@@ -48,5 +48,7 @@ const characterTitles = {
 	shuoye_liangyishi: "空之境界",
 	// 【孙寒华】剑仙
 	shuoye_sunhanhua: "剑仙",
+	// 【天循道】魂帝
+	shuoye_tianxundao: "魂帝",
 };
 export default characterTitles;

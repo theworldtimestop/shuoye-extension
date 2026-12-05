@@ -94,7 +94,9 @@ const equipSkills = {
         },
         trigger: { player: ["recoverBegin", "damageEnd"] },
         async content(event, trigger, player) {
-            if (trigger.name === "recoverBegin") {
+            // 触发名在 event.triggername 上（伤害/回复事件本身的 name 不是触发名，
+            // 旧写法 trigger.name === "recoverBegin" 永远不成立 —— 禁疗分支从来没跑过）
+            if (event.triggername === "recoverBegin") {
                 trigger.num = 0;
                 game.log(player, "因", "#g【飞翔斩】", "无法回复体力");
                 return;

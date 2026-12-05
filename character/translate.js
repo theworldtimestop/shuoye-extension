@@ -1648,7 +1648,7 @@ shuoye_kuanggu: "狂骨",
 //#noname-kit-end translate:shuoye_sp_chanliuzi_shuangjian
 //#noname-kit-begin translate:shuoye_sp_chanliuzi_chousi
     shuoye_sp_chanliuzi_chousi: "抽丝",
-    shuoye_sp_chanliuzi_chousi_info: "你的伤害牌均可触发【青釭剑】。你无视防具成功并造成伤害时摸一张牌并复制其防具。你累计获得过5张防具后切换武将牌为【缠流子】",
+    shuoye_sp_chanliuzi_chousi_info: "你的伤害牌均可触发【青釭剑】。你造成伤害后，若其有装备，你摸一张牌并选择复制其一张装备。你累计获得过5张装备后切换武将牌为【缠流子】",
 //#noname-kit-end translate:shuoye_sp_chanliuzi_chousi
 //#noname-kit-begin translate:shuoye_sp_chanliuzi_qixue
     shuoye_sp_chanliuzi_qixue: "气血",
@@ -1724,5 +1724,31 @@ shuoye_kuanggu: "狂骨",
 //#noname-kit-begin translate:shuoye_sunhanhua_kill
     shuoye_sunhanhua_kill: "孙寒华击杀台词",
 //#noname-kit-end translate:shuoye_sunhanhua_kill
+//#noname-kit-begin translate:shuoye_tianxundao
+    shuoye_tianxundao: "天循道",
+//#noname-kit-end translate:shuoye_tianxundao
+//#noname-kit-begin translate:shuoye_ninglun
+    shuoye_ninglun: "宁论",
+    shuoye_ninglun_info: "你的回合开始时，你可令一名其他角色下回合一项-1：①体力②体力上限③摸牌数④造成的伤害⑤出杀次数（每名角色每项限一次）。然后你本回合获得对应加成：①回复1点体力②增加1点体力上限③每次摸牌数+1④造成的伤害+1⑤使用【杀】的次数上限+1。",
+//#noname-kit-end translate:shuoye_ninglun
+//#noname-kit-begin translate:shuoye_zhihai
+    shuoye_zhihai: "支骸",
+    shuoye_zhihai_info: "一名角色每项均被【宁论】减少过时，你召唤一个各项数值固定为1的同名武将，令其夺取该角色一个技能。",
+//#noname-kit-end translate:shuoye_zhihai
+//#noname-kit-begin translate:shuoye_zhihai_skeleton
+    shuoye_zhihai_skeleton: "支骸·骸骨",
+//#noname-kit-end translate:shuoye_zhihai_skeleton
+//#noname-kit-begin translate:shuoye_ninglun_victim
+    shuoye_ninglun_victim: "宁论·减益",
+//#noname-kit-end translate:shuoye_ninglun_victim
+//#noname-kit-begin translate:shuoye_ninglun_mod_draw
+    shuoye_ninglun_mod_draw: "宁论·摸牌数",
+//#noname-kit-end translate:shuoye_ninglun_mod_draw
+//#noname-kit-begin translate:shuoye_ninglun_mod_damage
+    shuoye_ninglun_mod_damage: "宁论·造成的伤害",
+//#noname-kit-end translate:shuoye_ninglun_mod_damage
+//#noname-kit-begin translate:shuoye_ninglun_mod_sha
+    shuoye_ninglun_mod_sha: "宁论·出杀次数",
+//#noname-kit-end translate:shuoye_ninglun_mod_sha
 };
 export default translates;

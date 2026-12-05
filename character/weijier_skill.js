@@ -206,9 +206,12 @@ const skills = {
             },
         },
         trigger: { player: ["useCard0", "recoverBegin"] },
-        filter(event, player) {
+        filter(event, player, name) {
             if (player.countMark("shuoye_wj_jizhong_power") <= 0) return false;
-            if (event.name === "recoverBegin") {
+            // 触发名要用 filter 的第三个参数 name（官方【孤脉】prompt2(event, player, name) 同款）。
+            // 事件本身的 name 是 "recover" / "useCard"，旧写法 event.name === "recoverBegin" 永远不成立，
+            // 后面又被 !event.card 提前 return 掉 —— 集中的“回复量+1”从来没生效过。
+            if (name === "recoverBegin") {
                 // getParent 找不到祖先时返回 {}（真值），必须传 forced=true 才会返回 undefined
                 const use = typeof event.getParent == "function" ? event.getParent("useCard", true) : null;
                 return !!(use && use.shuoyeWjPower);
@@ -225,7 +228,7 @@ const skills = {
             return true;
         },
         async content(event, trigger, player) {
-            if (trigger.name === "recoverBegin") {
+            if (event.triggername === "recoverBegin") {
                 trigger.num += 1;
                 return;
             }
