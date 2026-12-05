@@ -735,22 +735,26 @@ const equipSkills = {
                     current && current !== player && current !== target && current.isAlive() && array.indexOf(current) === index,
             );
             if (!list.length) return;
-            const victim = list.randomGet();
-            player.line(victim, "fire");
             const W = lib.shuoyeWj;
-            if (W && typeof W.juehui == "function") {
-                // 整个绝毁伤害的结算（含其触发的后续事件）期间都算“因此法”，期间不再触发旋刃
-                W._xuanrenDepth = (W._xuanrenDepth || 0) + 1;
-                try {
-                    await W.juehui(victim, 1, player);
-                } finally {
+            const useJuehui = !!(W && typeof W.juehui == "function");
+            // 整段结算（上家 + 下家，含它们引发的后续事件）都算“因此法”，期间不再触发旋刃
+            if (W) W._xuanrenDepth = (W._xuanrenDepth || 0) + 1;
+            const hurt = [];
+            try {
+                // 先上家、后下家，逐个结算；前一个目标的结算可能已让对方阵亡/离场，结算前再判一次
+                for (const victim of list) {
+                    if (!victim || !victim.isAlive()) continue;
+                    player.line(victim, "fire");
+                    await (useJuehui ? W.juehui(victim, 1, player) : victim.damage(1, player));
+                    hurt.push(victim);
+                }
+            } finally {
+                if (W) {
                     W._xuanrenDepth = (W._xuanrenDepth || 1) - 1;
                     if (W._xuanrenDepth <= 0) delete W._xuanrenDepth;
                 }
-            } else {
-                await victim.damage(1, player);
             }
-            game.log(player, "发动了", "#g【旋刃】", "，令", victim, "受到一点伤害");
+            if (hurt.length) game.log(player, "发动了", "#g【旋刃】", "，令", hurt.map((p) => get.translation(p)).join("、"), "受到一点伤害");
         },
     },
     //#noname-kit-end skill:shuoye_wj_my_xuanren
