@@ -270,7 +270,7 @@ const translates = {
     //#noname-kit-end translate:shuoye_wj_shunshan
     //#noname-kit-begin translate:shuoye_wj_moneng
     shuoye_wj_moneng: wjName("魔能", "shuoye_wj_moneng"),
-    shuoye_wj_moneng_info: "维吉尔使用牌时你令其额外结算一次。",
+    shuoye_wj_moneng_info: "维吉尔使用牌时你令其额外结算一次（装备牌与延时锦囊除外）。",
     //#noname-kit-end translate:shuoye_wj_moneng
     //#noname-kit-begin translate:shuoye_wj_yingliu
     shuoye_wj_yingliu: wjName("影流", "shuoye_wj_yingliu"),
@@ -339,7 +339,7 @@ const translates = {
     //#noname-kit-end translate:shuoye_wj_ym_xuwu
     //#noname-kit-begin translate:shuoye_wj_ym_ciyuan
     shuoye_wj_ym_ciyuan: wjName("次元斩", "shuoye_wj_ym_ciyuan"),
-    shuoye_wj_ym_ciyuan_info: "你使用[伤害牌]额外结算一次，若为【集中】强化牌则删除类型限制。",
+    shuoye_wj_ym_ciyuan_info: "你使用[伤害牌]额外结算一次，若为【集中】强化牌则删除类型限制（装备牌与延时锦囊除外）。",
     shuoye_wj_ym_ciyuanjue: wjName("次元斩·绝", "shuoye_wj_ym_ciyuanjue"),
     shuoye_wj_ym_ciyuanjue_info: "你因【虚无刀界】累计的伤害到达一名角色体力上限时，你令其本回合所有技能失效并获得【不屈】，然后令其伤害记录翻倍且直接结算。期间其不可回复或调整体力。",
     //#noname-kit-end translate:shuoye_wj_ym_ciyuan

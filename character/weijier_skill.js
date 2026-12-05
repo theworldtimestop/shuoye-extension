@@ -588,7 +588,11 @@ const skills = {
             const master = game.players
                 .concat(game.dead)
                 .find((p) => p && p.playerid == player.storage.shuoye_master_pid);
-            return !!(master && event.player === master && event.card);
+            if (!master || event.player !== master || !event.card) return false;
+            // 装备牌与延时锦囊不做额外结算：它们本来就没有“再结算一次”的意义，
+            // 还会把【百万戳击】的“不可响应”、【魔影】的“防具失效”这类日志带出来。
+            const type = get.type(event.card);
+            return type != "equip" && type != "delay";
         },
         async content(event, trigger, player) {
             trigger.effectCount = (trigger.effectCount || 1) + 1;

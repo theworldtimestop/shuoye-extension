@@ -502,6 +502,9 @@ const equipSkills = {
         trigger: { player: "useCard1" },
         filter(event, player) {
             if (!event.card) return false;
+            // 装备牌与延时锦囊不做额外结算（【集中】强化牌删掉类型限制时同样排除）
+            const type = get.type(event.card);
+            if (type == "equip" || type == "delay") return false;
             if (event.shuoyeWjPower) return true;
             return get.tag(event.card, "damage") > 0;
         },

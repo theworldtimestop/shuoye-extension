@@ -2109,6 +2109,10 @@ try {
         trigger: { global: ["useCard0", "useCardToTargeted"] },
         filter(event, player) {
             if (!event || !player) return false;
+            // 只管“其他角色的牌”：自己使用的牌不干预。
+            // 否则会把自己的【百万戳击】“额外结算的牌不可响应”、
+            // 【上挑坠击】这类自己造出来的不可响应给抹掉（日志里会出现“虚界技使这张牌可以被响应”）。
+            if (event.player === player) return false;
             const list = event.directHit;
             const inList = Array.isArray(list) && list.includes(player);
             const custom = event.customArgs && player.playerid != null ? event.customArgs[player.playerid] : null;
