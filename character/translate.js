@@ -1714,7 +1714,7 @@ shuoye_kuanggu: "狂骨",
 //#noname-kit-end translate:shuoye_chongxu
 //#noname-kit-begin translate:shuoye_miaojian
     shuoye_miaojian: "妙剑",
-    shuoye_miaojian_info: "一级：你造成伤害时可弃置目标一张牌。<br>二级：你造成伤害时可摸一张牌，与其同时弃置任意张牌，此牌伤害+X。（双方弃置花色数差）<br>三级：你对其他角色使用伤害牌时可摸一张牌，弃置一个目标任意张牌（至多为你牌数），然后你弃置等量牌。此牌伤害+X。",
+    shuoye_miaojian_info: "一级：你造成伤害时可弃置目标一张牌。<br>二级：你造成伤害时可摸一张牌，与其同时弃置任意张牌，此次伤害+X。（双方弃置花色数差）<br>三级：你对其他角色使用伤害牌时可摸一张牌，弃置一个目标任意张牌（至多为你牌数），然后你弃置等量牌。此牌伤害+X。",
 //#noname-kit-end translate:shuoye_miaojian
 //#noname-kit-begin translate:shuoye_lianhua
     shuoye_lianhua: "莲华",

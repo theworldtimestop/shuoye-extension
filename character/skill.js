@@ -31687,7 +31687,8 @@ shuoye_shanxian: {
                     }
                 }
                 if (lose.length) await game.loseAsync({ lose_list: lose }).setContent("discardMultiple");
-                const num = Math.max(0, lib.shuoyeSh.suitCount(own) - lib.shuoyeSh.suitCount(other));
+                // 「双方弃置花色数差」取绝对值：哪一方弃的花色种类多都算差（对方 3 花色、自己 1 花色 → +2）
+                const num = Math.abs(lib.shuoyeSh.suitCount(own) - lib.shuoyeSh.suitCount(other));
                 // 引擎的 cancel() 只写 _cancelled（gameEvent.js:627），两种标记都看
                 if (num > 0 && !trigger._cancelled && !trigger.cancelled) {
                     trigger.num += num;
