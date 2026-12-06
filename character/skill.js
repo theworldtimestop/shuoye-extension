@@ -13051,7 +13051,8 @@ shuoye_weituan: {
                     };
                     game.broadcastAll(function (card) {
                         lib.skill.shuoye_zhongmu_backup.viewAs = card;
-                        lib.skill.shuoye_zhongmu_backup.prompt = ('选择' + get.translation(name) + '的目标');
+                        // 回调会被序列化下发客机，只能用形参 card（原来写 name 是外层变量，客机会报未定义）
+                        lib.skill.shuoye_zhongmu_backup.prompt = ('选择' + get.translation(card) + '的目标');
                     }, card);
                     var next = player.chooseToUse();
                     next.set("openskilldialog", `###${get.prompt("shuoye_zhongmu")}###你可以将一张非基本牌当做${get.translation(card)}使用，然后你可以重复此流程。`);
@@ -32804,7 +32805,7 @@ shuoye_shanxian: {
             },
         },
         // 击杀台词作为内部子技挂在【刻魂】上（常/幻两形态都能用）
-        group: ["shuoye_ht_kehun_start", "shuoye_ht_kehun_record", "shuoye_ht_kehun_yuan", "shuoye_ht_shihui_end", "shuoye_ht_turn", "shuoye_ht_kill", "shuoye_ht_huan_die"],
+        group: ["shuoye_ht_kehun_start", "shuoye_ht_kehun_record", "shuoye_ht_kehun_yuan", "shuoye_ht_kehun_dying", "shuoye_ht_shihui_end", "shuoye_ht_turn", "shuoye_ht_kill", "shuoye_ht_huan_die"],
         init(player) {
             if (!player.storage) player.storage = {};
             if (!Array.isArray(player.storage.shuoye_ht_record)) player.storage.shuoye_ht_record = [];
@@ -32954,7 +32955,7 @@ shuoye_shanxian: {
             if (yuan.length > 1) {
                 const pick = await target
                     .chooseButton(
-                        ["刻魂：你已记录12个点数，必须从" + get.translation(owner) + "的【源】中选择一张获得", [yuan, "card"]],
+                        ["刻魂：从" + get.translation(owner) + "的【源】中选择一张获得（记录已满或你濒死）", [yuan, "card"]],
                         1,
                         true,
                     )
@@ -32964,6 +32965,8 @@ shuoye_shanxian: {
                     .forResult();
                 if (pick && pick.bool && pick.links && pick.links.length) cards = [pick.links[0]];
             }
+            // 新描述：从【源】中选一张获得时，先回复1点体力
+            if (target.isAlive()) await target.recover(1);
             lib.shuoyeHt.setRecord(target, []);
             lib.shuoyeHt.removeYuanIds(
                 owner,
@@ -32984,6 +32987,30 @@ shuoye_shanxian: {
         },
     },
 //#noname-kit-end skill:shuoye_ht_kehun_record
+//#noname-kit-begin skill:shuoye_ht_kehun_dying
+    //【刻魂】你濒死时：可从【源】取一张（新描述：一名角色记录12个点数后**或你濒死时**）
+    // 取牌流程走 getYuan：回复1点体力 + 选一张【源】 + 清记录；本体取【源】后还会走撑天的后续（摸两张+入幻）
+    shuoye_ht_kehun_dying: {
+        charlotte: true,
+        nopop: true,
+        silent: true,
+        popup: false,
+        forced: true,
+        trigger: {
+            player: "dying",
+        },
+        filter(event, player) {
+            if (!(lib.shuoyeHt.yuanNum(player) > 0)) return false;
+            // 新描述：你**每回合首次**濒死时（同一回合再次濒死不再触发）
+            return lib.shuoyeHt.getKehunDyingTurn(player) !== lib.shuoyeHt.roundTurnKey();
+        },
+        async content(event, trigger, player) {
+            // 先记账再结算，避免同一次濒死中重入
+            lib.shuoyeHt.setKehunDyingTurn(player, lib.shuoyeHt.roundTurnKey());
+            await lib.skill.shuoye_ht_kehun_record.getYuan(player, player);
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_kehun_dying
 //#noname-kit-begin skill:shuoye_ht_kehun_yuan
     //【刻魂】获得【源】的后续：本轮计入「获得过【源】」；常形态下由【掠天】回复1点体力并进入幻形态
     shuoye_ht_kehun_yuan: {
@@ -33042,14 +33069,16 @@ shuoye_shanxian: {
     },
 //#noname-kit-end skill:shuoye_ht_turn
 //#noname-kit-begin skill:shuoye_ht_liaotian
-    //【掠天】（常）：每轮限三次，获得未记录点数的牌时可移动场上一张牌，随后由被取走牌的角色判定
-    // 获得的牌看 event.cards（gainAfter），被取走牌的角色看 gain 事件的 source / 对方失去的牌
-    // popup:false → 不让引擎自动 log（否则日志与台词都会出现两份），由 content 里的 logSkill 统一发声
+    //【掠天】（常）：获得未记录点数的牌时可移动场上一张牌（每轮限三次）；
+    // **被你获得牌的角色自动判定**（不询问、不限次数），别人把牌移动到你装备区也算“被获得”。
+    // 获得的牌看 trigger.cards；来源看 gain 的 source / equip 的 losing_map / 对方失去的牌
+    // popup:false → 引擎不自动 log，由 content 里的 logSkill 统一发声；forced → 判定不弹“是否发动”
     shuoye_ht_liaotian: {
         audio: "ext:朔夜/audio/skill:2",
         popup: false,
+        forced: true,
         trigger: {
-            player: "gainAfter",
+            player: ["gainAfter", "equipAfter"],
         },
         logAudio(n) {
             const base = "ext:朔夜/audio/skill/shuoye_ht_liaotian";
@@ -33057,21 +33086,23 @@ shuoye_shanxian: {
         },
         filter(event, player) {
             if (!player.hasSkill("shuoye_ht_liaotian")) return false;
-            // 开局发牌（gameStart / gameDraw）阶段不打扰玩家，只从正式回合开始响应
-            // ！getParent(name) 不带第二参 true 时，找不到会返回 {}（truthy），
-            // 所以原来这句等于恒 true，掠天从来不会发动（判定/移动都不敢出现）。
-            // 必须传 forced=true 才会在没找到时返回 undefined。
-            if (typeof event.getParent === "function" && (event.getParent("gameStart", true) || event.getParent("gameDraw", true))) return false;
-            if (typeof _status === "undefined" || !_status || !_status.currentPhase) return false;
-            if (lib.shuoyeHt.roundUsed(player, "shuoye_ht_liaotian_used") >= 3) return false;
-            // 掠天自己“移动装备到装备区”产生的那次获得不再重复触发（由掠天 content 直接让原主判定）
+            // 掠天自己“移动装备”产生的那次获得不再单独触发一次（由 content 拿原主去判定）
             if (event.shuoyeHtNoLiaotian) return false;
+            // ♦ 交牌会再触发一次判定（描述：判定不限次数）；这里只是防极端连锁爆栈的深度兜底
+            if (typeof event.shuoyeHtChain === "number" && event.shuoyeHtChain > 8) return false;
             const gained = event.cards || [];
             if (!gained.length) return false;
-            // ① 判定：只要确实是你从别人那里获得牌（有交出牌的角色）就要判定，**不看记录**。
-            // ② 移动：只有“获得你自己刻魂记录里没有的点数”时才有（看获得之前的快照）。
-            // 两个条件任一成立就触发；本轮次数两者共用。
+            // ！gain 事件的 name 是 "gain"（gainAfter 只是触发名），equip 事件是 "equip"
+            const isGain = event.name === "gain";
+            // 开局发牌（gameStart / gameDraw）阶段不打扰玩家
+            // ！getParent(name) 不带第二参 true 时找不到会返回 {}（truthy），必须传 true
+            if (isGain && typeof event.getParent === "function" && (event.getParent("gameStart", true) || event.getParent("gameDraw", true))) return false;
+            // ① 判定路线：只要确实有“被你获得牌的角色”就自动判定，不限次数、不看记录，
+            //   也不要求当前是某个人的回合（轮末噬辉使用顺手牵羊、别人回合给牌都能触发）。
             if (lib.shuoyeHt.donor(event, player, gained)) return true;
+            // ② 移动路线：只有真正的“获得”、且是你刻魂记录里没有的点数，且本轮未满 3 次
+            if (!isGain) return false;
+            if (lib.shuoyeHt.roundUsed(player, "shuoye_ht_liaotian_used") >= 3) return false;
             const rec = Array.isArray(event.shuoye_ht_prev_record) ? event.shuoye_ht_prev_record : lib.shuoyeHt.record(player);
             return gained.some(function (card) {
                 const num = get.number(card);
@@ -33081,19 +33112,26 @@ shuoye_shanxian: {
         async content(event, trigger, player) {
             const gained = (trigger.cards || []).slice(0);
             const donor = lib.shuoyeHt.donor(trigger, player, gained);
-            lib.shuoyeHt.roundAdd(player, "shuoye_ht_liaotian_used");
             player.logSkill("shuoye_ht_liaotian", donor || undefined);
             player.markSkill("shuoye_ht_kehun");
-            // ① 移动：仅当本次获得的是“你自己记录里没有的点数”
-            const rec = Array.isArray(trigger.shuoye_ht_prev_record) ? trigger.shuoye_ht_prev_record : lib.shuoyeHt.record(player);
-            const hasNew = gained.some(function (card) {
-                const num = get.number(card);
-                return num > 0 && rec.indexOf(num) < 0;
-            });
             let moveDonor = null;
-            if (hasNew) {
-                const moved = await lib.shuoyeHt.moveFieldCard(player, "掠天：可移动场上一张牌");
-                if (moved && moved.donor) moveDonor = moved.donor;
+            // ① 移动：只有真正的“获得”（事件名 "gain"）+ 未记录点数 + 本轮未满 3 次时才有
+            //    （判定不占这个额度；"equip" 事件是别人把牌移动到你的装备区，只判定不移动）
+            if (trigger.name === "gain" && lib.shuoyeHt.roundUsed(player, "shuoye_ht_liaotian_used") < 3) {
+                const rec = Array.isArray(trigger.shuoye_ht_prev_record) ? trigger.shuoye_ht_prev_record : lib.shuoyeHt.record(player);
+                const hasNew = gained.some(function (card) {
+                    const num = get.number(card);
+                    return num > 0 && rec.indexOf(num) < 0;
+                });
+                if (hasNew) {
+                    // 移动装备也算“被你获得牌”：拿 moveFieldCard 返回的原主去判定。
+                    // 场上没牌 / 玩家取消时 moveFieldCard 直接返回 false（不会弹选牌框），也不计次数
+                    const moved = await lib.shuoyeHt.moveFieldCard(player, "掠天：可移动场上一张牌");
+                    if (moved) {
+                        lib.shuoyeHt.roundAdd(player, "shuoye_ht_liaotian_used");
+                        if (moved.donor) moveDonor = moved.donor;
+                    }
+                }
             }
             // ② 判定：被你获得牌的每个角色都判定（本次获得牌的来源 + 移动装备牌的原主）
             const donors = [];
@@ -33136,9 +33174,9 @@ shuoye_shanxian: {
                         }
                     }
                 } else if (suit === "diamond") {
-                    game.log(player, "的【掠天】判定为", "#r♦", "，", current, "摸两张牌并交给", player, "一张牌");
+                    game.log(player, "的【掠天】判定为", "#r♦", "，", current, "摸一张牌并交给", player, "一张牌");
                     if (current.isAlive()) {
-                        await current.draw(2);
+                        await current.draw(1);
                         if (current.countCards("he") && player.isAlive()) {
                             const res = await current
                                 .chooseCard({
@@ -33152,7 +33190,13 @@ shuoye_shanxian: {
                                 })
                                 .forResult();
                             if (res && res.bool && res.cards && res.cards.length) {
-                                await player.gain(res.cards, current, "giveAuto");
+                                // ♦ 对方交牌给你 = 又一次“被你获得牌” → 会再触发一次判定（判定不限次数），
+                                // 用 shuoyeHtChain 记录连锁深度，只作防爆栈兜底
+                                const next = player.gain(res.cards, current, "giveAuto");
+                                try {
+                                    if (next && next.set) next.set("shuoyeHtChain", (typeof trigger.shuoyeHtChain === "number" ? trigger.shuoyeHtChain : 0) + 1);
+                                } catch (e) {}
+                                await next;
                             }
                         }
                     }
@@ -34599,6 +34643,28 @@ if (!lib.shuoyeHt) {
             const cur = typeof _status !== "undefined" && _status && _status.currentPhase ? _status.currentPhase : null;
             return "t" + round + "|" + (cur && cur.playerid != null ? cur.playerid : "-");
         },
+        // 真正的「回合」标识（轮次 + 当前回合角色）：【刻魂】「每回合首次濒死」用
+        // turnKey 是「每个阶段」变的，不能用来做“每回合”
+        roundTurnKey() {
+            const round = typeof game.roundNumber === "number" ? game.roundNumber : 0;
+            const cur = typeof _status !== "undefined" && _status && _status.currentPhase ? _status.currentPhase : null;
+            return "r" + round + "|" + (cur && cur.playerid != null ? cur.playerid : "-");
+        },
+        // 本回合是否已经因【刻魂】濒死取过【源】（广播写入，客机 filter 也能读到）
+        getKehunDyingTurn(player) {
+            return player && player.storage ? player.storage.shuoyeHtKehunDying : null;
+        },
+        setKehunDyingTurn(player, key) {
+            game.broadcastAll(
+                function (p, k) {
+                    if (!p) return;
+                    if (!p.storage) p.storage = {};
+                    p.storage.shuoyeHtKehunDying = k;
+                },
+                player,
+                key,
+            );
+        },
         // 入幻：只有本人「选择从武将牌获得【源】」时才触发（由刻魂满 12 点的结算调用）
         // 其它途径获得【源】（别人拿走、被技能拿走）不再入幻
         // 结算顺序按描述：回复1点体力 → 摸两张牌 → 入幻（换形态/换肤/超神展示）
@@ -34627,8 +34693,27 @@ if (!lib.shuoyeHt) {
         // 找出「被你获得牌的角色」：优先取 gain 事件的来源，其次从各角色失去的牌里反查
         donor(trigger, player, gained) {
             if (!trigger) return null;
+            // 1）gain 事件自带的来源角色
             const src = trigger.source;
             if (src && src !== player && src.isIn && src.isIn()) return src;
+            // 2）equip 事件：装备内容会给原主建 lose 并记在 losing_map 上，
+            //    所以“别人把牌移动到你装备区”也能追到原主
+            try {
+                const map = trigger.losing_map;
+                if (map) {
+                    const pool = typeof _status !== "undefined" && _status.connectMode ? lib.playerOL : game.playerMap;
+                    for (const id in map) {
+                        const list = map[id] && map[id][0];
+                        if (!list || !list.length) continue;
+                        for (const card of list) {
+                            if (gained.indexOf(card) < 0) continue;
+                            const p = pool[id];
+                            if (p && p !== player && p.isIn()) return p;
+                        }
+                    }
+                }
+            } catch (e) {}
+            // 3）兜底：这次事件里谁失去了这些牌
             if (typeof trigger.getl !== "function") return null;
             for (const p of game.filterPlayer()) {
                 if (p === player) continue;

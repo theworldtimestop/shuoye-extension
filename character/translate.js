@@ -1779,11 +1779,11 @@ shuoye_kuanggu: "狂骨",
 //#noname-kit-end translate:shuoye_huan_tianjiangshi
 //#noname-kit-begin translate:shuoye_ht_kehun
     shuoye_ht_kehun: "刻魂",
-    shuoye_ht_kehun_info: "游戏开始时，你将牌堆中一个点数所有牌暗置于武将牌上，称为【源】。每名角色记录获得过的点数，一名角色记录12个点数后，可从中选择获得一张并清除记录。",
+    shuoye_ht_kehun_info: "游戏开始时你将牌堆中一个点数所有牌暗置于武将牌上称为【源】，每名角色记录获得过的点数。一名角色记录12个点数后或你每回合首次濒死时，可恢复一点体力从中选择获得一张并清除记录。",
 //#noname-kit-end translate:shuoye_ht_kehun
 //#noname-kit-begin translate:shuoye_ht_liaotian
     shuoye_ht_liaotian: "掠天",
-    shuoye_ht_liaotian_info: "每轮限三次，你获得未记录点数牌时，可移动场上一张牌。被你获得牌角色进行判定：若为♥，其失去1点体力；♠，其直到你下个回合结束时无法响应你的牌；♣，其弃置任意张牌，令你弃置等量牌；♦，其摸两张牌，交给你一张牌。你获得【源】时，回复1点体力、摸两张牌，入幻。",
+    shuoye_ht_liaotian_info: "每轮限三次，你获得未记录点数牌时可移动场上一张牌。被你获得牌角色进行判定，若为♥其失去一点体力♠其直到你下个回合结束时无法响应你的牌♣其弃置任意张牌令你弃置等量牌♦其摸一张牌交给你一张牌。你获得【源】时回复一点体力摸两张牌入幻。",
 //#noname-kit-end translate:shuoye_ht_liaotian
 //#noname-kit-begin translate:shuoye_ht_chaoshen
     shuoye_ht_chaoshen: "超神",

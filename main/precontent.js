@@ -154,7 +154,11 @@ function shuoyeHtInstallVoiceBoost() {
         //   现在只在引擎建好 audio 元素之后给它挂一个增益节点：解析、重试、录像、去重全由引擎负责。
         // 热重载安全：始终包住「最早那个」playAudio，而不是套娃
         if (!game._shuoyeHtRawPlayAudio) game._shuoyeHtRawPlayAudio = game.playAudio;
-        game._shuoyeHtVoiceGain = 2;
+        // 本角色语音的音量倍率（相对引擎默认台词音量 volumn_audio/8）：
+        // ！为什么之前改成 1.4 听起来没变小：1.4 和 2 都超过 1.0，浏览器输出被削波到上限，
+        //   两者都是“满音量＋失真”，所以听不出差别。要真的变小只能按比例压元素音量（≤1 不削波）。
+        //   默认引擎音量已=最大时，0.7 就是“响度确实小 30%”；想要更大且有削波就填 >1（自动走 WebAudio 增益）。
+        game._shuoyeHtVoiceGain = 0.7;
         // 只接管这两类文件：本角色的技能台词 + 本角色的阵亡台词；其它音频一律不动
         game._shuoyeHtVoiceDirs = ["朔夜/audio/skill/shuoye_ht_", "朔夜/audio/die/shuoye_huan_tianjiangshi"];
         // 给引擎建好的 audio 元素挂增益（函数体内只引用全局，任何情况下重新编译都安全）
@@ -162,8 +166,14 @@ function shuoyeHtInstallVoiceBoost() {
             try {
                 if (!audio || audio._shuoyeHtBoosted) return;
                 audio._shuoyeHtBoosted = true;
-                const boost = typeof gain === "number" && gain > 1 ? gain : 2;
+                const multi = typeof gain === "number" && gain > 0 ? gain : 1;
                 const base = lib.config && typeof lib.config.volumn_audio === "number" ? lib.config.volumn_audio / 8 : 1;
+                // ≤1：直接按比例改元素音量——不会削波，调多少就小多少（真正能听出来的降低）
+                if (multi <= 1) {
+                    audio.volume = Math.max(0, Math.min(1, base * multi));
+                    return;
+                }
+                const boost = multi;
                 const Ctx = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
                 if (Ctx) {
                     try {
@@ -192,26 +202,43 @@ function shuoyeHtInstallVoiceBoost() {
                 audio.volume = Math.min(1, Math.max(0, base) * boost);
             } catch (e) {}
         };
+        // 同一句台词的最短间隔（毫秒）：一句台词播了之后 5 秒内不再重复
+        game._shuoyeHtVoiceGap = 5000;
         // playAudio 是本机播放函数（不会被广播），但函数体仍只引用全局，双重保险。
         game.playAudio = function (params) {
             const g = game;
             const raw = g._shuoyeHtRawPlayAudio;
             if (typeof raw !== "function") return;
-            // 先让引擎按原逻辑建元素、定路径、处理 onError 重试与录像记录
-            const audio = raw.apply(g, arguments);
+            let path = "";
+            let mine = false;
             try {
                 const arr = Array.prototype.slice.call(arguments);
                 const opts = arr.length === 1 && arr[0] && typeof arr[0] === "object" ? arr[0] : null;
-                const path = opts && typeof opts.path === "string" ? opts.path : arr.filter((x) => typeof x === "string" || typeof x === "number").join("/");
+                path = opts && typeof opts.path === "string" ? opts.path : arr.filter((x) => typeof x === "string" || typeof x === "number").join("/");
                 const dirs = g._shuoyeHtVoiceDirs;
-                const boost = g._shuoyeHtVoiceBoost;
-                if (audio && path && dirs && typeof boost === "function") {
+                if (path && dirs) {
                     for (let i = 0; i < dirs.length; i++) {
                         if (path.indexOf(dirs[i]) >= 0) {
-                            boost(audio, g._shuoyeHtVoiceGain);
+                            mine = true;
                             break;
                         }
                     }
+                }
+                // 同一句台词（同一个文件）5 秒内不重复播
+                if (mine) {
+                    if (!lib.shuoyeHtVoiceLast) lib.shuoyeHtVoiceLast = {};
+                    const last = Number(lib.shuoyeHtVoiceLast[path]) || 0;
+                    if (Date.now() - last < (g._shuoyeHtVoiceGap || 5000)) return null;
+                }
+            } catch (e) {}
+            // 先让引擎按原逻辑建元素、定路径、处理 onError 重试与录像记录
+            const audio = raw.apply(g, arguments);
+            try {
+                if (audio && mine) {
+                    if (!lib.shuoyeHtVoiceLast) lib.shuoyeHtVoiceLast = {};
+                    lib.shuoyeHtVoiceLast[path] = Date.now();
+                    const boost = g._shuoyeHtVoiceBoost;
+                    if (typeof boost === "function") boost(audio, g._shuoyeHtVoiceGain);
                 }
             } catch (e) {}
             return audio;
