@@ -46,6 +46,14 @@ game.import("character", function () {
 			shuoye_yuantoushanwo: [["shuoye_yuantoushanwo_awaken", ["ext:朔夜/image/shuoye_yuantoushanwo_awaken.jpg"]]],
 			// 【帝皇之戎】阴形态（帝皇之御）立绘，由【万煌】切换时 player.changeSkin 调用
 			shuoye_dihuangzhirong: [["shuoye_dihuangzhirong_yu", ["ext:朔夜/image/shuoye_dihuangzhirong_yu.png"]]],
+			// 【幻·天将士】入幻形态立绘（由 lib.shuoyeHt.switchForm 调 player.changeSkin 切换）
+			// die: 带上阵亡语音，否则换入幻皮肤后「阵亡台词」会去查 #<皮肤名>:die 而空着
+			shuoye_huan_tianjiangshi: [
+				[
+					"shuoye_huan_tianjiangshi_ruhuan",
+					["ext:朔夜/image/shuoye_huan_tianjiangshi_ruhuan.jpg", "die:ext:朔夜/audio/die/shuoye_huan_tianjiangshi1.mp3"],
+				],
+			],
 			// 【缠流子】技能立绘：首次获得 / 每回合首次发动时由 lib.shuoyeChan 调 player.changeSkin 切换
 			shuoye_chanliuzi: [
 				["shuoye_chanliuzi_skin_yiti", ["ext:朔夜/image/shuoye_chanliuzi_skin_yiti.jpg"]],

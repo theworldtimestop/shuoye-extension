@@ -4,6 +4,23 @@ const translates = {
 //#noname-kit-begin translate:shuoye_nilu
     shuoye_nilu: "尼禄",
 //#noname-kit-end translate:shuoye_nilu
+    // 【时罪】应变效果的卡片标记（文案与官方应变牌包一致；应变牌包未启用时本包自行结算）
+    "shuoye_ht_yb_add_tag": "应变·目标+1",
+    "shuoye_ht_yb_remove_tag": "应变·目标-1",
+    "shuoye_ht_yb_damage_tag": "应变·伤害+1",
+    "shuoye_ht_yb_draw_tag": "应变·摸一张牌",
+    "shuoye_ht_yb_gain_tag": "应变·获得响应的牌",
+    "shuoye_ht_yb_hit_tag": "应变·不可被响应",
+    "shuoye_ht_yb_all_tag": "应变·执行所有选项",
+    // 应变牌包未启用时的卡片标记兜底文案（包内已有相同文案，后加载者覆盖，内容一致）
+    "yingbian_force_tag": "应变",
+    "yingbian_add_tag": "(目标+)",
+    "yingbian_remove_tag": "(目标-)",
+    "yingbian_damage_tag": "(伤害+)",
+    "yingbian_draw_tag": "(摸牌)",
+    "yingbian_gain_tag": "(反甲)",
+    "yingbian_hit_tag": "(强命)",
+    "yingbian_all_tag": "(双项)",
 //#noname-kit-begin translate:shuoye_huangjinzhibei
     shuoye_huangjinzhibei: `<span class="shs-gold" style="color:#AA0000;-webkit-text-stroke:0.4px #E8C25A;text-shadow:0 0 3px rgba(232,194,90,.8),0 0 9px rgba(150,20,20,.55);font-weight:700;">黄金之杯</span>`,
     shuoye_huangjinzhibei_info: "锁定技，游戏开始时，你从游戏外获得666张点数为6的【影】置入黄金之杯。你的回合仅有判定、出牌和弃牌阶段。出牌阶段开始时，你从黄金之杯获得6张牌；你的摸牌与判定牌改为从黄金之杯取等量牌。这些牌进入弃牌堆时销毁。黄金之杯归零时，你死亡。",
@@ -1729,7 +1746,7 @@ shuoye_kuanggu: "狂骨",
 //#noname-kit-end translate:shuoye_tianxundao
 //#noname-kit-begin translate:shuoye_ninglun
     shuoye_ninglun: "宁论",
-    shuoye_ninglun_info: "你的回合开始时，你可令一名其他角色下回合一项-1：①体力②体力上限③摸牌数④造成的伤害⑤出杀次数（每名角色每项限一次）。然后你本回合获得对应加成：①回复1点体力②增加1点体力上限③每次摸牌数+1④造成的伤害+1⑤使用【杀】的次数上限+1。",
+    shuoye_ninglun_info: "你的回合开始时，可令一名其他角色下回合一项-1①体力②体力上限③摸牌数④造成的伤害⑤出杀次数（每名角色每项限一次）。然后你本回合获得对应加成。",
 //#noname-kit-end translate:shuoye_ninglun
 //#noname-kit-begin translate:shuoye_zhihai
     shuoye_zhihai: "支骸",
@@ -1750,5 +1767,47 @@ shuoye_kuanggu: "狂骨",
 //#noname-kit-begin translate:shuoye_ninglun_mod_sha
     shuoye_ninglun_mod_sha: "宁论·出杀次数",
 //#noname-kit-end translate:shuoye_ninglun_mod_sha
+//#noname-kit-begin translate:shuoye_huan_tianjiangshi
+    shuoye_huan_tianjiangshi: "幻·天将士",
+    // 原版幻系列（huan_*）写法：名字前缀交给 lib.namePrefix 上色
+    // （「幻」= color #ffff99 + nature firemm，即金色字 + 红色激光），点保持普通
+    shuoye_huan_tianjiangshi_prefix: "幻·",
+    // 【源】牌的 gaintag 标签（引擎用 get.translation(tag) 显示，不补会直接印出 shuoye_ht_yuan 这种英文 id）
+    shuoye_ht_yuan: "源",
+    // 每人点数记录标记的名称（marktext 为「记」）
+    shuoye_ht_jilu: "点数记录",
+//#noname-kit-end translate:shuoye_huan_tianjiangshi
+//#noname-kit-begin translate:shuoye_ht_kehun
+    shuoye_ht_kehun: "刻魂",
+    shuoye_ht_kehun_info: "游戏开始时，你将牌堆中一个点数所有牌暗置于武将牌上，称为【源】。每名角色记录获得过的点数，一名角色记录12个点数后，可从中选择获得一张并清除记录。",
+//#noname-kit-end translate:shuoye_ht_kehun
+//#noname-kit-begin translate:shuoye_ht_liaotian
+    shuoye_ht_liaotian: "掠天",
+    shuoye_ht_liaotian_info: "每轮限三次，你获得未记录点数牌时，可移动场上一张牌。被你获得牌角色进行判定：若为♥，其失去1点体力；♠，其直到你下个回合结束时无法响应你的牌；♣，其弃置任意张牌，令你弃置等量牌；♦，其摸两张牌，交给你一张牌。你获得【源】时，回复1点体力、摸两张牌，入幻。",
+//#noname-kit-end translate:shuoye_ht_liaotian
+//#noname-kit-begin translate:shuoye_ht_chaoshen
+    shuoye_ht_chaoshen: "超神",
+    shuoye_ht_chaoshen_info: "你入幻时或每轮开始时，随机展示X（你武将牌上【源】数）名武将，你可选择本轮获得其中两个技能。",
+//#noname-kit-end translate:shuoye_ht_chaoshen
+//#noname-kit-begin translate:shuoye_ht_duwang
+    shuoye_ht_duwang: "独往",
+    shuoye_ht_duwang_info: "出牌阶段，若你锦囊牌数不小于2，可与一名角色各重铸两张锦囊牌。以此法获得的牌无任何限制且不可被响应。",
+//#noname-kit-end translate:shuoye_ht_duwang
+//#noname-kit-begin translate:shuoye_ht_ruomeng
+    shuoye_ht_ruomeng: "若梦",
+    shuoye_ht_ruomeng_info: "你每回合首次受到伤害时，可令来源本回合非锁定技失效，然后你可使用一张牌，若此牌造成伤害，你回复1点体力。每轮结束时，若你本轮未获得【源】，你失去1点体力上限退幻。",
+//#noname-kit-end translate:shuoye_ht_ruomeng
+//#noname-kit-begin translate:shuoye_ht_shihui
+    shuoye_ht_shihui: "噬辉",
+    shuoye_ht_shihui_info: "你每回合首次成为非装备牌目标时，记录牌名，每轮结束时依次使用之。",
+//#noname-kit-end translate:shuoye_ht_shihui
+//#noname-kit-begin translate:shuoye_ht_shizui
+    shuoye_ht_shizui: "时罪",
+    shuoye_ht_shizui_info: "出牌阶段，你可弃置点数之和不大于13的两张牌，从牌堆或弃牌堆获得一张和或差点数牌。以此法获得的牌随机获得一项应变效果。",
+//#noname-kit-end translate:shuoye_ht_shizui
+//#noname-kit-begin translate:shuoye_ht_kill
+    shuoye_ht_kill: "击杀",
+    shuoye_ht_kill_info: "你击杀一名其他角色后，说出击杀台词。",
+//#noname-kit-end translate:shuoye_ht_kill
 };
 export default translates;

@@ -50,5 +50,7 @@ const characterTitles = {
 	shuoye_sunhanhua: "剑仙",
 	// 【天循道】魂帝
 	shuoye_tianxundao: "魂帝",
+	// 【幻·天将士】忧愁的希望
+	shuoye_huan_tianjiangshi: "忧愁的希望",
 };
 export default characterTitles;

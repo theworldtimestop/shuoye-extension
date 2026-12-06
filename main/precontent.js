@@ -8,6 +8,266 @@ const SHUOYE_EMOTION_SRC = "extension/朔夜/image/emotion/shuoye_emotion/";
 const SHUOYE_EMOTION_DEST = "image/emotion/shuoye_emotion/";
 const SHUOYE_EMOTION_NAMES = Array.from({ length: 15 }, (_, i) => `${i + 1}.gif`);
 
+// ===== 【幻·天将士】时罪：应变效果兜底 =====
+// 引擎在 useCard 里无条件触发 "yingbian" 事件，但真正结算应变效果的 _yingbian / yingbian_changeTarget
+// 来自官方「应变」牌包。未启用该牌包时补一份等效技能，让【时罪】挂上的 yingbian_force + yingbian_<效果>
+// 仍然生效；牌包已启用时直接跳过，不会重复结算。
+function shuoyeHtInstallYingbianFallback() {
+    try {
+        if (!lib.yingbian || !lib.skill) return;
+        const needGlobal = [];
+        if (!lib.skill._yingbian) {
+            lib.skill._yingbian = {
+                trigger: { player: "yingbian" },
+                forced: true,
+                popup: false,
+                ruleSkill: true,
+                forceLoad: true,
+                filter(event, player) {
+                    const card = event.card;
+                    if (!card || card.yingbian) return false;
+                    return get.cardtag(card, "yingbian_force");
+                },
+                async content(event, trigger, player) {
+                    const card = trigger.card;
+                    if (!card || card.yingbian) return;
+                    card.yingbian = true;
+                    let done = false;
+                    lib.yingbian.effect.forEach(function (fn, key) {
+                        if (!get.cardtag(card, "yingbian_" + key)) return;
+                        game.yingbianEffect(trigger, fn);
+                        done = true;
+                    });
+                    if (done) {
+                        game.log(player, "触发了", card, "的应变效果");
+                        // yingbian_changeTarget 由下面全局注册，不再 addTempSkill，避免同一技能被重复触发
+                    }
+                },
+            };
+            needGlobal.push("_yingbian");
+        }
+        if (!lib.skill.yingbian_changeTarget) {
+            // 与官方应变牌包同义：实现「目标+1 / 目标-1」两种应变效果
+            lib.skill.yingbian_changeTarget = {
+                trigger: { player: "useCard2" },
+                forced: true,
+                popup: false,
+                charlotte: true,
+                filter(event, player) {
+                    if (event.yingbian_removeTarget && event.targets && event.targets.length > 1) return true;
+                    if (!event.yingbian_addTarget) return false;
+                    const info = get.info(event.card);
+                    if (!info || info.allowMultiple === false) return false;
+                    if (event.targets && !info.multitarget) {
+                        return game.hasPlayer(function (current) {
+                            return (
+                                !event.targets.includes(current) &&
+                                lib.filter.targetEnabled2(event.card, player, current) &&
+                                lib.filter.targetInRange(event.card, player, current)
+                            );
+                        });
+                    }
+                    return false;
+                },
+                async content(event, trigger, player) {
+                    if (trigger.yingbian_addTarget) {
+                        const result2 = await player
+                            .chooseTarget("应变：是否为" + get.translation(trigger.card) + "增加一个目标？", function (card, player2, target) {
+                                const evt = _status.event.getTrigger();
+                                return (
+                                    !evt.targets.includes(target) &&
+                                    lib.filter.targetEnabled2(evt.card, player2, target) &&
+                                    lib.filter.targetInRange(evt.card, player2, target)
+                                );
+                            })
+                            .forResult();
+                        if (result2 && result2.bool && result2.targets && result2.targets.length) {
+                            const target = result2.targets[0];
+                            game.log(player, "发动应变效果，令", target, "也成为了", trigger.card, "的目标");
+                            trigger.targets.add(target);
+                        }
+                    }
+                    if (!trigger.yingbian_removeTarget || !trigger.targets || trigger.targets.length <= 1) return;
+                    const result = await player
+                        .chooseTarget("应变：是否为" + get.translation(trigger.card) + "减少一个目标？", function (card, player2, target) {
+                            const evt = _status.event.getTrigger();
+                            return evt.targets.includes(target);
+                        })
+                        .forResult();
+                    if (result && result.bool && result.targets && result.targets.length) {
+                        const target = result.targets[0];
+                        game.log(player, "发动应变效果，将", target, "从", trigger.card, "的目标中移除了");
+                        trigger.targets.remove(target);
+                    }
+                },
+            };
+            needGlobal.push("yingbian_changeTarget");
+        }
+        // 只把自己补的技能注册成全局（官方应变牌包已加载时不要干涉它的技能配置）
+        for (const key of needGlobal) {
+            if (lib.skill[key] && !lib.skill.global.includes(key)) game.addGlobalSkill(key);
+        }
+    } catch (e) {
+        try {
+            console.warn("[朔夜] 应变兜底技能注册失败", e);
+        } catch (err) {}
+    }
+}
+shuoyeHtInstallYingbianFallback();
+
+// ===== 【幻·天将士】台词音量翻倍（×2） =====
+// HTMLMediaElement.volume 上限是 1，而且引擎会再按「台词音量」/8 缩小，
+// 所以照【李信】playBoosted / 【尼禄】voice 的做法：AudioContext + GainNode 放大 2 倍。
+// 只接管本武将的技能台词与阵亡语音（按技能 id / 武将名匹配），其它技能仍走引擎原逻辑；
+// 音频仍只播本机（与引擎一致），联机时由 broadcast 让各端各自播。
+// ===== 【幻·天将士】武将名里的「幻」照原版幻系列（huan_*）的前缀写法 =====
+// 原版写法：translate 里写 <武将ID>_prefix，引擎 get.slimName → get.prefixSpan 按 lib.namePrefix 的配置
+// 把前缀渲染成带颜色的 span（「幻」= color #ffff99 + nature firemm，即金色字 + 红色激光）。
+// 本武将名字是「幻·天将士」（带分隔点），所以注册一个「幻·」前缀：幻 用原版样式、点保持普通，
+// 并且跟随设置里的「武将前缀」（默认/不显示颜色/不显示前缀）。
+function shuoyeHtInstallNamePrefix() {
+    try {
+        if (!lib.namePrefix || typeof lib.namePrefix.set !== "function") return;
+        if (lib.namePrefix.has("幻·")) return;
+        lib.namePrefix.set("幻·", {
+            getSpan: function () {
+                return get.prefixSpan("幻") + "·";
+            },
+        });
+    } catch (e) {
+        try {
+            console.warn("[朔夜] 幻·天将士 名字前缀注册失败", e);
+        } catch (err) {}
+    }
+}
+shuoyeHtInstallNamePrefix();
+
+function shuoyeHtInstallVoiceBoost() {
+    try {
+        if (!game || typeof game.trySkillAudio !== "function") return;
+        // 热重载安全：始终包住「最早那个」原函数，而不是套娃
+        if (!game._shuoyeHtRawSkillAudio) game._shuoyeHtRawSkillAudio = game.trySkillAudio;
+        if (!game._shuoyeHtRawDieAudio && typeof game.tryDieAudio === "function") game._shuoyeHtRawDieAudio = game.tryDieAudio;
+        const OWN = [
+            "shuoye_ht_kehun",
+            "shuoye_ht_liaotian",
+            "shuoye_ht_shihui",
+            "shuoye_ht_shizui",
+            "shuoye_ht_chaoshen",
+            "shuoye_ht_duwang",
+            "shuoye_ht_ruomeng",
+            "shuoye_ht_kill",
+        ];
+        const GAIN = 2;
+        // 播一个台词文件（倍数增益）。作为 broadcast 回调时它只依赖全局 lib / Audio / window，没有闭包变量。
+        const play = function (path, gain) {
+            try {
+                if (typeof Audio === "undefined") return;
+                // 与引擎 game.playAudio / trySkillAudio 保持一致的前置判断：
+                // 一、关闭台词语音时不播；二、录像回放时不额外发声音
+                if (!lib.config || !lib.config.background_speak) return;
+                if (typeof _status !== "undefined" && _status && _status.video) return;
+                // 三、同一句在 1 秒内不重复（repeated_audio 关闭时），避免连续触发时声音叠着
+                if (!lib.config.repeat_audio) {
+                    if (!lib.shuoyeHtVoiceLast) lib.shuoyeHtVoiceLast = {};
+                    const now = Date.now();
+                    if (now - (Number(lib.shuoyeHtVoiceLast[path]) || 0) < 1000) return;
+                    lib.shuoyeHtVoiceLast[path] = now;
+                }
+                // 本函数绕过了引擎的 playAudio，录像的 addVideo 记录得自己补，否则回放里没这几句
+                try {
+                    if (game && typeof game.addVideo === "function") {
+                        game.addVideo("playAudio", null, "ext:" + String(path).replace(/^extension\//, ""));
+                    }
+                } catch (e) {}
+                const boost = typeof gain === "number" && gain > 0 ? gain : 2;
+                const audio = new Audio(lib.assetURL + path);
+                const base = lib.config && typeof lib.config.volumn_audio === "number" ? lib.config.volumn_audio / 8 : 1;
+                audio.volume = Math.max(0, Math.min(1, base));
+                let ctx = null;
+                try {
+                    const Ctx = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
+                    if (Ctx) {
+                        ctx = new Ctx();
+                        if (ctx.state === "suspended") {
+                            try {
+                                ctx.resume();
+                            } catch (e) {}
+                        }
+                        const src = ctx.createMediaElementSource(audio);
+                        const gainNode = ctx.createGain();
+                        gainNode.gain.value = boost;
+                        src.connect(gainNode);
+                        gainNode.connect(ctx.destination);
+                    }
+                } catch (e) {
+                    try {
+                        if (ctx) ctx.close();
+                    } catch (e2) {}
+                    ctx = null;
+                }
+                if (!ctx) {
+                    try {
+                        audio.volume = Math.min(1, Math.max(0, base) * boost);
+                    } catch (e) {}
+                }
+                const close = function () {
+                    try {
+                        if (ctx && ctx.state !== "closed") ctx.close();
+                    } catch (e) {}
+                };
+                if (ctx) {
+                    audio.addEventListener("ended", close);
+                    setTimeout(close, 30000);
+                }
+                const p = audio.play && audio.play();
+                if (p && p.catch) p.catch(function () {});
+            } catch (e) {}
+        };
+        const rawSkillAudio = game._shuoyeHtRawSkillAudio;
+        game.trySkillAudio = function (skill, player, directaudio, nobroadcast, skillInfo, args) {
+            try {
+                if (OWN.indexOf(skill) >= 0) {
+                    const info = lib.skill[skill];
+                    if (!info) return rawSkillAudio.apply(game, arguments);
+                    // 与原逻辑保持一致：direct 技能需 directaudio 才播，全局技能需 forceaudio
+                    if (info.direct && !directaudio) return;
+                    if (lib.skill.global.includes(skill) && !info.forceaudio) return;
+                    const index = args && typeof args[0] === "number" && args[0] > 0 ? args[0] : 1;
+                    const path = "extension/朔夜/audio/skill/" + skill + index + ".mp3";
+                    if (!nobroadcast) game.broadcast(play, path, GAIN);
+                    play(path, GAIN);
+                    return;
+                }
+            } catch (e) {}
+            return rawSkillAudio.apply(game, arguments);
+        };
+        const rawDieAudio = game._shuoyeHtRawDieAudio;
+        if (typeof rawDieAudio === "function") {
+            game.tryDieAudio = function (player) {
+                try {
+                    const names = [];
+                    if (typeof player === "string") names.push(player);
+                    else if (player) names.push(player.name, player.name1, player.name2);
+                    if (player && Array.isArray(player.tempname)) names.addArray(player.tempname);
+                    if (names.indexOf("shuoye_huan_tianjiangshi") >= 0) {
+                        const path = "extension/朔夜/audio/die/shuoye_huan_tianjiangshi1.mp3";
+                        game.broadcast(play, path, GAIN);
+                        play(path, GAIN);
+                        return;
+                    }
+                } catch (e) {}
+                return rawDieAudio.apply(game, arguments);
+            };
+        }
+    } catch (e) {
+        try {
+            console.warn("[朔夜] 幻·天将士台词音量接管失败", e);
+        } catch (err) {}
+    }
+}
+shuoyeHtInstallVoiceBoost();
+
 function shuoyeEmotionCache() {
     if (!_status.emotion_cache) _status.emotion_cache = {};
     _status.emotion_cache[SHUOYE_EMOTION_PACK] = SHUOYE_EMOTION_NAMES;
@@ -1069,6 +1329,30 @@ export async function precontent() {
     };
     lib.shuoyeInstallOverPatch = shuoyeInstallOverPatch;
     shuoyeInstallOverPatch();
+
+    // ---- 对局结束时收回【幻·天将士】入幻的背景 / BGM ----
+    // 幻形态下阵亡有 die 钩子，但对局先结束（人还活着）时没人收，而引擎开局不会重建 ui.background，
+    // 不自己收就会把蝴蝶背景带到下一局。！game.over 会被主机 send 到客机执行，
+    // 包装体里只能用全局 lib / game，基函数存在 lib.shuoyeHtOverBase 上。
+    const shuoyeInstallHtOverCleanup = () => {
+        try {
+            if (typeof lib.shuoyeHtOverBase === "function") return;
+            const base = game.over;
+            if (typeof base !== "function" || base._shuoyeHtOverPatch) return;
+            lib.shuoyeHtOverBase = base;
+            const wrapped = function () {
+                try {
+                    if (lib.shuoyeHt && typeof lib.shuoyeHt.huanShow === "function") lib.shuoyeHt.huanShow(false);
+                } catch (e) {}
+                const fn = lib.shuoyeHtOverBase;
+                if (typeof fn === "function") return fn.apply(game, arguments);
+                return game.constructor.prototype.over.apply(game, arguments);
+            };
+            wrapped._shuoyeHtOverPatch = true;
+            game.over = wrapped;
+        } catch (e) {}
+    };
+    shuoyeInstallHtOverCleanup();
 
     // ---- 联机重连：补回召唤物标记 ----
     // 引擎重连时用 state 重建玩家对象，而 player.getState() 不含 storage，

@@ -66,6 +66,8 @@ const quModeAllow = [
 	"shuoye_sunhanhua",
 	// 【天循道】魂帝
 	"shuoye_tianxundao",
+	// 【幻·天将士】常/幻双形态（阳间模式下保留本体）
+	"shuoye_huan_tianjiangshi",
 ];
 
 const characterFilters = {};

@@ -29743,7 +29743,14 @@ shuoye_shanxian: {
         marktext: "点",
         intro: {
             name: "凌波·点数",
-            content: "已记录的点数：$",
+            // 按点数从小到大排列（记录本身是随机的，不能直接按写入顺序显示）
+            content(storage, player) {
+                const list = (Array.isArray(storage) ? storage.slice(0) : []).sort(function (a, b) {
+                    return a - b;
+                });
+                if (!list.length) return "尚未记录点数。";
+                return "已记录的点数：" + list.join("、");
+            },
         },
         forced: true,
         popup: false,
@@ -32182,6 +32189,7 @@ shuoye_shanxian: {
                 return false;
             }
             return game.hasPlayer(function (current) {
+                // 只能选其他角色（选自己没意义）
                 return current != player && current.isIn() && lib.skill.shuoye_ninglun.getFreeItems(current).length > 0;
             });
         },
@@ -32285,6 +32293,7 @@ shuoye_shanxian: {
 //#noname-kit-begin skill:shuoye_ninglun_victim
     shuoye_ninglun_victim: {
         charlotte: true,
+        nopop: true,
         silent: true,
         forced: true,
         popup: false,
@@ -32366,6 +32375,7 @@ shuoye_shanxian: {
     // 【宁论】③摸牌数：本回合每次摸牌+N／下回合每次摸牌-N（数值存 storage，正为加成、负为减益）
     shuoye_ninglun_mod_draw: {
         charlotte: true,
+        nopop: true,
         silent: true,
         forced: true,
         popup: false,
@@ -32392,6 +32402,7 @@ shuoye_shanxian: {
     // 【宁论】④造成的伤害：本回合+N／下回合-N
     shuoye_ninglun_mod_damage: {
         charlotte: true,
+        nopop: true,
         silent: true,
         forced: true,
         popup: false,
@@ -32418,6 +32429,7 @@ shuoye_shanxian: {
     // 【宁论】⑤出杀次数：本回合+1／下回合-1
     shuoye_ninglun_mod_sha: {
         charlotte: true,
+        nopop: true,
         silent: true,
         forced: true,
         popup: false,
@@ -32661,6 +32673,7 @@ shuoye_shanxian: {
     // 【支骸】召唤物的固定数值：体力与上限由召唤时写 1，这里锁摸牌数/伤害/出杀次数
     shuoye_zhihai_skeleton: {
         charlotte: true,
+        nopop: true,
         silent: true,
         forced: true,
         popup: false,
@@ -32737,6 +32750,1220 @@ shuoye_shanxian: {
         },
     },
 //#noname-kit-end skill:shuoye_ninglun_mark
+//#noname-kit-begin skill:shuoye_ht_kehun
+    //【幻·天将士】刻魂（常驻）：游戏开始选择一个点数，把牌堆中该点数的所有牌暗置到武将牌上称为【源】；
+    // 每名角色记录自己获得过的牌的点数，记满 12 个点数后必须从【源】里选一张获得并清空记录。
+    // 常/幻两套技能互斥：常=掠天/噬辉/时罪，幻=超神/独往/若梦（切换见 lib.shuoyeHt.switchForm）。
+    shuoye_ht_kehun: {
+        audio: "ext:朔夜/audio/skill:1",
+        forced: true,
+        charlotte: true,
+        mark: true,
+        marktext: "源",
+        // 只挂三个幻技：引擎的「相关技能」只会把 derivation 里带 nopop 的列出来
+        // （ui/click/index.js:3503），所以内部技能 shuoye_ht_kill 不能放进来，否则会被当成技能显示。
+        derivation: ["shuoye_ht_chaoshen", "shuoye_ht_duwang", "shuoye_ht_ruomeng"],
+        intro: {
+            name: "源",
+            markcount(storage, player) {
+                return lib.shuoyeHt.yuanCards(player).length;
+            },
+            mark(dialog, storage, player) {
+                const cards = lib.shuoyeHt.yuanCards(player);
+                if (cards.length) {
+                    dialog.addAuto(cards);
+                }
+            },
+            content(storage, player) {
+                if (!player) return "";
+                let str =
+                    "武将牌上【源】" +
+                    lib.shuoyeHt.yuanCards(player).length +
+                    "张。当前形态：" +
+                    (lib.shuoyeHt.isHuan(player) ? "幻" : "常") +
+                    "。";
+                // 每名角色已记录的点数：按点数从小到大排列
+                const rows = [];
+                for (const p of (game.players || []).concat(game.dead || [])) {
+                    const list = lib.shuoyeHt.sortedRecord(p);
+                    if (!list.length) continue;
+                    rows.push(
+                        get.translation(p) +
+                            "（" +
+                            list.length +
+                            "/12）：" +
+                            list
+                                .map(function (num) {
+                                    return get.strNumber(num);
+                                })
+                                .join("、"),
+                    );
+                }
+                if (rows.length) str += "<br>" + rows.join("<br>");
+                return str;
+            },
+        },
+        // 击杀台词作为内部子技挂在【刻魂】上（常/幻两形态都能用）
+        group: ["shuoye_ht_kehun_start", "shuoye_ht_kehun_record", "shuoye_ht_kehun_yuan", "shuoye_ht_shihui_end", "shuoye_ht_turn", "shuoye_ht_kill", "shuoye_ht_huan_die"],
+        init(player) {
+            if (!player.storage) player.storage = {};
+            if (!Array.isArray(player.storage.shuoye_ht_record)) player.storage.shuoye_ht_record = [];
+            if (!Array.isArray(player.storage.shuoye_ht_yuan)) player.storage.shuoye_ht_yuan = [];
+            // 开局是常形态：把可能残留的幻技清掉（正常流程不会出现，兜底热重载/重开局）
+            if (!lib.shuoyeHt.isHuan(player)) {
+                const list = lib.shuoyeHt.huanSkills.filter(function (s) {
+                    return player.hasSkill(s);
+                });
+                if (list.length) player.removeSkill(list);
+            }
+        },
+        onremove(player) {
+            const cards = lib.shuoyeHt.yuanCards(player);
+            if (cards.length) {
+                // 【源】离开武将牌后恢复牌面，否则在别人眼里会一直是牌背
+                lib.shuoyeHt.showYuan(cards);
+                player.loseToDiscardpile(cards);
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_kehun
+//#noname-kit-begin skill:shuoye_ht_kehun_start
+    //【刻魂】开局：选择一个点数，把牌堆中该点数的所有牌暗置为【源】（暗置牌面只对本人可见）
+    // 触发时机用与同包【洛渚】一致的「游戏开始」时机（phaseBefore 首回合 / enterGame），确保牌堆已就绪
+    shuoye_ht_kehun_start: {
+        charlotte: true,
+        nopop: true,
+        silent: true,
+        popup: false,
+        forced: true,
+        trigger: {
+            global: "phaseBefore",
+            player: "enterGame",
+        },
+        filter(event, player) {
+            if (event.name == "phase" && game.phaseNumber != 0) return false;
+            return lib.shuoyeHt.yuanNum(player) === 0;
+        },
+        async content(event, trigger, player) {
+            const pile = [];
+            const nodes = ui.cardPile ? ui.cardPile.childNodes : [];
+            for (let i = 0; i < nodes.length; i++) {
+                const card = nodes[i];
+                if (!card || (card.classList && card.classList.contains("removing"))) continue;
+                const num = get.number(card);
+                if (typeof num === "number" && num > 0) pile.push(card);
+            }
+            if (!pile.length) return;
+            const numbers = [];
+            for (const card of pile) {
+                const num = get.number(card);
+                if (numbers.indexOf(num) < 0) numbers.push(num);
+            }
+            numbers.sort(function (a, b) {
+                return a - b;
+            });
+            player.logSkill("shuoye_ht_kehun");
+            const list = numbers.map(function (num) {
+                const count = pile.filter(function (card) {
+                    return get.number(card) === num;
+                }).length;
+                return ["n" + num, get.strNumber(num) + "（" + count + "张）"];
+            });
+            const result = await player
+                .chooseButton(["刻魂：选择一个点数，将牌堆中该点数的所有牌暗置为【源】", [list, "textbutton"]], 1, true)
+                .set("ai", function () {
+                    return 1 + Math.random();
+                })
+                .forResult();
+            let num = numbers[0];
+            if (result && result.bool && result.links && result.links.length) {
+                const got = parseInt(String(result.links[0]).slice(1), 10);
+                if (got > 0) num = got;
+            }
+            const cards = [];
+            for (const card of pile) {
+                if (get.number(card) === num) cards.push(card);
+            }
+            if (!cards.length) return;
+            await player.addToExpansion({
+                cards: cards,
+                source: player,
+                animate: "gain2",
+                gaintag: [lib.shuoyeHt.tag],
+                log: false,
+            });
+            lib.shuoyeHt.hideYuan(player, cards);
+            lib.shuoyeHt.setYuanIds(
+                player,
+                cards.map(function (card) {
+                    return card.id;
+                }),
+            );
+            player.markSkill("shuoye_ht_kehun");
+            game.log(player, "将牌堆中", "#y" + get.strNumber(num), "点的全部", cards.length, "张牌暗置为【源】");
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_kehun_start
+//#noname-kit-begin skill:shuoye_ht_kehun_record
+    //【刻魂】记录：每名角色获得牌时，记录这些牌的点数（去重）
+    // gain 事件的 getl(获得者).hs 是「获得者失去的牌」，不是获得的牌；获得的牌要用 event.cards。
+    shuoye_ht_kehun_record: {
+        charlotte: true,
+        nopop: true,
+        silent: true,
+        popup: false,
+        forced: true,
+        trigger: {
+            global: "gainAfter",
+        },
+        filter(event, player) {
+            if (!event.player) return false;
+            return !!(Array.isArray(event.cards) && event.cards.length);
+        },
+        async content(event, trigger, player) {
+            const target = trigger.player;
+            const gained = (trigger.cards || []).slice(0);
+            if (!target || !gained.length) return;
+            // 先把「获得之前」的记录存到事件上：【掠天】的“未记录点数”就按这份快照判，
+            // 不写成记录之后的状态（两个技能都挂在 gainAfter 上，不能靠触发顺序）
+            trigger.shuoye_ht_prev_record = lib.shuoyeHt.record(target);
+            lib.shuoyeHt.addRecord(
+                target,
+                gained.map(function (card) {
+                    return get.number(card);
+                }),
+            );
+            // 记录满 12 个点数的角色，可从【源】中选择一张获得（一次获得牌只结算一人）
+            if (!lib.shuoyeHt.yuanCards(player).length) return;
+            for (const cur of game.filterPlayer().slice(0)) {
+                if (!cur.isAlive() || !cur.isIn()) continue;
+                if (lib.shuoyeHt.record(cur).length < lib.shuoyeHt.full) continue;
+                if (!lib.shuoyeHt.yuanCards(player).length) break;
+                await lib.skill.shuoye_ht_kehun_record.getYuan(player, cur);
+            }
+        },
+        // 记满 12 点且【源】还有 → 必须拿一张（不能拒绝），拿完清空记录
+        async getYuan(owner, target) {
+            const yuan = lib.shuoyeHt.yuanCards(owner);
+            if (!yuan.length) {
+                lib.shuoyeHt.setRecord(target, []);
+                game.log(target, "的【刻魂】记录已清空，但【源】已经没有了");
+                return;
+            }
+            let cards = [yuan[0]];
+            if (yuan.length > 1) {
+                const pick = await target
+                    .chooseButton(
+                        ["刻魂：你已记录12个点数，必须从" + get.translation(owner) + "的【源】中选择一张获得", [yuan, "card"]],
+                        1,
+                        true,
+                    )
+                    .set("ai", function () {
+                        return 1 + Math.random();
+                    })
+                    .forResult();
+                if (pick && pick.bool && pick.links && pick.links.length) cards = [pick.links[0]];
+            }
+            lib.shuoyeHt.setRecord(target, []);
+            lib.shuoyeHt.removeYuanIds(
+                owner,
+                cards.map(function (card) {
+                    return card.id;
+                }),
+            );
+            await target.gain(cards, owner, "gain2");
+            // 【源】离开武将牌后恢复牌面
+            lib.shuoyeHt.showYuan(cards);
+            game.log(target, "的【刻魂】记录已清空，并获得了", cards, "（【源】）");
+            if (owner.isAlive()) owner.markSkill("shuoye_ht_kehun");
+            // 天将士本人从武将牌选了【源】→ 计入「本轮获得过【源】」并获得后续（回体力+入幻）
+            if (target === owner) {
+                lib.shuoyeHt.markYuanRound(owner);
+                await lib.shuoyeHt.ruHuan(owner);
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_kehun_record
+//#noname-kit-begin skill:shuoye_ht_kehun_yuan
+    //【刻魂】获得【源】的后续：本轮计入「获得过【源】」；常形态下由【掠天】回复1点体力并进入幻形态
+    shuoye_ht_kehun_yuan: {
+        charlotte: true,
+        nopop: true,
+        silent: true,
+        popup: false,
+        forced: true,
+        trigger: {
+            player: "gainAfter",
+        },
+        filter(event, player) {
+            if (!Array.isArray(event.cards) || !event.cards.length) return false;
+            const ids = lib.shuoyeHt.yuanIds(player);
+            if (!ids.length) return false;
+            return event.cards.some(function (card) {
+                return ids.indexOf(card.id) >= 0;
+            });
+        },
+        async content(event, trigger, player) {
+            const gained = (trigger.cards || []).slice(0);
+            const ids = lib.shuoyeHt.yuanIds(player);
+            const src = gained.filter(function (card) {
+                return ids.indexOf(card.id) >= 0;
+            });
+            lib.shuoyeHt.removeYuanIds(
+                player,
+                src.map(function (card) {
+                    return card.id;
+                }),
+            );
+            lib.shuoyeHt.showYuan(src);
+            // 「本轮获得过【源】」：若梦轮末靠这个判断是否退幻
+            lib.shuoyeHt.markYuanRound(player);
+            player.markSkill("shuoye_ht_kehun");
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_kehun_yuan
+//#noname-kit-begin skill:shuoye_ht_turn
+    // 回合标识：供「你每回合首次…」类技能判断是否为本回合第一次（广播同步，客机 filter 可读）
+    shuoye_ht_turn: {
+        charlotte: true,
+        nopop: true,
+        silent: true,
+        popup: false,
+        forced: true,
+        trigger: {
+            global: "phaseBegin",
+        },
+        content(event, trigger, player) {
+            game.broadcastAll(function () {
+                if (typeof _status === "undefined" || !_status) return;
+                _status.shuoyeHtPhase = (typeof _status.shuoyeHtPhase === "number" ? _status.shuoyeHtPhase : 0) + 1;
+            });
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_turn
+//#noname-kit-begin skill:shuoye_ht_liaotian
+    //【掠天】（常）：每轮限三次，获得未记录点数的牌时可移动场上一张牌，随后由被取走牌的角色判定
+    // 获得的牌看 event.cards（gainAfter），被取走牌的角色看 gain 事件的 source / 对方失去的牌
+    // popup:false → 不让引擎自动 log（否则日志与台词都会出现两份），由 content 里的 logSkill 统一发声
+    shuoye_ht_liaotian: {
+        audio: "ext:朔夜/audio/skill:2",
+        popup: false,
+        trigger: {
+            player: "gainAfter",
+        },
+        logAudio(n) {
+            const base = "ext:朔夜/audio/skill/shuoye_ht_liaotian";
+            return [base + (typeof n === "number" && n > 0 ? n : 1) + ".mp3"];
+        },
+        filter(event, player) {
+            if (!player.hasSkill("shuoye_ht_liaotian")) return false;
+            // 开局发牌（gameStart / gameDraw）阶段不打扰玩家，只从正式回合开始响应
+            // ！getParent(name) 不带第二参 true 时，找不到会返回 {}（truthy），
+            // 所以原来这句等于恒 true，掠天从来不会发动（判定/移动都不敢出现）。
+            // 必须传 forced=true 才会在没找到时返回 undefined。
+            if (typeof event.getParent === "function" && (event.getParent("gameStart", true) || event.getParent("gameDraw", true))) return false;
+            if (typeof _status === "undefined" || !_status || !_status.currentPhase) return false;
+            if (lib.shuoyeHt.roundUsed(player, "shuoye_ht_liaotian_used") >= 3) return false;
+            const gained = event.cards || [];
+            if (!gained.length) return false;
+            // 「未记录点数」看的是**你自己**的刻魂记录（获得之前的状态）；
+            // 判定那一步不看记录：只要确实有“被你获得牌角色”，content 里就会让他判定。
+            const rec = Array.isArray(event.shuoye_ht_prev_record) ? event.shuoye_ht_prev_record : lib.shuoyeHt.record(player);
+            return gained.some(function (card) {
+                const num = get.number(card);
+                return num > 0 && rec.indexOf(num) < 0;
+            });
+        },
+        async content(event, trigger, player) {
+            const gained = (trigger.cards || []).slice(0);
+            const donor = lib.shuoyeHt.donor(trigger, player, gained);
+            lib.shuoyeHt.roundAdd(player, "shuoye_ht_liaotian_used");
+            player.logSkill("shuoye_ht_liaotian", donor || undefined);
+            player.markSkill("shuoye_ht_kehun");
+            await lib.shuoyeHt.moveFieldCard(player, "掠天：可移动场上一张牌");
+            if (!donor || !donor.isIn() || donor.isDead()) return;
+            const judge = await donor.judge().forResult();
+            const card = judge && judge.card;
+            if (!card) return;
+            const suit = get.suit(card, donor);
+            if (suit === "heart") {
+                game.log(player, "的【掠天】判定为", "#r♥", "，", donor, "失去1点体力");
+                if (donor.isAlive()) await donor.loseHp();
+            } else if (suit === "spade") {
+                game.log(player, "的【掠天】判定为", "#b♠", "，", donor, "无法响应", player, "的牌直到", player, "下个回合结束");
+                lib.shuoyeHt.noxMark(player, donor);
+            } else if (suit === "club") {
+                game.log(player, "的【掠天】判定为", "#b♣", "，", donor, "可弃置任意张牌令", player, "弃置等量牌");
+                if (donor.isAlive()) {
+                    const res = await donor
+                        .chooseCard({
+                            prompt: "掠天：可弃置任意张牌，令" + get.translation(player) + "弃置等量牌",
+                            position: "he",
+                            selectCard: [0, Infinity],
+                            ai(card) {
+                                return 5 - get.value(card, get.event().player);
+                            },
+                        })
+                        .forResult();
+                    const num = res && res.bool && res.cards ? res.cards.length : 0;
+                    if (num > 0) {
+                        await donor.discard(res.cards);
+                        const can = Math.min(num, player.countDiscardableCards(player, "he"));
+                        if (can > 0 && player.isAlive()) await player.chooseToDiscard("he", can, true);
+                    }
+                }
+            } else if (suit === "diamond") {
+                game.log(player, "的【掠天】判定为", "#r♦", "，", donor, "摸两张牌并交给", player, "一张牌");
+                if (donor.isAlive()) {
+                    await donor.draw(2);
+                    if (donor.countCards("he") && player.isAlive()) {
+                        const res = await donor
+                            .chooseCard({
+                                prompt: "掠天：交给" + get.translation(player) + "一张牌",
+                                position: "he",
+                                forced: true,
+                                selectCard: 1,
+                                ai(card) {
+                                    return -get.value(card, get.event().player);
+                                },
+                            })
+                            .forResult();
+                        if (res && res.bool && res.cards && res.cards.length) {
+                            await player.gain(res.cards, donor, "giveAuto");
+                        }
+                    }
+                }
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_liaotian
+//#noname-kit-begin skill:shuoye_ht_shihui
+    //【噬辉】（常）：每回合首次成为非装备牌目标时记录牌名，每轮结束时依次使用记录的牌
+    // （“依次使用”的结算子技能挂在【刻魂】上，入幻后记录仍然会在本轮结束时用掉）
+    // popup:false → 引擎不再自动 log，统一由 content 里的 logSkill 发声（避免日志/台词重复）
+    shuoye_ht_shihui: {
+        audio: "ext:朔夜/audio/skill:2",
+        popup: false,
+        charlotte: true,
+        mark: true,
+        marktext: "辉",
+        intro: {
+            name: "辉",
+            content(storage, player) {
+                const st = player && player.storage ? player.storage.shuoye_ht_shihui : null;
+                if (!st || !Array.isArray(st.names) || !st.names.length) return "尚未记录牌名。";
+                return (
+                    "已记录：" +
+                    st.names
+                        .map(function (name) {
+                            return "【" + get.translation(name) + "】";
+                        })
+                        .join("、") +
+                    "（每轮结束时依次使用）"
+                );
+            },
+        },
+        logAudio(n) {
+            const base = "ext:朔夜/audio/skill/shuoye_ht_shihui";
+            return [base + (typeof n === "number" && n > 0 ? n : 1) + ".mp3"];
+        },
+        trigger: {
+            target: "useCardToTarget",
+        },
+        forced: true,
+        filter(event, player) {
+            if (!player.hasSkill("shuoye_ht_shihui")) return false;
+            const card = event.card;
+            if (!card) return false;
+            if (get.type2(card, player) === "equip") return false;
+            if (!get.name(card)) return false;
+            const key = lib.shuoyeHt.turnKey();
+            const st = player.storage.shuoye_ht_shihui;
+            if (st && st.turn === key) return false;
+            return true;
+        },
+        async content(event, trigger, player) {
+            const name = get.name(trigger.card);
+            const key = lib.shuoyeHt.turnKey();
+            const round = game.roundNumber;
+            game.broadcastAll(
+                function (p, k, r, n) {
+                    if (!p) return;
+                    if (!p.storage) p.storage = {};
+                    const st = p.storage.shuoye_ht_shihui;
+                    if (!st || st.round !== r) p.storage.shuoye_ht_shihui = { round: r, turn: k, names: [n] };
+                    else {
+                        st.turn = k;
+                        if (!Array.isArray(st.names)) st.names = [];
+                        st.names.push(n);
+                    }
+                },
+                player,
+                key,
+                round,
+                name,
+            );
+            player.logSkill("shuoye_ht_shihui", null, "green", null, [1]);
+            game.log(player, "记录了牌名", "#y【" + get.translation(name) + "】");
+            player.markSkill("shuoye_ht_shihui");
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_shihui
+//#noname-kit-begin skill:shuoye_ht_shihui_end
+    //【刻魂】结算：每轮结束时依次使用【噬辉】记录的牌（常/幻两形态都生效，所以挂在【刻魂】上）
+    shuoye_ht_shihui_end: {
+        charlotte: true,
+        nopop: true,
+        popup: false,
+        forced: true,
+        trigger: {
+            global: "roundEnd",
+        },
+        filter(event, player) {
+            const st = player.storage.shuoye_ht_shihui;
+            return !!(st && Array.isArray(st.names) && st.names.length) && player.isAlive();
+        },
+        async content(event, trigger, player) {
+            const st = player.storage.shuoye_ht_shihui;
+            const names = st.names.slice(0);
+            game.broadcastAll(function (p) {
+                if (p && p.storage) delete p.storage.shuoye_ht_shihui;
+            }, player);
+            player.unmarkSkill("shuoye_ht_shihui");
+            for (const name of names) {
+                if (!player.isAlive() || player.isDead()) break;
+                if (!lib.skill.shuoye_ht_shihui_end.canUse(player, name)) continue;
+                player.logSkill("shuoye_ht_shihui", null, "green", null, [2]);
+                try {
+                    await player.chooseUseTarget({ name: name }, "噬辉：使用记录的【" + get.translation(name) + "】", true);
+                } catch (e) {
+                    game.log(player, "无法使用记录的【" + get.translation(name) + "】");
+                }
+            }
+        },
+        // 记录的牌名是否还能使用（无合法目标/不能主动使用则跳过）
+        canUse(player, name) {
+            const info = lib.card[name];
+            if (!info || !info.enable) return false;
+            try {
+                return !!player.hasUseTarget({ name: name });
+            } catch (e) {
+                return false;
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_shihui_end
+//#noname-kit-begin skill:shuoye_ht_shizui
+    //【时罪】（常）：出牌阶段，弃置点数和≤13的两张牌，从牌堆或弃牌堆获得一张点数=和或差的牌，
+    // 以此法获得的牌随机获得一项应变效果（挂引擎应变标签，未启用应变牌包时由 precontent 的兜底结算生效）。
+    // 选牌是一次「选两张」：filterOk 控制确定按钮（两张点数和≤13 才亮），且不是 forced，随时可取消 → 不会卡死。
+    // 和/差只给“牌堆或弃牌堆确实拿得到”的选项；拿牌顺序：弃牌堆（多张可选）→ 牌堆（同武陆逊【雄幕】检索牌堆）。
+    // 所有传给选牌/选控事件的函数只用形参或全局（ui/get），不引用闭包变量（联机时会被序列化到客机）。
+    shuoye_ht_shizui: {
+        audio: "ext:朔夜/audio/skill:1",
+        enable: "phaseUse",
+        ai: {
+            order: 6,
+            result: {
+                player(player) {
+                    return 1;
+                },
+            },
+        },
+        filter(event, player) {
+            if (!player.hasSkill("shuoye_ht_shizui")) return false;
+            return lib.skill.shuoye_ht_shizui.hasTarget(player);
+        },
+        async content(event, trigger, player) {
+            const self = lib.skill.shuoye_ht_shizui;
+            // 一次选两张：确定按钮由 filterOk 门控（不满足就点不了确定），但可以随时取消
+            const res = await player
+                .chooseCard({
+                    prompt: "时罪：选择两张点数之和不大于13的牌",
+                    position: "he",
+                    selectCard: 2,
+                    filterCard(card) {
+                        return get.number(card) > 0;
+                    },
+                    filterOk: function () {
+                        const cards = (ui.selected && ui.selected.cards) || [];
+                        if (cards.length !== 2) return false;
+                        let sum = 0;
+                        for (let i = 0; i < cards.length; i++) sum += get.number(cards[i]) || 0;
+                        return sum > 0 && sum <= 13;
+                    },
+                    ai(card) {
+                        // 两张最小的点数一定合法（技能能发动就说明存在合法的一对）
+                        return 13 - get.number(card);
+                    },
+                })
+                .forResult();
+            if (!res || !res.bool) return;
+            let cards = Array.isArray(res.cards) ? res.cards.slice(0) : [];
+            if (cards.length < 2) return;
+            if (cards.length > 2) {
+                // 兜底：某些自动选择分支会返回全部可选的牌，这里自己取点数和最小的一对
+                cards.sort(function (a, b) {
+                    return get.number(a) - get.number(b);
+                });
+                cards = cards.slice(0, 2);
+            }
+            const num1 = get.number(cards[0]);
+            const num2 = get.number(cards[1]);
+            if (!(num1 > 0) || !(num2 > 0) || num1 + num2 > 13) {
+                game.log(player, "时罪：两张牌的点数之和不能大于13");
+                return;
+            }
+            await player.discard(cards);
+            const sum = num1 + num2;
+            const gap = Math.abs(num1 - num2);
+            // 只给「牌堆或弃牌堆确实有一张该点数」的选项（牌已经弃完，弃牌堆多了两张，所以现在才算）
+            const choices = [];
+            if (self.hasNumber(player, sum)) choices.push({ key: "sum", num: sum });
+            if (gap !== sum && self.hasNumber(player, gap)) choices.push({ key: "diff", num: gap });
+            if (!choices.length) {
+                game.log(player, "的【时罪】没有点数为", "#y" + get.strNumber(sum) + "/" + get.strNumber(gap), "的牌可以获得");
+                return;
+            }
+            let target = choices[0].num;
+            if (choices.length > 1) {
+                const labels = choices.map(function (item) {
+                    return (item.key === "sum" ? "和" : "差") + "（" + get.strNumber(item.num) + "点）";
+                });
+                const nums = choices.map(function (item) {
+                    return item.num;
+                });
+                const ctrl = await player
+                    .chooseControl(labels)
+                    .set("prompt", "时罪：选择要和还是差")
+                    .set("shuoyeHtNums", nums)
+                    .set("ai", function () {
+                        const evt = get.event();
+                        const list = (evt && evt.shuoyeHtNums) || [];
+                        const me = (evt && evt.player) || (typeof game !== "undefined" ? game.me : null);
+                        for (let i = 0; i < list.length; i++) {
+                            if (lib.skill.shuoye_ht_shizui.hasNumber(me, list[i])) return i;
+                        }
+                        return 0;
+                    })
+                    .forResult();
+                if (!ctrl || !ctrl.control) return;
+                const index = labels.indexOf(ctrl.control);
+                target = index >= 0 ? nums[index] : nums[0];
+            }
+            const gained = await self.gainNumber(player, target);
+            if (!gained) {
+                game.log(player, "的【时罪】没有点数为", "#y" + get.strNumber(target), "的牌可以获得");
+                return;
+            }
+            self.addYingbian(player, gained);
+        },
+        // 牌堆 + 弃牌堆里现成的点数（供 filter / AI 判断能不能拿到）
+        availableNumbers() {
+            const map = {};
+            try {
+                const d = ui.discardPile ? ui.discardPile.childNodes : [];
+                for (let i = 0; i < d.length; i++) {
+                    const num = get.number(d[i]);
+                    if (num > 0) map[num] = true;
+                }
+            } catch (e) {}
+            try {
+                const c = ui.cardPile ? ui.cardPile.childNodes : [];
+                for (let i = 0; i < c.length; i++) {
+                    const num = get.number(c[i]);
+                    if (num > 0) map[num] = true;
+                }
+            } catch (e) {}
+            return map;
+        },
+        // 是否存在可以由两张点数和不大于13的牌推出、且牌堆/弃牌堆能拿到的点数
+        hasTarget(player) {
+            const map = lib.skill.shuoye_ht_shizui.availableNumbers();
+            const nums = [];
+            for (const card of player.getCards("he")) {
+                const num = get.number(card);
+                if (num > 0) nums.push(num);
+            }
+            if (nums.length < 2) return false;
+            for (let i = 0; i < nums.length; i++) {
+                for (let j = i + 1; j < nums.length; j++) {
+                    const a = nums[i];
+                    const b = nums[j];
+                    if (a + b > 13) continue;
+                    if (map[a + b]) return true;
+                    const gap = Math.abs(a - b);
+                    if (gap > 0 && map[gap]) return true;
+                }
+            }
+            return false;
+        },
+        hasNumber(player, num) {
+            if (!(num > 0)) return false;
+            return !!lib.skill.shuoye_ht_shizui.availableNumbers()[num];
+        },
+        // 先弃牌堆（多张让玩家挑），没有就检索牌堆取第一张（同武陆逊【雄幕】）
+        async gainNumber(player, num) {
+            if (!(num > 0)) return null;
+            const discard = [];
+            try {
+                const nodes = ui.discardPile ? ui.discardPile.childNodes : [];
+                for (let i = 0; i < nodes.length; i++) {
+                    if (get.number(nodes[i]) === num) discard.push(nodes[i]);
+                }
+            } catch (e) {}
+            let cards = [];
+            if (discard.length === 1) {
+                cards = [discard[0]];
+            } else if (discard.length > 1) {
+                const res = await player
+                    .chooseButton(["时罪：从弃牌堆获得一张" + get.strNumber(num) + "点的牌", [discard, "card"]], 1, true)
+                    .set("ai", function () {
+                        return 1 + Math.random();
+                    })
+                    .forResult();
+                if (res && res.bool && res.links && res.links.length) cards = [res.links[0]];
+                if (!cards.length) cards = [discard[0]];
+            }
+            if (!cards.length) {
+                try {
+                    const nodes = ui.cardPile ? ui.cardPile.childNodes : [];
+                    for (let i = 0; i < nodes.length; i++) {
+                        if (get.number(nodes[i]) === num) {
+                            cards = [nodes[i]];
+                            break;
+                        }
+                    }
+                } catch (e) {}
+            }
+            if (!cards.length) return null;
+            await player.gain(cards, "gain2");
+            return cards[0];
+        },
+        addYingbian(player, card) {
+            if (!card || !card.addCardtag) return;
+            const keys = [];
+            try {
+                lib.yingbian.effect.forEach(function (value, key) {
+                    keys.push(key);
+                });
+            } catch (e) {}
+            if (!keys.length) return;
+            const key = keys[Math.floor(Math.random() * keys.length)];
+            try {
+                card.addCardtag("yingbian_force");
+                card.addCardtag("yingbian_" + key);
+                card.addCardtag("shuoye_ht_yb_" + key);
+            } catch (e) {}
+            let text = key;
+            try {
+                text = lib.yingbian.prompt.get(key) || key;
+            } catch (e) {}
+            game.log(player, "获得的", card, "随机获得了应变效果：", "#y" + text);
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_shizui
+//#noname-kit-begin skill:shuoye_ht_chaoshen
+    //【超神】（幻）：入幻时或每轮开始时，随机展示X名武将（X=【源】数，不含自己），可本轮获得其中两个技能
+    // 展示方式照 REACGN【若怜·灵感】：先摆出展示到的武将牌，再按武将分组列出可获得的技能。
+    // popup:false → 由 show() 里的 logSkill 统一发声；filterButton/ai 只能用事件数据，不能闭包（会被序列化到客机）。
+    shuoye_ht_chaoshen: {
+        audio: "ext:朔夜/audio/skill:1",
+        forced: true,
+        charlotte: true,
+        popup: false,
+        trigger: {
+            global: "roundStart",
+        },
+        filter(event, player) {
+            if (!player.hasSkill("shuoye_ht_chaoshen")) return false;
+            if (!player.isAlive()) return false;
+            return lib.shuoyeHt.yuanNum(player) > 0;
+        },
+        async content(event, trigger, player) {
+            await lib.skill.shuoye_ht_chaoshen.show(player);
+        },
+        // 随机展示 X 名武将，并让玩家从中挑两个技能（本轮有效）
+        async show(player) {
+            if (!player || !player.isAlive() || !player.isIn()) return;
+            const num = Math.max(1, lib.shuoyeHt.yuanNum(player));
+            const pool = lib.skill.shuoye_ht_chaoshen.pool(player);
+            if (!pool.length) return;
+            const chars = [];
+            const bag = pool.slice(0);
+            while (bag.length && chars.length < num) {
+                const index = Math.floor(Math.random() * bag.length);
+                const name = bag.splice(index, 1)[0];
+                if (name && chars.indexOf(name) < 0) chars.push(name);
+            }
+            if (!chars.length) return;
+            player.logSkill("shuoye_ht_chaoshen");
+            // 按武将分组收集可获得的技能
+            const byChar = [];
+            const allSkills = [];
+            for (const name of chars) {
+                const skills = [];
+                for (const skill of get.character(name, 3) || []) {
+                    const info = lib.skill[skill];
+                    if (!info) continue;
+                    if (info.charlotte || info.nopop || info.limited) continue;
+                    if (allSkills.indexOf(skill) >= 0) continue;
+                    skills.push(skill);
+                }
+                if (!skills.length) continue;
+                byChar.push([name, skills]);
+                for (const skill of skills) allSkills.push(skill);
+            }
+            if (!allSkills.length) return;
+            game.log(
+                player,
+                "随机展示了",
+                num,
+                "名武将：" +
+                    byChar
+                        .map(function (item) {
+                            return "#y" + get.translation(item[0]);
+                        })
+                        .join("、"),
+            );
+            // 对话框：武将牌（仅展示，不可选）+ 按武将分组的技能按钮
+            const dialog = [];
+            dialog.push("超神：随机展示了 " + byChar.length + " 名武将，选择本轮要获得的技能（每个武将下方为其技能）");
+            dialog.push([
+                byChar.map(function (item) {
+                    return item[0];
+                }),
+                "character",
+            ]);
+            for (const item of byChar) {
+                dialog.push('<div class="text center" style="font-weight:bold;color:#ffd54f">' + get.translation(item[0]) + "</div>");
+                dialog.push([
+                    item[1].map(function (skill) {
+                        return [skill, get.translation(skill)];
+                    }),
+                    "tdnodes",
+                ]);
+            }
+            // 「获得其中两个技能」：候选≥2 时必须选两个，不足则选一个（可取消 = 不获得）
+            const selectNum = allSkills.length >= 2 ? 2 : 1;
+            const result = await player
+                .chooseButton(dialog, selectNum, false)
+                .set("shuoyeHtSkills", allSkills)
+                .set("filterButton", function (button) {
+                    const evt = get.event();
+                    const list = (evt && evt.shuoyeHtSkills) || [];
+                    return list.indexOf(button.link) >= 0;
+                })
+                .set("ai", function (button) {
+                    const evt = get.event();
+                    const list = (evt && evt.shuoyeHtSkills) || [];
+                    return list.indexOf(button.link) >= 0 ? 1 + Math.random() : 0;
+                })
+                .forResult();
+            if (!result || !result.bool || !result.links || !result.links.length) return;
+            const gain = result.links.slice(0, 2).filter(function (skill) {
+                return !!lib.skill[skill];
+            });
+            if (!gain.length) return;
+            try {
+                player.addTempSkill(gain, { global: "roundEnd" });
+            } catch (e) {
+                game.log(player, "获得技能失败：", gain);
+                return;
+            }
+            game.log(
+                player,
+                "获得了技能",
+                gain
+                    .map(function (skill) {
+                        return "#g【" + get.translation(skill) + "】";
+                    })
+                    .join("、"),
+                "（本轮）",
+            );
+        },
+        // 候选武将池：直接读武将定义里的技能表（不逐条 get.character，避免轮初卡顿）
+        // 自己（本体卡 / 双将、变身形态的卡名 / 临时皮肤名）一律不展示
+        pool(player) {
+            const list = [];
+            const chars = lib.character || {};
+            const self = [];
+            if (player) {
+                for (const key of ["name", "name1", "name2"]) {
+                    if (player[key] && self.indexOf(player[key]) < 0) self.push(player[key]);
+                }
+                if (Array.isArray(player.tempname)) {
+                    for (const t of player.tempname) {
+                        if (t && self.indexOf(t) < 0) self.push(t);
+                    }
+                }
+            }
+            if (lib.shuoyeHt.char && self.indexOf(lib.shuoyeHt.char) < 0) self.push(lib.shuoyeHt.char);
+            for (const name in chars) {
+                if (self.indexOf(name) >= 0) continue;
+                const info = chars[name];
+                if (!info) continue;
+                if (info.isUnseen) continue;
+                let skills = null;
+                if (Array.isArray(info)) skills = info[3];
+                else if (Array.isArray(info.skills)) skills = info.skills;
+                if (!skills || !skills.length) continue;
+                let ok = false;
+                for (const skill of skills) {
+                    const sk = lib.skill[skill];
+                    if (sk && !sk.charlotte && !sk.nopop && !sk.limited) {
+                        ok = true;
+                        break;
+                    }
+                }
+                if (ok) list.push(name);
+            }
+            return list;
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_chaoshen
+//#noname-kit-begin skill:shuoye_ht_duwang
+    //【独往】（幻）：出牌阶段，若锦囊手牌数≥2，可与一名角色各重铸两张锦囊牌，
+    // 以此法获得的牌使用时无任何限制且不可被响应
+    shuoye_ht_duwang: {
+        audio: "ext:朔夜/audio/skill:1",
+        enable: "phaseUse",
+        filter(event, player) {
+            if (!player.hasSkill("shuoye_ht_duwang")) return false;
+            return player.countCards("h", function (card) {
+                return get.type2(card, player) === "trick";
+            }) >= 2;
+        },
+        filterCard(card, player) {
+            return get.type2(card, player) === "trick";
+        },
+        selectCard: 2,
+        filterTarget(card, player, target) {
+            return target !== player && target.isIn();
+        },
+        selectTarget: 1,
+        ai: {
+            order: 4,
+            result: {
+                player(player) {
+                    return 1;
+                },
+                target(player, target) {
+                    return 1;
+                },
+            },
+        },
+        async content(event, trigger, player) {
+            const target = event.targets[0];
+            const cards = event.cards.slice(0);
+            // 主动技的日志与台词由引擎的 useSkill 流程统一处理（再调 logSkill 会双份日志/双份台词）
+            await lib.skill.shuoye_ht_duwang.recast(player, cards);
+            if (!target || !target.isIn() || target.isDead()) return;
+            const theirs = target.getCards("h", function (card) {
+                return get.type2(card, target) === "trick";
+            });
+            const num = Math.min(2, theirs.length);
+            let tcards = [];
+            if (num === 1) tcards = [theirs[0]];
+            else if (num > 1) {
+                const res = await target
+                    .chooseCard({
+                        prompt: "独往：重铸两张锦囊牌",
+                        position: "h",
+                        selectCard: 2,
+                        forced: true,
+                        filterCard(card, player2) {
+                            return get.type2(card, player2) === "trick";
+                        },
+                        ai(card) {
+                            return 8 - get.value(card, get.event().player);
+                        },
+                    })
+                    .forResult();
+                if (res && res.bool && res.cards && res.cards.length) tcards = res.cards.slice(0);
+            }
+            if (tcards.length) await lib.skill.shuoye_ht_duwang.recast(target, tcards);
+            else game.log(target, "没有锦囊牌可以重铸");
+        },
+        // 重铸并给摸到的牌打标记（无任何限制且不可被响应）
+        async recast(player, cards) {
+            if (!player || !cards || !cards.length) return;
+            const before = player.getCards("h").map(function (card) {
+                return card.id;
+            });
+            await player.recast(cards);
+            const drawn = player.getCards("h").filter(function (card) {
+                return before.indexOf(card.id) < 0;
+            });
+            if (drawn.length) {
+                player.addGaintag(drawn, "shuoye_ht_duwang");
+                game.log(player, "以此法获得的牌无任何限制且不可被响应：", drawn);
+            }
+            if (!player.hasSkill("shuoye_ht_duwang_free")) player.addSkill("shuoye_ht_duwang_free");
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_duwang
+//#noname-kit-begin skill:shuoye_ht_duwang_free
+    //【独往】标记牌的加成：无视距离/次数/目标限制，使用时不可被响应
+    shuoye_ht_duwang_free: {
+        charlotte: true,
+        nopop: true,
+        silent: true,
+        popup: false,
+        forced: true,
+        mod: {
+            // ！这个 mod 的第三个参数是**目标角色**（不是距离），返回值是“额外距离”或布尔：
+            // 引擎：const mod = checkMod(card, player, target, "unchanged", "targetInRange", player);
+            //       boolean 直接当结果、number 当额外距离。所以这里要 return true（旧写法 range + 100 把
+            //       角色对象加数字变成字符串，被引擎丢弃 → 无视距离根本没生效）。
+            targetInRange(card, player, target) {
+                if (card && card.hasGaintag && card.hasGaintag("shuoye_ht_duwang")) return true;
+            },
+            cardUsable(card, player, num) {
+                if (card && card.hasGaintag && card.hasGaintag("shuoye_ht_duwang")) return num + 100;
+            },
+            cardUsableTarget(card, player, target) {
+                if (card && card.hasGaintag && card.hasGaintag("shuoye_ht_duwang")) return true;
+            },
+        },
+        trigger: {
+            player: "useCard1",
+        },
+        filter(event, player) {
+            return !!(event.card && event.card.hasGaintag && event.card.hasGaintag("shuoye_ht_duwang"));
+        },
+        content(event, trigger, player) {
+            if (!trigger.directHit) trigger.directHit = [];
+            trigger.directHit.addArray(game.players);
+            game.log(trigger.card, "不可被响应");
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_duwang_free
+//#noname-kit-begin skill:shuoye_ht_ruomeng
+    //【若梦】（幻）：每回合首次受到伤害时，可令来源本回合非锁定技失效，
+    // 然后你可使用一张牌，若此牌造成伤害你回复1点体力
+    // “每回合首次”的机会“用掉即算”：首次受伤时选择了不发动，本回合就不再询问（cost 里无论如何都记下本回合）。
+    // popup:false → 由 content 里的 logSkill 发声。
+    shuoye_ht_ruomeng: {
+        audio: "ext:朔夜/audio/skill:3",
+        popup: false,
+        trigger: {
+            player: "damageEnd",
+        },
+        logAudio(n) {
+            const base = "ext:朔夜/audio/skill/shuoye_ht_ruomeng";
+            return [base + (typeof n === "number" && n > 0 ? n : 1) + ".mp3"];
+        },
+        group: ["shuoye_ht_ruomeng_heal", "shuoye_ht_ruomeng_end"],
+        filter(event, player) {
+            if (!player.hasSkill("shuoye_ht_ruomeng")) return false;
+            if (!lib.shuoyeHt.isHuan(player)) return false;
+            if (!event.num || event.num <= 0) return false;
+            const key = lib.shuoyeHt.turnKey();
+            const st = player.storage.shuoye_ht_ruomeng;
+            if (st && st.turn === key) return false;
+            return true;
+        },
+        // 询问是否发动（取消也算本回合机会已用）
+        async cost(event, trigger, player) {
+            const source = trigger.source;
+            let str = "若梦：是否发动？";
+            if (source && source !== player && source.isIn && source.isIn()) {
+                str += "（令" + get.translation(source) + "本回合非锁定技失效）";
+            }
+            str += "然后你可使用一张牌，若此牌造成伤害，你回复1点体力";
+            const res = await player
+                .chooseBool(str)
+                .set("ai", function () {
+                    return 1;
+                })
+                .forResult();
+            lib.shuoyeHt.setRuomengTurn(player, lib.shuoyeHt.turnKey());
+            event.result = { bool: !!(res && res.bool) };
+        },
+        async content(event, trigger, player) {
+            const key = lib.shuoyeHt.turnKey();
+            const source = trigger.source;
+            player.logSkill("shuoye_ht_ruomeng", source || undefined, "green", null, [1]);
+            if (source && source !== player && source.isIn() && source.isAlive()) {
+                source.addTempSkill("fengyin", { global: "phaseBegin" });
+                game.log(player, "令", source, "本回合非锁定技失效");
+            }
+            if (!player.isAlive()) return;
+            lib.shuoyeHt.setRuomengHeal(player, key);
+            try {
+                await player.chooseToUse("若梦：是否使用一张牌？（若此牌造成伤害，你回复1点体力）");
+            } catch (e) {}
+            lib.shuoyeHt.clearRuomengHeal(player);
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_ruomeng
+//#noname-kit-begin skill:shuoye_ht_ruomeng_heal
+    //【若梦】后续：若梦期间使用的牌造成伤害 → 回复1点体力
+    shuoye_ht_ruomeng_heal: {
+        charlotte: true,
+        nopop: true,
+        silent: true,
+        popup: false,
+        forced: true,
+        trigger: {
+            source: "damageEnd",
+        },
+        filter(event, player) {
+            if (!(event.num > 0)) return false;
+            if (!player.storage || typeof player.storage.shuoye_ht_ruomeng_heal === "undefined") return false;
+            const use = event.getParent("useCard", true);
+            return !!(use && use.player === player);
+        },
+        async content(event, trigger, player) {
+            lib.shuoyeHt.clearRuomengHeal(player);
+            game.log(player, "的【若梦】回复1点体力");
+            if (player.isAlive()) await player.recover();
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_ruomeng_heal
+//#noname-kit-begin skill:shuoye_ht_ruomeng_end
+    //【若梦】结算：每轮结束时若本轮未获得【源】，失去1点体力上限并退出幻形态
+    shuoye_ht_ruomeng_end: {
+        charlotte: true,
+        nopop: true,
+        popup: false,
+        forced: true,
+        trigger: {
+            global: "roundEnd",
+        },
+        filter(event, player) {
+            if (!player.hasSkill("shuoye_ht_ruomeng")) return false;
+            if (!lib.shuoyeHt.isHuan(player)) return false;
+            if (!player.isAlive()) return false;
+            return lib.shuoyeHt.getYuanRound(player) !== game.roundNumber;
+        },
+        async content(event, trigger, player) {
+            // 退幻台词有两句（「讥笑一抹掠云霄…」「我到最后也没能做到…」），随机播一句
+            const line = 2 + Math.floor(Math.random() * 2);
+            player.logSkill("shuoye_ht_ruomeng", null, "green", null, [line]);
+            game.log(player, "本轮未获得【源】，失去1点体力上限并退出幻形态");
+            await player.loseMaxHp();
+            if (!player.isAlive()) return;
+            await lib.shuoyeHt.switchForm(player, false);
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_ruomeng_end
+//#noname-kit-begin skill:shuoye_ht_kill
+    //【幻·天将士】击杀台词：照本包其它武将（赵云 shuoye_zhaoyun_kill / 孙寒华 shuoye_sunhanhua_kill）
+    // 的写法 —— 内部技能挂在【刻魂】的 group 上，audio 置 false，只在 content 里手动 trySkillAudio，
+    // 所以不会进技能栏、不会弹技能名，也不会被超神抽到（charlotte 已排除）。
+    shuoye_ht_kill: {
+        charlotte: true,
+        silent: true,
+        popup: false,
+        forced: true,
+        audio: false,
+        trigger: {
+            global: "die",
+        },
+        filter(event, player) {
+            if (!event.player || event.player === player || event.source !== player) return false;
+            return player.isAlive();
+        },
+        async content(event, trigger, player) {
+            game.trySkillAudio("shuoye_ht_kill", player, true, null, { audio: "ext:朔夜/audio/skill:1" });
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_kill
+//#noname-kit-begin skill:shuoye_ht_huan_die
+    //【幻·天将士】幻形态下阵亡时收回入幻的背景/BGM（没走若梦的退幻）。
+    // 挂在【刻魂】group 上：group 成员不进 player.skills，所以技能栏 / 十周年UI 技能区都不会显示它。
+    // （原来用 player.when({player:"die"})，它会在 player.skills 里生成一个没名字的 player_when_xxx技能，会在十周年UI里冒出来。）
+    shuoye_ht_huan_die: {
+        charlotte: true,
+        nopop: true,
+        silent: true,
+        popup: false,
+        forced: true,
+        trigger: {
+            player: "die",
+        },
+        filter(event, player) {
+            return lib.shuoyeHt.isHuan(player);
+        },
+        content(event, trigger, player) {
+            lib.shuoyeHt.huanShow(false);
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_huan_die
+//#noname-kit-begin skill:shuoye_ht_noresp
+    //【掠天】♠效果：被标记的角色无法响应你的牌（来源侧 skillTag norespond）
+    shuoye_ht_noresp: {
+        charlotte: true,
+        nopop: true,
+        silent: true,
+        popup: false,
+        forced: true,
+        ai: {
+            norespond: true,
+            skillTagFilter(player, tag, arg) {
+                const target = arg && arg[1];
+                if (!target || !target.storage) return false;
+                return target.storage.shuoye_ht_noxx === player.playerid;
+            },
+        },
+        trigger: {
+            player: "phaseEnd",
+        },
+        filter(event, player) {
+            return game.hasPlayer(function (p) {
+                return !!(p.storage && p.storage.shuoye_ht_noxx === player.playerid);
+            });
+        },
+        async content(event, trigger, player) {
+            lib.shuoyeHt.noxTick(player);
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_noresp
+//#noname-kit-begin skill:shuoye_ht_noxx
+    //【掠天】♠标记：显示在被标记角色身上
+    shuoye_ht_noxx: {
+        charlotte: true,
+        nopop: true,
+        forced: true,
+        silent: true,
+        popup: false,
+        mark: true,
+        marktext: "禁",
+        intro: {
+            name: "禁",
+            content(storage, player) {
+                return "无法响应【幻·天将士】的牌，直到其下个回合结束。";
+            },
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_noxx
+//#noname-kit-begin skill:shuoye_ht_jilu
+    //【刻魂】点数记录标记：每名角色累计获得过的点数（直接列出点数，方便看）
+    // 已经记录过的点数不会重复计数；只有该角色的记录被清除（满 12 点拿【源】）后才会重新记录
+    // 由 lib.shuoyeHt.syncJilu 在有记录时自动挂上、记录清空后摘掉
+    shuoye_ht_jilu: {
+        charlotte: true,
+        nopop: true,
+        forced: true,
+        silent: true,
+        popup: false,
+        mark: true,
+        marktext: "记",
+        intro: {
+            name: "刻魂",
+            markcount(storage, player) {
+                return lib.shuoyeHt.record(player).length;
+            },
+            content(storage, player) {
+                const list = lib.shuoyeHt.sortedRecord(player);
+                if (!list.length) return "无";
+                return list.join(" ");
+            },
+        },
+    },
+//#noname-kit-end skill:shuoye_ht_jilu
 };
 
 // ===== 【神郭嘉】公共小工具 / 局内表现（蓝色前缀 / 动态立绘） =====
@@ -33015,5 +34242,523 @@ function shuoyeLantianInstallView() {
 
 shuoyeSgjInstallPrefix();
 shuoyeLantianInstallView();
+
+// ===== 【幻·天将士】公共入口：常/幻形态、[源]、点数记录、回合计数 =====
+// 这些函数会被 filter / ai / content / broadcastAll 在客机执行，统一挂在全局 lib.shuoyeHt 上，
+// 内部只依赖全局 lib / game / ui / get / _status，不引用模块闭包变量。
+if (!lib.shuoyeHt) {
+    lib.shuoyeHt = {
+        char: "shuoye_huan_tianjiangshi",
+        skin: "shuoye_huan_tianjiangshi_ruhuan",
+        tag: "shuoye_ht_yuan",
+        changSkills: ["shuoye_ht_liaotian", "shuoye_ht_shihui", "shuoye_ht_shizui"],
+        huanSkills: ["shuoye_ht_chaoshen", "shuoye_ht_duwang", "shuoye_ht_ruomeng"],
+        full: 12,
+        // ---------- 形态 ----------
+        isHuan(player) {
+            return !!(player && player.storage && player.storage.shuoye_ht_huan);
+        },
+        async switchForm(player, toHuan) {
+            if (!player || !player.isIn || !player.isIn() || player.isDead()) return;
+            const want = !!toHuan;
+            if (lib.shuoyeHt.isHuan(player) === want) return;
+            game.broadcastAll(
+                function (p, v) {
+                    if (!p) return;
+                    if (!p.storage) p.storage = {};
+                    p.storage.shuoye_ht_huan = !!v;
+                },
+                player,
+                want,
+            );
+            const addList = want ? lib.shuoyeHt.huanSkills : lib.shuoyeHt.changSkills;
+            const delList = want ? lib.shuoyeHt.changSkills : lib.shuoyeHt.huanSkills;
+            const del = delList.filter(function (s) {
+                return player.hasSkill(s);
+            });
+            if (del.length) player.removeSkill(del);
+            for (const s of addList) {
+                if (!player.hasSkill(s)) player.addSkill(s);
+            }
+            try {
+                player.changeSkin({ characterName: lib.shuoyeHt.char }, want ? lib.shuoyeHt.skin : lib.shuoyeHt.char);
+            } catch (e) {}
+            try {
+                player.markSkill("shuoye_ht_kehun");
+                player.update();
+            } catch (e) {}
+            game.log(player, "变换为", want ? "#y【幻】" : "#g【常】", "形态");
+            // 入幻/退幻的界面表现：全屏背景 + BGM（各端各自执行一次）
+            try {
+                lib.shuoyeHt.huanShow(want);
+            } catch (e) {}
+            // 幻形态下阵亡的收尾改由隐藏子技 shuoye_ht_huan_die 负责（挂在【刻魂】group 上，
+            // 不会在技能栏 / 十周年UI 里显示），这里不再用 player.when 往角色技能表里塞临时技能。
+        },
+        // ---------- 入幻表现：全屏背景（黑底扩图，不拉伸）+ BGM ----------
+        // 背景图只有蓝蝴蝶、其它地方都是黑的，所以用 contain 等比放进全屏（绝不拉伸），
+        // 剩下的区域直接用纯黑补齐，视觉上就是「扩图扩黑」。
+        huanBgm: "extension/朔夜/audio/shuoye_ht_huan_bgm.mp3",
+        huanBg: "extension/朔夜/image/shuoye_ht_huan_bg.jpg",
+        huanShow(on) {
+            const fn = function (on2, bgmPath, bgPath) {
+                // ---- 背景：等比放进全屏，其余部分补纯黑 ----
+                try {
+                    const bg = ui.background;
+                    if (bg && bg.style) {
+                        if (on2) {
+                            if (!bg._shuoyeHtBgSaved) {
+                                bg._shuoyeHtBgSaved = {
+                                    image: bg.style.backgroundImage,
+                                    size: bg.style.backgroundSize,
+                                    position: bg.style.backgroundPosition,
+                                    repeat: bg.style.backgroundRepeat,
+                                    color: bg.style.backgroundColor,
+                                };
+                            }
+                            bg.style.backgroundImage = 'url("' + lib.assetURL + bgPath + '")';
+                            bg.style.backgroundSize = "contain";
+                            bg.style.backgroundPosition = "50% 50%";
+                            bg.style.backgroundRepeat = "no-repeat";
+                            bg.style.backgroundColor = "#000";
+                        } else if (bg._shuoyeHtBgSaved) {
+                            const saved = bg._shuoyeHtBgSaved;
+                            bg.style.backgroundImage = saved.image || "";
+                            bg.style.backgroundSize = saved.size || "";
+                            bg.style.backgroundPosition = saved.position || "";
+                            bg.style.backgroundRepeat = saved.repeat || "";
+                            bg.style.backgroundColor = saved.color || "";
+                            delete bg._shuoyeHtBgSaved;
+                        }
+                    }
+                } catch (e) {}
+                // ---- BGM：接管 ui.backgroundMusic，退幻时还原原曲 ----
+                try {
+                    const bgm = ui.backgroundMusic;
+                    if (!bgm) return;
+                    if (on2) {
+                        // 玩家把背景音乐关了就不接管（回到常态时也不会动它）
+                        if (lib.config && lib.config.background_music == "music_off") return;
+                        if (!bgm._shuoyeHtBgmSaved) {
+                            bgm._shuoyeHtBgmSaved = { src: bgm.src, loop: bgm.loop, volume: bgm.volume, paused: bgm.paused };
+                        }
+                        const base = lib.config && typeof lib.config.volumn_background == "number" ? lib.config.volumn_background : 8;
+                        bgm.volume = Math.max(0, Math.min(1, base / 8));
+                        bgm.loop = true;
+                        if (String(bgm.src).indexOf(bgmPath) < 0) {
+                            try {
+                                bgm.pause();
+                            } catch (e) {}
+                            bgm.src = lib.assetURL + bgmPath;
+                        }
+                        const p = bgm.play && bgm.play();
+                        if (p && p.catch) p.catch(function () {});
+                    } else if (bgm._shuoyeHtBgmSaved) {
+                        const saved = bgm._shuoyeHtBgmSaved;
+                        delete bgm._shuoyeHtBgmSaved;
+                        try {
+                            bgm.pause();
+                        } catch (e) {}
+                        if (saved.src) {
+                            bgm.src = saved.src;
+                            bgm.loop = !!saved.loop;
+                            if (typeof saved.volume === "number") bgm.volume = saved.volume;
+                            // 原来就是暂停状态（例如没开背景音乐）就别自作主张播起来
+                            if (saved.paused !== true) {
+                                const p = bgm.play && bgm.play();
+                                if (p && p.catch) p.catch(function () {});
+                            }
+                        }
+                    }
+                } catch (e) {}
+            };
+            // 与包内其它界面动作一致：先广播（房主端发给客机），再本地执行一次；
+            // 客机上 game.broadcast 直接 return，而客机自己会执行 content，所以各端正好一次。
+            try {
+                game.broadcast(fn, !!on, lib.shuoyeHt.huanBgm, lib.shuoyeHt.huanBg);
+            } catch (e) {}
+            try {
+                fn(!!on, lib.shuoyeHt.huanBgm, lib.shuoyeHt.huanBg);
+            } catch (e) {}
+        },
+        // ---------- [源] ----------
+        yuanCards(player) {
+            if (!player || typeof player.getCards !== "function") return [];
+            return player.getCards("x", function (card) {
+                return card.hasGaintag && card.hasGaintag("shuoye_ht_yuan");
+            });
+        },
+        yuanNum(player) {
+            return lib.shuoyeHt.yuanCards(player).length;
+        },
+        hideYuan(player, cards) {
+            try {
+                game.broadcastAll(
+                    function (target, list) {
+                        if (!target || target == game.me || !list) return;
+                        for (var i = 0; i < list.length; i++) {
+                            if (list[i] && list[i].classList) list[i].classList.add("infohidden");
+                        }
+                    },
+                    player,
+                    cards,
+                );
+            } catch (e) {}
+        },
+        yuanIds(player) {
+            const list = player && player.storage ? player.storage.shuoye_ht_yuan : null;
+            return Array.isArray(list) ? list.slice(0) : [];
+        },
+        setYuanIds(player, ids) {
+            game.broadcastAll(
+                function (p, v) {
+                    if (!p) return;
+                    if (!p.storage) p.storage = {};
+                    p.storage.shuoye_ht_yuan = v;
+                },
+                player,
+                ids.slice(0),
+            );
+        },
+        removeYuanIds(player, ids) {
+            if (!ids || !ids.length) return;
+            const list = lib.shuoyeHt.yuanIds(player).filter(function (id) {
+                return ids.indexOf(id) < 0;
+            });
+            lib.shuoyeHt.setYuanIds(player, list);
+        },
+        getYuanRound(player) {
+            const r = player && player.storage ? player.storage.shuoye_ht_yuan_round : null;
+            return typeof r === "number" ? r : -1;
+        },
+        // 本轮「获得过【源】」：若梦轮末靠这个判断要不要退幻（广播，客机一致）
+        markYuanRound(player) {
+            if (!player) return;
+            game.broadcastAll(
+                function (p, r) {
+                    if (!p) return;
+                    if (!p.storage) p.storage = {};
+                    p.storage.shuoye_ht_yuan_round = r;
+                },
+                player,
+                game.roundNumber,
+            );
+        },
+        // 【源】离开武将牌后恢复牌面（暗置只针对还躺在武将牌上的那段时间）
+        showYuan(cards) {
+            if (!cards || !cards.length) return;
+            try {
+                game.broadcastAll(function (list) {
+                    if (!list) return;
+                    for (var i = 0; i < list.length; i++) {
+                        if (list[i] && list[i].classList) list[i].classList.remove("infohidden");
+                    }
+                }, cards.slice(0));
+            } catch (e) {}
+        },
+        // 若梦：本回合的发动机会是否已经用掉
+        setRuomengTurn(player, key) {
+            if (!player) return;
+            game.broadcastAll(
+                function (p, k) {
+                    if (!p) return;
+                    if (!p.storage) p.storage = {};
+                    p.storage.shuoye_ht_ruomeng = { turn: k };
+                },
+                player,
+                key,
+            );
+        },
+        setRuomengHeal(player, key) {
+            if (!player) return;
+            game.broadcastAll(
+                function (p, k) {
+                    if (!p) return;
+                    if (!p.storage) p.storage = {};
+                    p.storage.shuoye_ht_ruomeng_heal = k;
+                },
+                player,
+                key,
+            );
+        },
+        clearRuomengHeal(player) {
+            if (!player) return;
+            game.broadcastAll(function (p) {
+                if (p && p.storage) delete p.storage.shuoye_ht_ruomeng_heal;
+            }, player);
+        },
+        // ---------- 点数记录 ----------
+        record(player) {
+            const list = player && player.storage ? player.storage.shuoye_ht_record : null;
+            return Array.isArray(list) ? list.slice(0) : [];
+        },
+        setRecord(player, list) {
+            game.broadcastAll(
+                function (p, v) {
+                    if (!p) return;
+                    if (!p.storage) p.storage = {};
+                    p.storage.shuoye_ht_record = v;
+                },
+                player,
+                list.slice(0),
+            );
+            lib.shuoyeHt.syncJilu(player);
+        },
+        // 按点数从小到大排好的记录（展示用）
+        sortedRecord(player) {
+            return lib.shuoyeHt.record(player).sort(function (a, b) {
+                return a - b;
+            });
+        },
+        // 有记录就给该角色挂一个「记」标记（点数记录），记录空了就摘掉
+        syncJilu(player) {
+            if (!player || typeof player.hasSkill !== "function") return;
+            try {
+                const has = player.hasSkill("shuoye_ht_jilu");
+                const need = lib.shuoyeHt.record(player).length > 0;
+                if (need) {
+                    if (!has) player.addSkill("shuoye_ht_jilu");
+                    if (player.markSkill) player.markSkill("shuoye_ht_jilu");
+                    else if (player.updateMarks) player.updateMarks("shuoye_ht_jilu");
+                } else if (has) {
+                    if (player.unmarkSkill) player.unmarkSkill("shuoye_ht_jilu");
+                    player.removeSkill("shuoye_ht_jilu");
+                }
+            } catch (e) {}
+        },
+        // 记录点数：已经记录过的点数不再记录（去重，升序保存），
+        // 直到该角色的记录被清除（刻魂满 12 点拿【源】时）后才会重新开始记录。
+        addRecord(target, numbers) {
+            if (!target || !Array.isArray(numbers) || !numbers.length) return false;
+            const list = lib.shuoyeHt.record(target);
+            let changed = false;
+            for (const n of numbers) {
+                const num = Number(n);
+                if (num > 0 && list.indexOf(num) < 0) {
+                    list.push(num);
+                    changed = true;
+                }
+            }
+            if (changed) {
+                list.sort(function (a, b) {
+                    return a - b;
+                });
+                lib.shuoyeHt.setRecord(target, list);
+            }
+            return changed;
+        },
+        // ---------- 每轮次数 ----------
+        roundUsed(player, key) {
+            const st = player && player.storage ? player.storage[key] : null;
+            if (!st || st.round !== game.roundNumber) return 0;
+            return st.num || 0;
+        },
+        roundAdd(player, key) {
+            const round = game.roundNumber;
+            game.broadcastAll(
+                function (p, k, r) {
+                    if (!p) return;
+                    if (!p.storage) p.storage = {};
+                    const st = p.storage[k];
+                    if (!st || st.round !== r) p.storage[k] = { round: r, num: 1 };
+                    else p.storage[k] = { round: r, num: (st.num || 0) + 1 };
+                },
+                player,
+                key,
+                round,
+            );
+        },
+        // ---------- 回合标识（「每回合首次」判定） ----------
+        turnKey() {
+            // 优先用【刻魂】子技能在 phaseBegin 广播递增的全局计数；该计数不可用时退回「轮次+当前回合角色」
+            if (typeof _status !== "undefined" && _status && typeof _status.shuoyeHtPhase === "number" && _status.shuoyeHtPhase > 0) {
+                return "p" + _status.shuoyeHtPhase;
+            }
+            const round = typeof game.roundNumber === "number" ? game.roundNumber : 0;
+            const cur = typeof _status !== "undefined" && _status && _status.currentPhase ? _status.currentPhase : null;
+            return "t" + round + "|" + (cur && cur.playerid != null ? cur.playerid : "-");
+        },
+        // 入幻：只有本人「选择从武将牌获得【源】」时才触发（由刻魂满 12 点的结算调用）
+        // 其它途径获得【源】（别人拿走、被技能拿走）不再入幻
+        // 结算顺序按描述：回复1点体力 → 摸两张牌 → 入幻（换形态/换肤/超神展示）
+        async ruHuan(player) {
+            if (!player || !player.isAlive || !player.isAlive()) return;
+            if (lib.shuoyeHt.isHuan(player)) return;
+            if (!player.hasSkill("shuoye_ht_liaotian")) return;
+            await player.recover();
+            try {
+                await player.draw(2);
+            } catch (e) {}
+            player.logSkill("shuoye_ht_liaotian", null, "green", null, [2]);
+            await lib.shuoyeHt.switchForm(player, true);
+            if (player.isAlive() && player.hasSkill("shuoye_ht_chaoshen")) {
+                // 超神要弹窗选技能；任何异常都不应该把事件链卡住，出错就只记日志
+                try {
+                    await lib.skill.shuoye_ht_chaoshen.show(player);
+                } catch (e) {
+                    try {
+                        console.warn("[朔夜] 入幻后超神结算出错", e);
+                    } catch (err) {}
+                }
+            }
+        },
+        // ---------- 其它 ----------
+        // 找出「被你获得牌的角色」：优先取 gain 事件的来源，其次从各角色失去的牌里反查
+        donor(trigger, player, gained) {
+            if (!trigger) return null;
+            const src = trigger.source;
+            if (src && src !== player && src.isIn && src.isIn()) return src;
+            if (typeof trigger.getl !== "function") return null;
+            for (const p of game.filterPlayer()) {
+                if (p === player) continue;
+                const lost = trigger.getl(p) && trigger.getl(p).cards;
+                if (!lost || !lost.length) continue;
+                for (const card of lost) {
+                    if (gained.indexOf(card) >= 0) return p;
+                }
+            }
+            return null;
+        },
+        // 移动场上一张牌（装备区/判定区 → 另一名角色的对应区域）
+        async moveFieldCard(player, prompt) {
+            if (!player || !player.isIn()) return false;
+            const cards = [];
+            for (const cur of game.filterPlayer()) cards.addArray(cur.getCards("ej"));
+            const valid = cards.filter(function (card) {
+                const owner = get.owner(card);
+                const fromJudge = get.position(card) === "j";
+                return game.hasPlayer(function (target) {
+                    if (!target.isIn() || target === owner) return false;
+                    return fromJudge ? target.canAddJudge(card) : target.canEquip(card);
+                });
+            });
+            if (!valid.length) return false;
+            const result = await player.chooseButton([prompt || "可移动场上一张牌", [valid, "card"]], 1, false).forResult();
+            if (!result || !result.bool || !result.links || !result.links.length) return false;
+            const card = result.links[0];
+            const owner = get.owner(card);
+            const fromJudge = get.position(card) === "j";
+            const targets = game.filterPlayer(function (target) {
+                if (!target.isIn() || target === owner) return false;
+                return fromJudge ? target.canAddJudge(card) : target.canEquip(card);
+            });
+            if (!targets.length) return false;
+            let target = targets[0];
+            if (targets.length > 1) {
+                // 这个过滤函数会被序列化到客机执行，不能引用外层变量：
+                // 合法目标写在事件数据里（shuoyeHtTids），函数内用 get.event() 读取
+                const tids = targets.map(function (cur) {
+                    return cur.playerid;
+                });
+                const result2 = await player
+                    .chooseTarget("选择将牌移动到哪名角色的" + (fromJudge ? "判定区" : "装备区"), 1, function (card2, player2, target2) {
+                        const evt = get.event();
+                        const list = (evt && evt.shuoyeHtTids) || [];
+                        return list.indexOf(target2.playerid) >= 0;
+                    })
+                    .set("shuoyeHtTids", tids)
+                    .forResult();
+                if (!result2 || !result2.bool || !result2.targets || !result2.targets.length) return false;
+                target = result2.targets[0];
+            }
+            if (fromJudge) {
+                // 判定区的牌只是“置入”，不算获得
+                await target.addJudge(card);
+            } else {
+                // 把装备牌移到装备区算“获得”：先 gain 一次（刻魂记录、掠天等获得类结算都能吃到），再装备
+                if (owner && owner !== target) {
+                    await target.gain(card, owner, "gain2");
+                }
+                // 保险：若获得过程中这张牌被别的技能弄走了，就别硬装
+                if (target.getCards && target.getCards("he").includes(card)) {
+                    await target.equip(card);
+                } else {
+                    game.log(target, "未能装备", card, "（获得后已不在其手牌中）");
+                }
+            }
+            game.log(player, "移动了", card, "到", target, "的", fromJudge ? "判定区" : "装备区");
+            return true;
+        },
+        // 重铸后取到的新牌（手牌里带本次新增标记的牌）
+        drawnCards(player, num) {
+            if (!player || !num) return [];
+            const hand = player.getCards("h");
+            return hand.slice(Math.max(0, hand.length - num));
+        },
+        // 掠天 ♠：被标记角色无法响应你的牌
+        // ♠：在目标身上记「还差几个我的回合结束」；当前是你自己的回合时算 2（本回合结束不算「下个回合」）
+        noxMark(player, target) {
+            if (!player || !target) return;
+            const pid = player.playerid;
+            const isMyTurn = typeof _status !== "undefined" && _status && _status.currentPhase === player;
+            const need = isMyTurn ? 2 : 1;
+            game.broadcastAll(
+                function (t, owner, cnt) {
+                    if (!t) return;
+                    if (!t.storage) t.storage = {};
+                    t.storage.shuoye_ht_noxx = owner;
+                    t.storage.shuoye_ht_noxx_cnt = cnt;
+                },
+                target,
+                pid,
+                need,
+            );
+            if (!target.hasSkill("shuoye_ht_noxx")) target.addSkill("shuoye_ht_noxx");
+            if (!player.hasSkill("shuoye_ht_noresp")) player.addSkill("shuoye_ht_noresp");
+            game.log(target, "无法响应", player, "的牌，直到", player, "下个回合结束");
+        },
+        // 每个「你的回合结束」递减一次，减到 0 就清掉该目标的标记
+        noxTick(player) {
+            if (!player) return;
+            const pid = player.playerid;
+            const list = (game.players || []).concat(game.dead || []);
+            for (const cur of list) {
+                if (!cur || !cur.storage || cur.storage.shuoye_ht_noxx !== pid) continue;
+                const last = typeof cur.storage.shuoye_ht_noxx_cnt === "number" ? cur.storage.shuoye_ht_noxx_cnt : 1;
+                const cnt = last - 1;
+                if (cnt > 0) {
+                    game.broadcastAll(
+                        function (c, v) {
+                            if (!c) return;
+                            if (!c.storage) c.storage = {};
+                            c.storage.shuoye_ht_noxx_cnt = v;
+                        },
+                        cur,
+                        cnt,
+                    );
+                    continue;
+                }
+                game.broadcastAll(function (c) {
+                    if (c && c.storage) {
+                        delete c.storage.shuoye_ht_noxx;
+                        delete c.storage.shuoye_ht_noxx_cnt;
+                    }
+                }, cur);
+                if (cur.hasSkill("shuoye_ht_noxx")) cur.removeSkill("shuoye_ht_noxx");
+            }
+            const remain = game.hasPlayer(function (p) {
+                return !!(p.storage && p.storage.shuoye_ht_noxx === pid);
+            });
+            if (!remain && player.hasSkill("shuoye_ht_noresp")) player.removeSkill("shuoye_ht_noresp");
+        },
+        // 强制清空（全删）
+        noxClear(player) {
+            if (!player) return;
+            const pid = player.playerid;
+            const list = (game.players || []).concat(game.dead || []);
+            for (const cur of list) {
+                if (!cur || !cur.storage || cur.storage.shuoye_ht_noxx !== pid) continue;
+                game.broadcastAll(function (c) {
+                    if (c && c.storage) {
+                        delete c.storage.shuoye_ht_noxx;
+                        delete c.storage.shuoye_ht_noxx_cnt;
+                    }
+                }, cur);
+                if (cur.hasSkill("shuoye_ht_noxx")) cur.removeSkill("shuoye_ht_noxx");
+            }
+            if (player.hasSkill("shuoye_ht_noresp")) player.removeSkill("shuoye_ht_noresp");
+        },
+    };
+}
 
 export default skills;

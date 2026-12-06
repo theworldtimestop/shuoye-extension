@@ -739,6 +739,23 @@ shuoye_weiyan: {
         trashBin: [],
     },
 //#noname-kit-end character:shuoye_tianxundao
+//#noname-kit-begin character:shuoye_huan_tianjiangshi
+    //【幻·天将士】忧愁的希望：群，3/3，初始护甲0。
+    // 常/幻双形态：[源]与点数记录、形态切换见 skill.js 的 lib.shuoyeHt；
+    // 幻技（超神/独往/若梦）不在 skills 里，入幻时由 lib.shuoyeHt.switchForm 加上，
+    // 但已写在【刻魂】的 derivation 中，所以千幻聆音与技能页也能看到它们的台词。
+    shuoye_huan_tianjiangshi: {
+        sex: "male",
+        group: "qun",
+        hp: 3,
+        maxHp: 3,
+        hujia: 0,
+        skills: ["shuoye_ht_kehun", "shuoye_ht_liaotian", "shuoye_ht_shihui", "shuoye_ht_shizui"],
+        img: "extension/朔夜/image/shuoye_huan_tianjiangshi.jpg",
+        dieAudios: ["ext:朔夜/audio/die/shuoye_huan_tianjiangshi1.mp3"],
+        trashBin: [],
+    },
+//#noname-kit-end character:shuoye_huan_tianjiangshi
 };
 for (let i in characters) {
     characters[i].img = characters[i].img || `extension/朔夜/image/character/${i}.jpg`;

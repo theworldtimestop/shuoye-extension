@@ -218,6 +218,8 @@ const SANLUN_VOICE_GAIN = 2;
 const ZHAOYUN_NUOLAN_MAKE_VOICE_GAIN = 2;
 // 【孙寒华】技能台词 / 卡牌台词 / 阵亡语音的倍率（1 = 引擎原音量；2 = 比原先再响一倍）
 const SUNHANHUA_VOICE_GAIN = 2;
+// 【幻·天将士】技能台词 / 阵亡语音的倍率（1 = 引擎原音量；2 = 翻倍）
+const HUAN_TIANJIANG_VOICE_GAIN = 2;
 
 function audioBaseVolume() {
 	const setting = lib.config && lib.config.volumn_audio != null ? lib.config.volumn_audio : 8;
@@ -2035,6 +2037,33 @@ export function installLixinFx() {
 							zymParsed += ".mp3";
 						}
 						return playBoosted(/^https?:/i.test(zymParsed) ? zymParsed : lib.assetURL + zymParsed, null, ZHAOYUN_NUOLAN_MAKE_VOICE_GAIN);
+					}
+					// 【幻·天将士】技能台词 / 阵亡语音：音量翻倍（增益 2）
+					// 名单：shuoye_ht_kehun / liaotian / shihui / shizui / chaoshen / duwang / ruomeng / kill，阵亡 shuoye_huan_tianjiangshi
+					if (/(?:^|\/)(?:skill|die)\//i.test(path) && /shuoye_(?:ht_\w+|huan_tianjiangshi)\d(?:\.mp3)?$/i.test(path)) {
+						if (_status.video && !options.video) {
+							return;
+						}
+						if (lib.config && lib.config.background_speak === false) {
+							return;
+						}
+						// 绕过了引擎的 playAudio，录像的 addVideo 记录得自己补，否则回放里没这几句
+						if (options.addVideo !== false) {
+							try {
+								game.addVideo("playAudio", null, path);
+							} catch (e) {}
+						}
+						let htParsed = path;
+						if (htParsed.startsWith("ext:")) {
+							htParsed = htParsed.replace(/^ext:/, "extension/");
+						} else if (!/^https?:/i.test(htParsed)) {
+							htParsed = htParsed.startsWith("audio/") ? htParsed : "audio/" + htParsed;
+						}
+						// 增益通道自己拼 URL，没有后缀就按引擎默认补 .mp3，否则放不出声
+						if (!/\.(mp3|ogg|wav|m4a)$/i.test(htParsed)) {
+							htParsed += ".mp3";
+						}
+						return playBoosted(/^https?:/i.test(htParsed) ? htParsed : lib.assetURL + htParsed, null, HUAN_TIANJIANG_VOICE_GAIN);
 					}
 				} catch (e) {}
 				return originPlayAudio.apply(this, args);

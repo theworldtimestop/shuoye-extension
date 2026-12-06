@@ -190,5 +190,23 @@ const voices = {
 "#shuoye_sunhanhua:die": "人生幻化古今同，谁肯将身觉梦中？",
 "#ext:朔夜/audio/die/shuoye_sunhanhua1:die": "人生幻化古今同，谁肯将身觉梦中？",
 "#shuoye_sunhanhua:victory": "神静丹田，身心永固，自然回颜驻色，变体成仙。",
+// 【幻·天将士】刻魂 / 掠天（含入幻）/ 超神 / 独往 / 若梦（含退幻、退幻2）/ 噬辉 / 时罪 / 击杀 / 阵亡
+// 原版技能台词页与千幻聆音台词页均读此表；键名 = 音频路径（audio 声明为 ext:朔夜/audio/skill:N）
+"#ext:朔夜/audio/skill/shuoye_ht_kehun1": "那段刻入我灵魂的记忆……想要封闭你的身影，却又不懂放弃。",
+"#ext:朔夜/audio/skill/shuoye_ht_liaotian1": "远方鼓声未绝，恍若老友举杯邀相别，泛起轩然醉意，如归雁流连。",
+"#ext:朔夜/audio/skill/shuoye_ht_liaotian2": "若你能够感同身受，若我们真是心有灵犀，请聆听我的祈祷——紫薇离北七煞掠日，此天地欲复以吾为刍狗！",
+"#ext:朔夜/audio/skill/shuoye_ht_chaoshen1": "那些说看不见未来的人，往往是因为看见了未来，但是每个人心中都有能够超越神明的非信不可的存在。",
+"#ext:朔夜/audio/skill/shuoye_ht_duwang1": "若黯夜终临，吾必将立于万万人前，横刀向渊，血染天穹！",
+"#ext:朔夜/audio/skill/shuoye_ht_ruomeng1": "期盼着奇迹的降临，却又尝试走出你的笼罩，在矛盾中徘徊，已不知哪边是恍然的梦，哪边是真实的世。",
+"#ext:朔夜/audio/skill/shuoye_ht_ruomeng2": "讥笑一抹掠云霄，天帝拙指拨人心。<br>剑来惊震缭雾散，你我皆是梦中人。",
+"#ext:朔夜/audio/skill/shuoye_ht_ruomeng3": "我到最后也没能做到，你的身影消失在无边夜空，繁星遮蔽你的存在，绿树也化作枯沙……",
+"#ext:朔夜/audio/skill/shuoye_ht_shihui1": "顺从未来的人看不见希望，悲哀的眼眸窥视厄运，扭曲的未来正吞噬辉光",
+"#ext:朔夜/audio/skill/shuoye_ht_shihui2": "追随伟人的我们，是否只是在追随一个时代的幻影，历史的车轮在向前推进，选择向旧时代奔跑的人，终究被新时代落下。",
+"#ext:朔夜/audio/skill/shuoye_ht_shizui1": "背负的，究竟是由谁埋下的情难解，又由谁，留下的罪难卸。",
+"#ext:朔夜/audio/skill/shuoye_ht_kill1": "相鼠有皮，人而无仪；人而无仪，不死何为",
+"#shuoye_huan_tianjiangshi:die": "我们最终……都会毁灭于我们所热爱的事物",
+"#ext:朔夜/audio/die/shuoye_huan_tianjiangshi1:die": "我们最终……都会毁灭于我们所热爱的事物",
+// 入幻皮肤（characterSubstitute 的皮肤名）也要单独一条，否则换肤后台词页会查 #<皮肤名>:die 而空着
+"#shuoye_huan_tianjiangshi_ruhuan:die": "我们最终……都会毁灭于我们所热爱的事物",
 };
 export default voices;
