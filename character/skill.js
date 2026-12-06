@@ -33064,6 +33064,8 @@ shuoye_shanxian: {
             if (typeof event.getParent === "function" && (event.getParent("gameStart", true) || event.getParent("gameDraw", true))) return false;
             if (typeof _status === "undefined" || !_status || !_status.currentPhase) return false;
             if (lib.shuoyeHt.roundUsed(player, "shuoye_ht_liaotian_used") >= 3) return false;
+            // 掠天自己“移动装备到装备区”产生的那次获得不再重复触发（由掠天 content 直接让原主判定）
+            if (event.shuoyeHtNoLiaotian) return false;
             const gained = event.cards || [];
             if (!gained.length) return false;
             // ① 判定：只要确实是你从别人那里获得牌（有交出牌的角色）就要判定，**不看记录**。
@@ -33088,57 +33090,70 @@ shuoye_shanxian: {
                 const num = get.number(card);
                 return num > 0 && rec.indexOf(num) < 0;
             });
-            if (hasNew) await lib.shuoyeHt.moveFieldCard(player, "掠天：可移动场上一张牌");
-            // ② 判定：只要有人被你获得牌就判定（与记录无关）
-            if (!donor || !donor.isIn() || donor.isDead()) return;
-            const judge = await donor.judge().forResult();
-            const card = judge && judge.card;
-            if (!card) return;
-            const suit = get.suit(card, donor);
-            if (suit === "heart") {
-                game.log(player, "的【掠天】判定为", "#r♥", "，", donor, "失去1点体力");
-                if (donor.isAlive()) await donor.loseHp();
-            } else if (suit === "spade") {
-                game.log(player, "的【掠天】判定为", "#b♠", "，", donor, "无法响应", player, "的牌直到", player, "下个回合结束");
-                lib.shuoyeHt.noxMark(player, donor);
-            } else if (suit === "club") {
-                game.log(player, "的【掠天】判定为", "#b♣", "，", donor, "可弃置任意张牌令", player, "弃置等量牌");
-                if (donor.isAlive()) {
-                    const res = await donor
-                        .chooseCard({
-                            prompt: "掠天：可弃置任意张牌，令" + get.translation(player) + "弃置等量牌",
-                            position: "he",
-                            selectCard: [0, Infinity],
-                            ai(card) {
-                                return 5 - get.value(card, get.event().player);
-                            },
-                        })
-                        .forResult();
-                    const num = res && res.bool && res.cards ? res.cards.length : 0;
-                    if (num > 0) {
-                        await donor.discard(res.cards);
-                        const can = Math.min(num, player.countDiscardableCards(player, "he"));
-                        if (can > 0 && player.isAlive()) await player.chooseToDiscard("he", can, true);
-                    }
-                }
-            } else if (suit === "diamond") {
-                game.log(player, "的【掠天】判定为", "#r♦", "，", donor, "摸两张牌并交给", player, "一张牌");
-                if (donor.isAlive()) {
-                    await donor.draw(2);
-                    if (donor.countCards("he") && player.isAlive()) {
-                        const res = await donor
+            let moveDonor = null;
+            if (hasNew) {
+                const moved = await lib.shuoyeHt.moveFieldCard(player, "掠天：可移动场上一张牌");
+                if (moved && moved.donor) moveDonor = moved.donor;
+            }
+            // ② 判定：被你获得牌的每个角色都判定（本次获得牌的来源 + 移动装备牌的原主）
+            const donors = [];
+            const addDonor = function (p) {
+                if (!p || p === player || donors.indexOf(p) >= 0) return;
+                if (!p.isIn() || p.isDead()) return;
+                donors.push(p);
+            };
+            addDonor(donor);
+            addDonor(moveDonor);
+            for (const current of donors) {
+                const judge = await current.judge().forResult();
+                const card = judge && judge.card;
+                if (!card) continue;
+                const suit = get.suit(card, current);
+                if (suit === "heart") {
+                    game.log(player, "的【掠天】判定为", "#r♥", "，", current, "失去1点体力");
+                    if (current.isAlive()) await current.loseHp();
+                } else if (suit === "spade") {
+                    game.log(player, "的【掠天】判定为", "#b♠", "，", current, "无法响应", player, "的牌直到", player, "下个回合结束");
+                    lib.shuoyeHt.noxMark(player, current);
+                } else if (suit === "club") {
+                    game.log(player, "的【掠天】判定为", "#b♣", "，", current, "可弃置任意张牌令", player, "弃置等量牌");
+                    if (current.isAlive()) {
+                        const res = await current
                             .chooseCard({
-                                prompt: "掠天：交给" + get.translation(player) + "一张牌",
+                                prompt: "掠天：可弃置任意张牌，令" + get.translation(player) + "弃置等量牌",
                                 position: "he",
-                                forced: true,
-                                selectCard: 1,
-                                ai(card) {
-                                    return -get.value(card, get.event().player);
+                                selectCard: [0, Infinity],
+                                ai(card2) {
+                                    return 5 - get.value(card2, get.event().player);
                                 },
                             })
                             .forResult();
-                        if (res && res.bool && res.cards && res.cards.length) {
-                            await player.gain(res.cards, donor, "giveAuto");
+                        const num = res && res.bool && res.cards ? res.cards.length : 0;
+                        if (num > 0) {
+                            await current.discard(res.cards);
+                            const can = Math.min(num, player.countDiscardableCards(player, "he"));
+                            if (can > 0 && player.isAlive()) await player.chooseToDiscard("he", can, true);
+                        }
+                    }
+                } else if (suit === "diamond") {
+                    game.log(player, "的【掠天】判定为", "#r♦", "，", current, "摸两张牌并交给", player, "一张牌");
+                    if (current.isAlive()) {
+                        await current.draw(2);
+                        if (current.countCards("he") && player.isAlive()) {
+                            const res = await current
+                                .chooseCard({
+                                    prompt: "掠天：交给" + get.translation(player) + "一张牌",
+                                    position: "he",
+                                    forced: true,
+                                    selectCard: 1,
+                                    ai(card2) {
+                                        return -get.value(card2, get.event().player);
+                                    },
+                                })
+                                .forResult();
+                            if (res && res.bool && res.cards && res.cards.length) {
+                                await player.gain(res.cards, current, "giveAuto");
+                            }
                         }
                     }
                 }
@@ -34667,13 +34682,21 @@ if (!lib.shuoyeHt) {
                 if (!result2 || !result2.bool || !result2.targets || !result2.targets.length) return false;
                 target = result2.targets[0];
             }
+            let equipDonor = null;
             if (fromJudge) {
                 // 判定区的牌只是“置入”，不算获得
                 await target.addJudge(card);
             } else {
-                // 把装备牌移到装备区算“获得”：先 gain 一次（刻魂记录、掠天等获得类结算都能吃到），再装备
+                // 把装备牌移到装备区算“获得”：先 gain 一次（刻魂记录能吃到），再装备。
+                // ！这次获得是掠天自己移动产生的：打标记让掠天不再重复触发（否则嵌套触发会被
+                // “每轮三次”或重入挡掉，导致装备原主不判定），由掠天 content 拿这里返回的原主去判定。
                 if (owner && owner !== target) {
-                    await target.gain(card, owner, "gain2");
+                    const next = target.gain(card, owner, "gain2");
+                    try {
+                        if (next && next.set) next.set("shuoyeHtNoLiaotian", true);
+                    } catch (e) {}
+                    await next;
+                    equipDonor = owner;
                 }
                 // 保险：若获得过程中这张牌被别的技能弄走了，就别硬装
                 if (target.getCards && target.getCards("he").includes(card)) {
@@ -34683,7 +34706,8 @@ if (!lib.shuoyeHt) {
                 }
             }
             game.log(player, "移动了", card, "到", target, "的", fromJudge ? "判定区" : "装备区");
-            return true;
+            // 返回装备牌原主（掠天拿它去判定；判定区牌不算获得，没有原主）
+            return { donor: equipDonor };
         },
         // 重铸后取到的新牌（手牌里带本次新增标记的牌）
         drawnCards(player, num) {

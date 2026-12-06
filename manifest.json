@@ -1,6 +1,6 @@
 {
   "version": "0.1.59",
-  "update": "新增：幻·天将士",
+  "update": "新增幻·天将士",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -376,7 +376,7 @@
     "character/index.js": "2f7632cc6b46d1a4e6bdc154392ee3796ee3f35c",
     "character/intro.js": "cd49d5c136338752c143bb6f189788845d62ace5",
     "character/pinyin.js": "10dd31f0d1ce38d0c83ee448cd7fd890d0b389f5",
-    "character/skill.js": "98e343dcc08a2632a927654ec0a19472f6d99de9",
+    "character/skill.js": "5ba8c26c16c608be16237a7455ec0661e47a47ab",
     "character/skill.js.bak-nilu-anim": "0ca573b31e2359403c692043b2a9d7cf996476cb",
     "character/skill.js.bak-nilu-anim2": "67cabbd602699bc5dd1f19dc9f2c4e5f9313343d",
     "character/skillPatch.js": "f6b50867d3c162a8f824ef1f4b2fbed067574be2",
