@@ -33271,7 +33271,6 @@ shuoye_shanxian: {
             },
         },
         filter(event, player) {
-            if (!player.hasSkill("shuoye_ht_shizui")) return false;
             return lib.skill.shuoye_ht_shizui.hasTarget(player);
         },
         async content(event, trigger, player) {
@@ -33377,9 +33376,12 @@ shuoye_shanxian: {
             } catch (e) {}
             return map;
         },
-        // 是否存在可以由两张点数和不大于13的牌推出、且牌堆/弃牌堆能拿到的点数
+        // 技能按钮是否出现只看「自己手牌/装备里有没有两张点数之和≤13的牌」。
+        // ！不要在这里扫牌堆/弃牌堆：game.check.skill 会把可用技能缓存在 chooseToUse 事件上
+        // （noname/game/check.js:156 event._skillChoice），一旦第一次判成 false，整个出牌阶段
+        // 都不会再出现按钮；而剧堆/弃牌堆里有没有对应点数是一直在变的，不能参与按钮显示。
+        // 真拿不到牌时 content 里会打日志并结束，不会卡。
         hasTarget(player) {
-            const map = lib.skill.shuoye_ht_shizui.availableNumbers();
             const nums = [];
             for (const card of player.getCards("he")) {
                 const num = get.number(card);
@@ -33388,12 +33390,7 @@ shuoye_shanxian: {
             if (nums.length < 2) return false;
             for (let i = 0; i < nums.length; i++) {
                 for (let j = i + 1; j < nums.length; j++) {
-                    const a = nums[i];
-                    const b = nums[j];
-                    if (a + b > 13) continue;
-                    if (map[a + b]) return true;
-                    const gap = Math.abs(a - b);
-                    if (gap > 0 && map[gap]) return true;
+                    if (nums[i] + nums[j] <= 13) return true;
                 }
             }
             return false;
