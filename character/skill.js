@@ -33066,8 +33066,10 @@ shuoye_shanxian: {
             if (lib.shuoyeHt.roundUsed(player, "shuoye_ht_liaotian_used") >= 3) return false;
             const gained = event.cards || [];
             if (!gained.length) return false;
-            // 「未记录点数」看的是**你自己**的刻魂记录（获得之前的状态）；
-            // 判定那一步不看记录：只要确实有“被你获得牌角色”，content 里就会让他判定。
+            // ① 判定：只要确实是你从别人那里获得牌（有交出牌的角色）就要判定，**不看记录**。
+            // ② 移动：只有“获得你自己刻魂记录里没有的点数”时才有（看获得之前的快照）。
+            // 两个条件任一成立就触发；本轮次数两者共用。
+            if (lib.shuoyeHt.donor(event, player, gained)) return true;
             const rec = Array.isArray(event.shuoye_ht_prev_record) ? event.shuoye_ht_prev_record : lib.shuoyeHt.record(player);
             return gained.some(function (card) {
                 const num = get.number(card);
@@ -33080,7 +33082,14 @@ shuoye_shanxian: {
             lib.shuoyeHt.roundAdd(player, "shuoye_ht_liaotian_used");
             player.logSkill("shuoye_ht_liaotian", donor || undefined);
             player.markSkill("shuoye_ht_kehun");
-            await lib.shuoyeHt.moveFieldCard(player, "掠天：可移动场上一张牌");
+            // ① 移动：仅当本次获得的是“你自己记录里没有的点数”
+            const rec = Array.isArray(trigger.shuoye_ht_prev_record) ? trigger.shuoye_ht_prev_record : lib.shuoyeHt.record(player);
+            const hasNew = gained.some(function (card) {
+                const num = get.number(card);
+                return num > 0 && rec.indexOf(num) < 0;
+            });
+            if (hasNew) await lib.shuoyeHt.moveFieldCard(player, "掠天：可移动场上一张牌");
+            // ② 判定：只要有人被你获得牌就判定（与记录无关）
             if (!donor || !donor.isIn() || donor.isDead()) return;
             const judge = await donor.judge().forResult();
             const card = judge && judge.card;
