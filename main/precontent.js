@@ -144,51 +144,30 @@ shuoyeHtInstallNamePrefix();
 
 function shuoyeHtInstallVoiceBoost() {
     try {
-        if (!game || typeof game.trySkillAudio !== "function") return;
-        // 热重载安全：始终包住「最早那个」原函数，而不是套娃
-        if (!game._shuoyeHtRawSkillAudio) game._shuoyeHtRawSkillAudio = game.trySkillAudio;
-        if (!game._shuoyeHtRawDieAudio && typeof game.tryDieAudio === "function") game._shuoyeHtRawDieAudio = game.tryDieAudio;
-        const OWN = [
-            "shuoye_ht_kehun",
-            "shuoye_ht_liaotian",
-            "shuoye_ht_shihui",
-            "shuoye_ht_shizui",
-            "shuoye_ht_chaoshen",
-            "shuoye_ht_duwang",
-            "shuoye_ht_ruomeng",
-            "shuoye_ht_kill",
-        ];
-        const GAIN = 2;
-        // 播一个台词文件（倍数增益）。作为 broadcast 回调时它只依赖全局 lib / Audio / window，没有闭包变量。
-        const play = function (path, gain) {
+        if (!game || typeof game.playAudio !== "function") return;
+        // ！不要再替换 game.trySkillAudio / game.tryDieAudio：
+        //   引擎里这两个函数的第一行就是 game.broadcast(game.trySkillAudio, …) /
+        //   game.broadcast(game.tryDieAudio, player)，也就是说**替换后的函数本身**会被
+        //   序列化下发客机、在客机重新编译执行：闭包变量一律取不到（曾直接抛
+        //   “rawSkillAudio is not defined”），而且会绕过 get.Audio.skill / get.Audio.die 的
+        //   多语音与皮肤语音解析（audio: "ext:…:2" 的 2 号台词永远播不到）。
+        //   现在只在引擎建好 audio 元素之后给它挂一个增益节点：解析、重试、录像、去重全由引擎负责。
+        // 热重载安全：始终包住「最早那个」playAudio，而不是套娃
+        if (!game._shuoyeHtRawPlayAudio) game._shuoyeHtRawPlayAudio = game.playAudio;
+        game._shuoyeHtVoiceGain = 2;
+        // 只接管这两类文件：本角色的技能台词 + 本角色的阵亡台词；其它音频一律不动
+        game._shuoyeHtVoiceDirs = ["朔夜/audio/skill/shuoye_ht_", "朔夜/audio/die/shuoye_huan_tianjiangshi"];
+        // 给引擎建好的 audio 元素挂增益（函数体内只引用全局，任何情况下重新编译都安全）
+        game._shuoyeHtVoiceBoost = function (audio, gain) {
             try {
-                if (typeof Audio === "undefined") return;
-                // 与引擎 game.playAudio / trySkillAudio 保持一致的前置判断：
-                // 一、关闭台词语音时不播；二、录像回放时不额外发声音
-                if (!lib.config || !lib.config.background_speak) return;
-                if (typeof _status !== "undefined" && _status && _status.video) return;
-                // 三、同一句在 1 秒内不重复（repeated_audio 关闭时），避免连续触发时声音叠着
-                if (!lib.config.repeat_audio) {
-                    if (!lib.shuoyeHtVoiceLast) lib.shuoyeHtVoiceLast = {};
-                    const now = Date.now();
-                    if (now - (Number(lib.shuoyeHtVoiceLast[path]) || 0) < 1000) return;
-                    lib.shuoyeHtVoiceLast[path] = now;
-                }
-                // 本函数绕过了引擎的 playAudio，录像的 addVideo 记录得自己补，否则回放里没这几句
-                try {
-                    if (game && typeof game.addVideo === "function") {
-                        game.addVideo("playAudio", null, "ext:" + String(path).replace(/^extension\//, ""));
-                    }
-                } catch (e) {}
-                const boost = typeof gain === "number" && gain > 0 ? gain : 2;
-                const audio = new Audio(lib.assetURL + path);
+                if (!audio || audio._shuoyeHtBoosted) return;
+                audio._shuoyeHtBoosted = true;
+                const boost = typeof gain === "number" && gain > 1 ? gain : 2;
                 const base = lib.config && typeof lib.config.volumn_audio === "number" ? lib.config.volumn_audio / 8 : 1;
-                audio.volume = Math.max(0, Math.min(1, base));
-                let ctx = null;
-                try {
-                    const Ctx = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
-                    if (Ctx) {
-                        ctx = new Ctx();
+                const Ctx = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
+                if (Ctx) {
+                    try {
+                        const ctx = new Ctx();
                         if (ctx.state === "suspended") {
                             try {
                                 ctx.resume();
@@ -199,67 +178,44 @@ function shuoyeHtInstallVoiceBoost() {
                         gainNode.gain.value = boost;
                         src.connect(gainNode);
                         gainNode.connect(ctx.destination);
-                    }
-                } catch (e) {
-                    try {
-                        if (ctx) ctx.close();
-                    } catch (e2) {}
-                    ctx = null;
-                }
-                if (!ctx) {
-                    try {
-                        audio.volume = Math.min(1, Math.max(0, base) * boost);
-                    } catch (e) {}
-                }
-                const close = function () {
-                    try {
-                        if (ctx && ctx.state !== "closed") ctx.close();
-                    } catch (e) {}
-                };
-                if (ctx) {
-                    audio.addEventListener("ended", close);
-                    setTimeout(close, 30000);
-                }
-                const p = audio.play && audio.play();
-                if (p && p.catch) p.catch(function () {});
-            } catch (e) {}
-        };
-        const rawSkillAudio = game._shuoyeHtRawSkillAudio;
-        game.trySkillAudio = function (skill, player, directaudio, nobroadcast, skillInfo, args) {
-            try {
-                if (OWN.indexOf(skill) >= 0) {
-                    const info = lib.skill[skill];
-                    if (!info) return rawSkillAudio.apply(game, arguments);
-                    // 与原逻辑保持一致：direct 技能需 directaudio 才播，全局技能需 forceaudio
-                    if (info.direct && !directaudio) return;
-                    if (lib.skill.global.includes(skill) && !info.forceaudio) return;
-                    const index = args && typeof args[0] === "number" && args[0] > 0 ? args[0] : 1;
-                    const path = "extension/朔夜/audio/skill/" + skill + index + ".mp3";
-                    if (!nobroadcast) game.broadcast(play, path, GAIN);
-                    play(path, GAIN);
-                    return;
-                }
-            } catch (e) {}
-            return rawSkillAudio.apply(game, arguments);
-        };
-        const rawDieAudio = game._shuoyeHtRawDieAudio;
-        if (typeof rawDieAudio === "function") {
-            game.tryDieAudio = function (player) {
-                try {
-                    const names = [];
-                    if (typeof player === "string") names.push(player);
-                    else if (player) names.push(player.name, player.name1, player.name2);
-                    if (player && Array.isArray(player.tempname)) names.addArray(player.tempname);
-                    if (names.indexOf("shuoye_huan_tianjiangshi") >= 0) {
-                        const path = "extension/朔夜/audio/die/shuoye_huan_tianjiangshi1.mp3";
-                        game.broadcast(play, path, GAIN);
-                        play(path, GAIN);
+                        const close = function () {
+                            try {
+                                if (ctx.state !== "closed") ctx.close();
+                            } catch (e) {}
+                        };
+                        audio.addEventListener("ended", close);
+                        setTimeout(close, 30000);
                         return;
+                    } catch (e) {}
+                }
+                // 没有 WebAudio 时只能靠 volume（上限 1）
+                audio.volume = Math.min(1, Math.max(0, base) * boost);
+            } catch (e) {}
+        };
+        // playAudio 是本机播放函数（不会被广播），但函数体仍只引用全局，双重保险。
+        game.playAudio = function (params) {
+            const g = game;
+            const raw = g._shuoyeHtRawPlayAudio;
+            if (typeof raw !== "function") return;
+            // 先让引擎按原逻辑建元素、定路径、处理 onError 重试与录像记录
+            const audio = raw.apply(g, arguments);
+            try {
+                const arr = Array.prototype.slice.call(arguments);
+                const opts = arr.length === 1 && arr[0] && typeof arr[0] === "object" ? arr[0] : null;
+                const path = opts && typeof opts.path === "string" ? opts.path : arr.filter((x) => typeof x === "string" || typeof x === "number").join("/");
+                const dirs = g._shuoyeHtVoiceDirs;
+                const boost = g._shuoyeHtVoiceBoost;
+                if (audio && path && dirs && typeof boost === "function") {
+                    for (let i = 0; i < dirs.length; i++) {
+                        if (path.indexOf(dirs[i]) >= 0) {
+                            boost(audio, g._shuoyeHtVoiceGain);
+                            break;
+                        }
                     }
-                } catch (e) {}
-                return rawDieAudio.apply(game, arguments);
-            };
-        }
+                }
+            } catch (e) {}
+            return audio;
+        };
     } catch (e) {
         try {
             console.warn("[朔夜] 幻·天将士台词音量接管失败", e);

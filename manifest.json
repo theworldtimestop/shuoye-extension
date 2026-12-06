@@ -1,6 +1,6 @@
 {
   "version": "0.1.59",
-  "update": "新增：幻·天将士",
+  "update": "新增：幻·天将士，修复bug",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -564,7 +564,7 @@
     "main/content.js": "de0734e4db0a73167ead065d88241f07f48b4ba2",
     "main/lixinfx.js": "9497e8b1fb579c4bbf7f3caec893b60a32d49575",
     "main/package.js": "507519d13fd04ac018ca427d7b9f6fea7f14126f",
-    "main/precontent.js": "e0b9fd5478fe0b395b07dc1586398f645b16971e",
+    "main/precontent.js": "5899fd59ae27e8c2d879f4e6f1f7f1b2c6aa0f64",
     "mp4/迭代.mp4": "0d60f62a791425b13e785a32211e1fc48381bc6e",
     "Pucci_fuhua.jpg": "9e5799ebd95c3a6765ff47c1e32ea0119b8aa6f1",
     "Pucci_kongzhilvzhe.jpg": "e445b2c4baee27503b71cdfadeae991b6580f02b",
