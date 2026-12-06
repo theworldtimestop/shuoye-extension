@@ -218,8 +218,6 @@ const SANLUN_VOICE_GAIN = 2;
 const ZHAOYUN_NUOLAN_MAKE_VOICE_GAIN = 2;
 // 【孙寒华】技能台词 / 卡牌台词 / 阵亡语音的倍率（1 = 引擎原音量；2 = 比原先再响一倍）
 const SUNHANHUA_VOICE_GAIN = 2;
-// 【幻·天将士】技能台词 / 阵亡语音的倍率（1 = 引擎原音量；2 = 翻倍）
-
 
 function audioBaseVolume() {
 	const setting = lib.config && lib.config.volumn_audio != null ? lib.config.volumn_audio : 8;

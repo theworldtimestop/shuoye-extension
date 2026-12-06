@@ -1,6 +1,6 @@
 {
   "version": "0.1.59",
-  "update": "增强幻·天将士",
+  "update": "新增幻·天将士",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -368,7 +368,7 @@
     "character/card.js": "21740f70b1ed8edc772a86ce175402b491933e84",
     "character/character.js": "fbc4dea6964888490bc9d9a836e8e6b830f3e80e",
     "character/characterCitation.js": "00d99f307847e3f7464d018b8a8a97fd9c5bf972",
-    "character/characterFilter.js": "22ac63a1a735c46161ae4aec7229b69d2a5ecc37",
+    "character/characterFilter.js": "b87740d912fdfb167155b1c3c67af2a868057b9d",
     "character/characterReplace.js": "c0d2fd4377b2d8f3131b7712a5ab19d6537e0178",
     "character/characterTitle.js": "c1d3912945861485e43ed3e307e0aa0c499bf6e8",
     "character/dynamicTranslate.js": "a47c6a485948ef4120a4e0c47be86c378a893a18",
@@ -560,9 +560,9 @@
     "image/shuoye_zhuangshi.jpg": "87d7a46759d454080b44dfac4cbffa3d7668cd4b",
     "info.json": "8258287e76ec04672292f4bbed3b05039eb8f318",
     "LICENSE": "7713a1753ce88f2c7e6b054ecc8e4c786df76300",
-    "main/config.js": "3ec64961db32dbfb0692fd3274098d8ed0a2b60c",
+    "main/config.js": "8855b2fd98cedd6d15ae4cdd43e4823c55b6fac4",
     "main/content.js": "de0734e4db0a73167ead065d88241f07f48b4ba2",
-    "main/lixinfx.js": "4fda6492293efacc3075b95335a497a2e1f53f94",
+    "main/lixinfx.js": "4dd0a970b4c8482143198582a034d63635e61913",
     "main/package.js": "507519d13fd04ac018ca427d7b9f6fea7f14126f",
     "main/precontent.js": "3cfd09be682a2ea2c23bddb25bc20d3ccf261e5a",
     "mp4/迭代.mp4": "0d60f62a791425b13e785a32211e1fc48381bc6e",
