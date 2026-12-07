@@ -34111,30 +34111,39 @@ shuoye_shanxian: {
         async content(event, trigger, player) {
             await lib.skill.shuoye_shangshan.exec(player, false);
         },
-        // 供【狂鲨】复用；optional=true 时多一项"取消"（狂鲨是"可执行一次"）
+        // 选项框参照 SP怒涛沧岚【浮岚】：prompt 用技能名+描述，选项做成对话框按钮（dialogcontrol）
         async exec(player, optional) {
             if (!player || typeof player.isIn !== "function" || !player.isIn()) return false;
             const water = lib.skill.shuoye_shi_shui;
             const full = water.waterFull(player);
             const drawChoice = "①摸两张牌，将一张牌置于武将牌上称为【水】";
             const armorChoice = "②获得一点护甲";
-            const cancelChoice = "取消";
+            const cancelChoice = "取消发动";
             const controls = [];
             if (!full) controls.push(drawChoice);
             controls.push(armorChoice);
             if (optional) controls.push(cancelChoice);
             let choice = controls[0];
             if (controls.length > 1) {
-                const result = await player
+                const info = lib.translate["shuoye_shangshan_info"] || "";
+                const next = player
                     .chooseControl(controls)
-                    .set("prompt", optional ? "狂鲨：可执行一次【上善】，选择一项" : "上善：选择一项")
-                    .set("ai", function () {
-                        // 选项0始终是当前最优项（未满水=摸牌，满水=护甲），不引用闭包变量
-                        return 0;
-                    })
-                    .forResult();
-                if (!result || typeof result.index !== "number" || result.index < 0) return false;
-                choice = controls[result.index] || controls[0];
+                    .set("prompt", optional ? get.prompt2("shuoye_shangshan") : "###上善：选择一项###" + info)
+                    .set("dialogcontrol", true)
+                    .set("ai", function (trigger2, player2) {
+                        // 不引用闭包变量，只靠全局；未满水优先摸牌，满水只能补护甲
+                        const skillInfo = lib.skill.shuoye_shi_shui;
+                        const target = player2 || get.player();
+                        if (skillInfo && typeof skillInfo.waterFull === "function" && !skillInfo.waterFull(target)) {
+                            return "①摸两张牌，将一张牌置于武将牌上称为【水】";
+                        }
+                        return "②获得一点护甲";
+                    });
+                const result = await next.forResult();
+                // 人类（dialogcontrol）取 result.control；AI/托管可能只回 { bool: <选中项字符串> }
+                const picked = result && (result.control || (typeof result.bool == "string" ? result.bool : null));
+                if (!picked || !controls.includes(picked)) return false;
+                choice = picked;
             }
             if (choice === cancelChoice) return false;
             if (optional) game.log(player, "执行了", "#g【上善】");
