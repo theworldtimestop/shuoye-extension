@@ -53,6 +53,8 @@ const quModeAllow = [
 	"shuoye_sp_nutaocanglan",
 	// 【谋怒涛沧岚】
 	"shuoye_mou_nutaocanglan",
+	// 【势怒涛沧岚】
+	"shuoye_shi_nutaocanglan",
 	// 【空元行者】/【空崎日奈】（阳间模式下这两个角色的【神忏福音】【终幕】整技禁用）
 	"shuoye_kongyuanxingzhe",
 	"shuoye_kongqirinai",

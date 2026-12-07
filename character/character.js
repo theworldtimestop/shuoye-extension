@@ -756,6 +756,18 @@ shuoye_weiyan: {
         trashBin: [],
     },
 //#noname-kit-end character:shuoye_huan_tianjiangshi
+//#noname-kit-begin character:shuoye_shi_nutaocanglan
+    shuoye_shi_nutaocanglan: {
+        sex: "female",
+        hp: 3,
+        maxHp: 3,
+        hujia: 1,
+        group: "wei",
+        skills: ["shuoye_shangshan", "shuoye_hainu", "shuoye_kuangsha"],
+        img: "extension/朔夜/image/shuoye_shi_nutaocanglan.png",
+        trashBin: [],
+    },
+//#noname-kit-end character:shuoye_shi_nutaocanglan
 };
 for (let i in characters) {
     characters[i].img = characters[i].img || `extension/朔夜/image/character/${i}.jpg`;

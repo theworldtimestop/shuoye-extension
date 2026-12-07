@@ -147,6 +147,11 @@ const translates = {
 //#noname-kit-begin translate:shuoye_mou_nutaocanglan
     shuoye_mou_nutaocanglan: "谋怒涛沧岚",
 //#noname-kit-end translate:shuoye_mou_nutaocanglan
+//#noname-kit-begin translate:shuoye_shi_nutaocanglan
+    shuoye_shi_nutaocanglan: "势怒涛沧岚",
+    // 名字前缀「势」用本体兵势包的同款拆字规则，再在 main/precontent.js 里换成蓝色流光（仅本武将）
+    shuoye_shi_nutaocanglan_prefix: "势",
+//#noname-kit-end translate:shuoye_shi_nutaocanglan
 //#noname-kit-begin translate:shuoye_mou_luozhu
     shuoye_mou_luozhu: "洛渚",
     shuoye_mou_luozhu_info:
@@ -169,6 +174,11 @@ const translates = {
     shuoye_mou_leimark: "泪",
     shuoye_mou_leimark_bg: "泪",
 //#noname-kit-end translate:shuoye_mou_leimark
+//#noname-kit-begin translate:shuoye_shi_shui
+    // 【水】同时是标记名（武将牌上显示「水」）与牌的 gaintag 名
+    shuoye_shi_shui: "水",
+    shuoye_shi_shui_bg: "水",
+//#noname-kit-end translate:shuoye_shi_shui
 //#noname-kit-begin translate:shuoye_mou_haolu
     shuoye_mou_haolu: "浩露",
     // 【水杀】用 get.poptip 做成可点词条（渲染时解析，不依赖 lib.card 此时是否已注册）
@@ -1809,5 +1819,17 @@ shuoye_kuanggu: "狂骨",
     shuoye_ht_kill: "击杀",
     shuoye_ht_kill_info: "你击杀一名其他角色后，说出击杀台词。",
 //#noname-kit-end translate:shuoye_ht_kill
+//#noname-kit-begin translate:shuoye_shangshan
+    shuoye_shangshan: "上善",
+    shuoye_shangshan_info: "你使用过牌或失去过护甲的回合结束时选择一项：①摸两张牌将一张牌置于武将牌上称为[水]（至多8）②获得一点护甲。",
+//#noname-kit-end translate:shuoye_shangshan
+//#noname-kit-begin translate:shuoye_hainu
+    shuoye_hainu: "海怒",
+    shuoye_hainu_info: "锁定技，你的摸牌数，出杀数，攻击距离+X（[水]数）。你的回合开始时，你将手牌与任意【水】交换。",
+//#noname-kit-end translate:shuoye_hainu
+//#noname-kit-begin translate:shuoye_kuangsha
+    shuoye_kuangsha: "狂鲨",
+    shuoye_kuangsha_info: "你非因此法受到/造成伤害后可使用一张[水]。若使用前[水]为8，可执行一次[上善]。",
+//#noname-kit-end translate:shuoye_kuangsha
 };
 export default translates;

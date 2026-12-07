@@ -397,6 +397,52 @@ export async function precontent() {
     } catch (e) {
         console.error("[朔夜] 李信名字前缀样式加载失败", e);
     }
+    // 【势怒涛沧岚】名字前缀「势」：蓝色流光（沿用本体「势」前缀的拆字规则，
+    // 只有势怒涛沧岚换色；本体/其它扩展里用「势」前缀的武将保持引擎原样式）
+    try {
+        if (typeof document !== "undefined" && document.head && !document.getElementById("shuoye-shi-prefix-style")) {
+            const style = document.createElement("style");
+            style.id = "shuoye-shi-prefix-style";
+            style.innerHTML =
+                "@keyframes shuoye-shi-prefix-flow{0%{background-position:0% 50%}100%{background-position:500% 50%}}" +
+                "@keyframes shuoye-shi-prefix-glow{0%,100%{text-shadow:0 0 2px rgba(120,200,255,.55),0 0 6px rgba(60,150,255,.35)}50%{text-shadow:0 0 5px rgba(186,232,255,.85),0 0 12px rgba(80,170,255,.55)}}" +
+                "@keyframes shuoye-shi-prefix-sparkle{0%{filter:drop-shadow(0 0 1px #eaf7ff) drop-shadow(0 0 2px #3f8fff)}50%{filter:drop-shadow(0 0 2px #ffffff) drop-shadow(0 0 5px #6fc4ff)}100%{filter:drop-shadow(0 0 1px #d8efff) drop-shadow(0 0 3px #2e7bff)}}" +
+                ".shuoye-prefix-blue{background:linear-gradient(90deg,#1e6dff,#6fc4ff,#eaf7ff,#8fd6ff,#1e6dff,#63b4ff);background-size:500% 100%;" +
+                "-webkit-background-clip:text;background-clip:text;color:transparent!important;-webkit-text-fill-color:transparent!important;" +
+                "-webkit-text-stroke:.6px rgba(120,190,255,.85);" +
+                "animation:shuoye-shi-prefix-flow 9s linear infinite,shuoye-shi-prefix-glow 6s ease-in-out infinite,shuoye-shi-prefix-sparkle 4.5s infinite alternate}";
+            document.head.appendChild(style);
+        }
+        if (lib.namePrefix && typeof lib.namePrefix.set === "function" && typeof lib.namePrefix.get === "function") {
+            // 「势」是本体兵势包已经在用的前缀（紫色），原样式要留给其它武将，只给势怒涛沧岚换成蓝色流光
+            const shuoyeShiOldPrefix = lib.namePrefix.get("势");
+            if (!(shuoyeShiOldPrefix && shuoyeShiOldPrefix._shuoyeShiPrefix)) {
+                lib.namePrefix.set("势", {
+                    _shuoyeShiPrefix: true,
+                    getSpan(text, name) {
+                        if (name === "shuoye_shi_nutaocanglan" && lib.config.buttoncharacter_prefix != "simple") {
+                            try {
+                                const span = document.createElement("span");
+                                span.className = "shuoye-prefix-blue";
+                                span.innerHTML = text;
+                                return span.outerHTML;
+                            } catch (e) {}
+                        }
+                        if (shuoyeShiOldPrefix && typeof shuoyeShiOldPrefix.getSpan === "function") {
+                            return shuoyeShiOldPrefix.getSpan(text, name);
+                        }
+                        const span = document.createElement("span");
+                        span.style.color = (shuoyeShiOldPrefix && shuoyeShiOldPrefix.color) || "#7d26cd";
+                        span.dataset.nature = (shuoyeShiOldPrefix && shuoyeShiOldPrefix.nature) || "purplemm";
+                        span.innerHTML = text;
+                        return span.outerHTML;
+                    },
+                });
+            }
+        }
+    } catch (e) {
+        console.error("[朔夜] 势怒涛沧岚名字前缀样式加载失败", e);
+    }
     try {
         installLixinFx();
     } catch (e) {

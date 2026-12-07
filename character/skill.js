@@ -34029,6 +34029,322 @@ shuoye_shanxian: {
         },
     },
 //#noname-kit-end skill:shuoye_ht_jilu
+//#noname-kit-begin skill:shuoye_shi_shui
+    // ===== 【势怒涛沧岚】【水】 =====
+    // 一个技能同时充当【水】的 gaintag 名、标记名与公共工具入口：
+    // filter / mod / intro 都在客机本地执行，所以工具统一挂在全局 lib.skill 上，
+    // 内部只依赖全局 lib / game / get，不引用模块闭包变量。
+    shuoye_shi_shui: {
+        charlotte: true,
+        mark: true,
+        marktext: "水",
+        intro: {
+            name: "水",
+            mark(dialog, storage, player) {
+                try {
+                    const cards = lib.skill.shuoye_shi_shui.waterCards(player);
+                    if (cards.length) dialog.addAuto(cards);
+                } catch (e) {}
+            },
+            markcount(storage, player) {
+                return lib.skill.shuoye_shi_shui.waterNum(player);
+            },
+        },
+        waterTag: "shuoye_shi_shui",
+        waterMax: 8,
+        // 武将牌上的【水】（扩展区 "x"），明置，所有人可见
+        waterCards(player) {
+            if (!player || typeof player.getCards !== "function") return [];
+            return player.getCards("x", function (card) {
+                return !!(card && typeof card.hasGaintag === "function" && card.hasGaintag("shuoye_shi_shui"));
+            });
+        },
+        waterNum(player) {
+            return lib.skill.shuoye_shi_shui.waterCards(player).length;
+        },
+        waterFull(player) {
+            const info = lib.skill.shuoye_shi_shui;
+            return info.waterNum(player) >= info.waterMax;
+        },
+        // 置于武将牌上称为【水】，超过上限的部分不放
+        async putWater(player, cards) {
+            const info = lib.skill.shuoye_shi_shui;
+            if (!player || !cards || !cards.length) return [];
+            const room = Math.max(0, info.waterMax - info.waterNum(player));
+            const list = cards.slice(0, room);
+            if (!list.length) return [];
+            await player.addToExpansion({ cards: list, source: player, animate: "gain2", gaintag: [info.waterTag], log: false });
+            player.markSkill(info.waterTag);
+            game.log(player, "将", list, "置于武将牌上，称为【水】");
+            return list;
+        },
+        // 标记跟随【水】数：有则显示，用尽则移除
+        refreshWater(player) {
+            const info = lib.skill.shuoye_shi_shui;
+            if (!player || typeof player.markSkill !== "function") return;
+            if (info.waterNum(player) > 0) player.markSkill(info.waterTag);
+            else player.unmarkSkill(info.waterTag);
+        },
+    },
+//#noname-kit-end skill:shuoye_shi_shui
+//#noname-kit-begin skill:shuoye_shangshan
+    // 【上善】任意一名角色的回合结束时（global 触发，不只自己回合）：
+    // 若该回合你使用过牌或失去过护甲 → 二选一（玩家自己来选）
+    shuoye_shangshan: {
+        trigger: { global: "phaseJieshu" },
+        forced: true,
+        filter(event, player) {
+            if (!player.isIn()) return false;
+            // 使用过牌：只算"使用"，打出/响应不算；
+            // player.getHistory 取的是该角色“本回合”的记录（每回合开始时全角色都会新开一份），
+            // 所以别人的回合里也能正确统计你这一回合用过什么
+            const used = player.getHistory("useCard", function (evt) {
+                return !!(evt && evt.player === player);
+            }).length;
+            if (used > 0) return true;
+            // 失去过护甲：本回合任一护甲减少（含护甲抵挡伤害）
+            const lost = game.getGlobalHistory("everything", function (evt) {
+                return !!(evt && evt.name === "changeHujia" && evt.player === player && Number(evt.num) < 0);
+            }).length;
+            return lost > 0;
+        },
+        async content(event, trigger, player) {
+            await lib.skill.shuoye_shangshan.exec(player, false);
+        },
+        // 供【狂鲨】复用；optional=true 时多一项"取消"（狂鲨是"可执行一次"）
+        async exec(player, optional) {
+            if (!player || typeof player.isIn !== "function" || !player.isIn()) return false;
+            const water = lib.skill.shuoye_shi_shui;
+            const full = water.waterFull(player);
+            const drawChoice = "①摸两张牌，将一张牌置于武将牌上称为【水】";
+            const armorChoice = "②获得一点护甲";
+            const cancelChoice = "取消";
+            const controls = [];
+            if (!full) controls.push(drawChoice);
+            controls.push(armorChoice);
+            if (optional) controls.push(cancelChoice);
+            let choice = controls[0];
+            if (controls.length > 1) {
+                const result = await player
+                    .chooseControl(controls)
+                    .set("prompt", optional ? "狂鲨：可执行一次【上善】，选择一项" : "上善：选择一项")
+                    .set("ai", function () {
+                        // 选项0始终是当前最优项（未满水=摸牌，满水=护甲），不引用闭包变量
+                        return 0;
+                    })
+                    .forResult();
+                if (!result || typeof result.index !== "number" || result.index < 0) return false;
+                choice = controls[result.index] || controls[0];
+            }
+            if (choice === cancelChoice) return false;
+            if (optional) game.log(player, "执行了", "#g【上善】");
+            if (choice === drawChoice) {
+                await player.draw(2);
+                let cards = [];
+                if (player.countCards("h")) {
+                    const result2 = await player
+                        .chooseCard({
+                            prompt: "上善：将一张手牌置于武将牌上，称为【水】",
+                            position: "h",
+                            selectCard: 1,
+                            forced: true,
+                            ai(card) {
+                                return 8 - get.value(card, get.event().player);
+                            },
+                        })
+                        .forResult();
+                    if (result2 && result2.bool && result2.cards && result2.cards.length) cards = result2.cards.slice(0);
+                }
+                await water.putWater(player, cards);
+                return true;
+            }
+            await player.changeHujia(1);
+            return true;
+        },
+    },
+//#noname-kit-end skill:shuoye_shangshan
+//#noname-kit-begin skill:shuoye_hainu
+    // 【海怒】锁定技：摸牌数 / 出杀数 / 攻击距离 +X（X = 【水】数）；
+    // 你的回合开始时：手牌与【水】等量互换（做法参考神诸葛【七星】：只能一张牌对一张牌互换）
+    shuoye_hainu: {
+        forced: true,
+        // phaseBegin = 回合开始时（官方【木荫】等同款写法）；phaseDrawBegin2 = 摸牌阶段
+        trigger: { player: ["phaseDrawBegin2", "phaseBegin"] },
+        // 第三个参数 name 才是触发时机名；第一个参数 event 是“触发它的那个事件”（phaseDraw / phase）
+        filter(event, player, name) {
+            const water = lib.skill.shuoye_shi_shui;
+            if (name == "phaseDrawBegin2") {
+                return !event.numFixed && water.waterNum(player) > 0;
+            }
+            // 你的回合开始时：有【水】且有手牌才有东西可换
+            return water.waterNum(player) > 0 && player.countCards("h") > 0;
+        },
+        async content(event, trigger, player) {
+            const water = lib.skill.shuoye_shi_shui;
+            // 时机名挂在技能事件的 triggername 上（trigger 只是 phaseDraw / phase 事件）
+            const triggername = event.triggername || (trigger && trigger.name) || "";
+            // 摸牌阶段：摸牌数 +【水】数（trigger 是 phaseDraw 事件，num 就是摸牌数）
+            if (triggername == "phaseDrawBegin2" || triggername == "phaseDraw") {
+                trigger.num += water.waterNum(player);
+                return;
+            }
+            // 你的回合开始时：手牌 ⇄【水】 互换（一张对一张，可以一张都不换）
+            const list = water.waterCards(player);
+            const hand = player.getCards("h");
+            if (!list.length || !hand.length) return;
+            const result = await player
+                .chooseToMove("海怒：选择要与【水】互换的手牌", true)
+                .set("list", [
+                    ["武将牌上的【水】", list],
+                    ["你的手牌", hand],
+                ])
+                .set("filterMove", function (from, to) {
+                    // 同【七星】：只允许「一张牌对一张牌」互换，不允许整栏拖入，天然等量
+                    return typeof to != "number";
+                })
+                .set("processAI", function (listx) {
+                    const target = get.player();
+                    const waterCards = (listx[0] && listx[0][1] ? listx[0][1] : []).slice(0);
+                    const handCards = (listx[1] && listx[1][1] ? listx[1][1] : []).slice(0);
+                    // 手牌按价值升序、【水】按价值降序，成对比较：水更值钱就换
+                    const waterSorted = waterCards.slice(0).sort((a, b) => get.value(b, target) - get.value(a, target));
+                    const handSorted = handCards.slice(0).sort((a, b) => get.value(a, target) - get.value(b, target));
+                    const swapIn = [];
+                    const swapOut = [];
+                    for (let i = 0; i < Math.min(waterSorted.length, handSorted.length); i++) {
+                        if (get.value(waterSorted[i], target) > get.value(handSorted[i], target) + 1) {
+                            swapIn.push(waterSorted[i]);
+                            swapOut.push(handSorted[i]);
+                        }
+                    }
+                    return [waterCards.filter((card) => !swapIn.includes(card)).concat(swapOut), handCards.filter((card) => !swapOut.includes(card)).concat(swapIn)];
+                })
+                .forResult();
+            // 换进【水】的手牌 / 换到手牌的【水】；张数不等（理论上不会）或 0 张就不换
+            let pushs = [];
+            let gains = [];
+            if (result && result.bool && result.moved) {
+                // 只取真牌（防止 moved 里混进非牌元素的空 link）
+                const cardsOf = (arr) => (arr || []).filter((card) => get.itemtype(card) === "card");
+                const wantOut = cardsOf(result.moved[0]).filter((card) => !list.includes(card));
+                const wantIn = cardsOf(result.moved[1]).filter((card) => !hand.includes(card));
+                if (wantOut.length && wantOut.length === wantIn.length) {
+                    pushs = wantOut;
+                    gains = wantIn;
+                }
+            }
+            const waterFinal = list.filter((card) => !gains.includes(card)).concat(pushs);
+            const handFinal = hand.filter((card) => !pushs.includes(card)).concat(gains);
+            // 把手牌置入武将牌上（超过 8 张上限的部分退回手牌，保证不丢牌）
+            const putWaterSafe = async (cards) => {
+                if (!cards || !cards.length) return;
+                const placed = await water.putWater(player, cards);
+                if (placed.length < cards.length) {
+                    const rest = cards.filter((card) => !placed.includes(card));
+                    if (rest.length) await player.gain(rest, "gain2");
+                }
+            };
+            // ①【水】换到手牌
+            if (gains.length) await player.gain(gains, "gain2");
+            // ②那些手牌换进【水】
+            await putWaterSafe(pushs);
+            // ③兜底：把因对话框而暂时不在牌区里的牌按最终分组放回去
+            const handNow = player.getCards("h");
+            const fixHand = handFinal.filter((card) => !handNow.includes(card));
+            if (fixHand.length) await player.gain(fixHand, "gain2");
+            const expNow = player.getCards("x");
+            const fixWater = waterFinal.filter((card) => !expNow.includes(card));
+            await putWaterSafe(fixWater);
+            water.refreshWater(player);
+        },
+        mod: {
+            attackRange(player, num) {
+                return num + lib.skill.shuoye_shi_shui.waterNum(player);
+            },
+            cardUsable(card, player, num) {
+                if (card && card.name == "sha") {
+                    return num + lib.skill.shuoye_shi_shui.waterNum(player);
+                }
+            },
+        },
+    },
+//#noname-kit-end skill:shuoye_hainu
+//#noname-kit-begin skill:shuoye_kuangsha
+    // 【狂鲨】非因此法受到/造成伤害后，可使用一张【水】
+    shuoye_kuangsha: {
+        trigger: { player: "damageEnd", source: "damageEnd" },
+        filter(event, player) {
+            if (!event || !event.num || event.num <= 0) return false;
+            // 非因此法：由【狂鲨】使用的【水】造成的伤害不再触发【狂鲨】
+            const use = event.getParent("useCard", true);
+            if (use && use.card && use.card._shuoyeShiKuangsha) return false;
+            return lib.skill.shuoye_kuangsha.waterUsable(player).length > 0;
+        },
+        // 当前能直接使用的【水】（【闪】、未受伤时的【桃】等不会列出来）
+        waterUsable(player) {
+            if (!player || typeof player.getCards !== "function") return [];
+            const cards = lib.skill.shuoye_shi_shui.waterCards(player);
+            const list = [];
+            for (let i = 0; i < cards.length; i++) {
+                const card = cards[i];
+                if (!card || !lib.filter.cardEnabled(card, player)) continue;
+                const info = get.info(card);
+                if (info && info.notarget) {
+                    list.push(card);
+                    continue;
+                }
+                if (player.hasUseTarget(card)) list.push(card);
+            }
+            return list;
+        },
+        // "是否发动"由选牌本身完成：取消选牌 = 不发动
+        async cost(event, trigger, player) {
+            const list = lib.skill.shuoye_kuangsha.waterUsable(player);
+            if (!list.length) return;
+            const result = await player
+                .chooseButton(["狂鲨：选择一张【水】使用", list])
+                .set("ai", function (button) {
+                    const target = get.player();
+                    if (!target || !button || !button.link) return 0;
+                    return target.getUseValue(button.link) || 0;
+                })
+                .forResult();
+            if (!result || !result.bool || !result.links || !result.links.length) return;
+            event.result = { bool: true, cards: [result.links[0]] };
+        },
+        async content(event, trigger, player) {
+            const water = lib.skill.shuoye_shi_shui;
+            const card = event.cards && event.cards[0];
+            if (!card) return;
+            const before = water.waterNum(player);
+            let used = false;
+            try {
+                // 标记：此牌结算出的伤害不再触发【狂鲨】（用后立即清掉，不漏到后续回合）
+                card._shuoyeShiKuangsha = true;
+                const result = await player
+                    .chooseUseTarget({
+                        card: card,
+                        cards: [card],
+                        addCount: false,
+                        forced: true,
+                        prompt: "狂鲨：使用【" + get.translation(card) + "】",
+                    })
+                    .forResult();
+                // chooseUseTarget 的 result 不一定带着 bool（引擎自己也是不读返回值直接 await），
+                // 以「牌是否已经离开武将牌上」为准，两个信号任一成立即视为用出去了
+                used = !!(result && result.bool) || !player.getCards("x").includes(card);
+            } finally {
+                delete card._shuoyeShiKuangsha;
+            }
+            if (!used) return;
+            water.refreshWater(player);
+            // 使用前【水】为8张 → 结算后可执行一次【上善】
+            if (before >= water.waterMax && typeof player.isIn === "function" && player.isIn()) {
+                await lib.skill.shuoye_shangshan.exec(player, true);
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_kuangsha
 };
 
 // ===== 【神郭嘉】公共小工具 / 局内表现（蓝色前缀 / 动态立绘） =====
