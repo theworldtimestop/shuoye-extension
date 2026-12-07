@@ -1756,7 +1756,7 @@ shuoye_kuanggu: "狂骨",
 //#noname-kit-end translate:shuoye_tianxundao
 //#noname-kit-begin translate:shuoye_ninglun
     shuoye_ninglun: "宁论",
-    shuoye_ninglun_info: "你的回合开始时，可令一名其他角色下回合一项-1①体力②体力上限③摸牌数④造成的伤害⑤出杀次数（每名角色每项限一次）。然后你本回合获得对应加成。",
+    shuoye_ninglun_info: "你的回合开始时，可令任意其他角色下回合至多共两项-1①体力②体力上限③摸牌数④造成的伤害⑤出杀次数（每名角色每项限一次）。然后你本回合获得对应加成。",
 //#noname-kit-end translate:shuoye_ninglun
 //#noname-kit-begin translate:shuoye_zhihai
     shuoye_zhihai: "支骸",

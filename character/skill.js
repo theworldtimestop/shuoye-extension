@@ -32122,6 +32122,110 @@ shuoye_shanxian: {
             const list = lib.skill.shuoye_ninglun.getUsedItems(target);
             return lib.skill.shuoye_ninglun.getItemKeys().filter((key) => list.indexOf(key) < 0);
         },
+        // 记账：该角色该项已被【宁论】减少过（整局累计，每名角色每项一次）
+        // 抽成独立方法是因为一次发动可能要选两项，第二轮选项框靠这份记账排除刚选过的项。
+        // 回调只用参数与全局 lib/game，可安全广播到客机执行。
+        markUsed(target, key) {
+            game.broadcastAll(
+                function (current, name) {
+                    if (!current.storage) {
+                        current.storage = {};
+                    }
+                    const used = Array.isArray(current.storage.shuoye_ninglun_used) ? current.storage.shuoye_ninglun_used : [];
+                    if (used.indexOf(name) < 0) {
+                        used.push(name);
+                    }
+                    current.storage.shuoye_ninglun_used = used;
+                },
+                target,
+                key
+            );
+        },
+        // 【宁论】选角色时 AI 打分：优先敌方；持有【支骸】时优先把同一名角色凑满五项
+        // 会作为 chooseTarget 的 ai 被序列化到客机，只依赖参数与全局 lib/get
+        scoreTarget(player, target) {
+            if (!player || !target) {
+                return 0;
+            }
+            const att = get.attitude(player, target);
+            if (att >= 0) {
+                return -1;
+            }
+            let bonus = 0;
+            if (player.hasSkill("shuoye_zhihai")) {
+                const left = lib.skill.shuoye_ninglun.getFreeItems(target).length;
+                bonus = left <= 1 ? 6 : left <= 2 ? 2 : 0;
+            }
+            return -att + bonus + Math.random();
+        },
+        // 【宁论】选项框：从该角色还没减过的项里选 1~max 项（至少一项），返回选中的项数组
+        // picked 是本次已定的 [角色, 项] 列表，用来兜底排除（某端 storage 还没同步时也不会重复同一项）
+        async pickItems(player, target, max, picked) {
+            const names = lib.skill.shuoye_ninglun.getItemNames();
+            const free = lib.skill.shuoye_ninglun.getFreeItems(target).filter(function (key) {
+                if (!Array.isArray(picked)) {
+                    return true;
+                }
+                for (let i = 0; i < picked.length; i++) {
+                    if (picked[i][0] === target && picked[i][1] === key) {
+                        return false;
+                    }
+                }
+                return true;
+            });
+            if (!free.length) {
+                return [];
+            }
+            const upper = Math.max(1, Math.min(max || 1, free.length));
+            const buttons = free.map(function (key) {
+                return [key, `<div class="popup text" style="width:calc(100% - 10px);display:inline-block">${names[key]}-1</div>`];
+            });
+            const choice = await player
+                .chooseButton({
+                    createDialog: [`宁论：选择令${get.translation(target)}下回合减少的${upper > 1 ? "一至两项" : "一项"}`, [buttons, "textbutton"]],
+                    selectButton: upper > 1 ? [1, upper] : 1,
+                    forced: true,
+                })
+                .set("shuoyeNinglunTarget", target)
+                .set("noAutoConfirm", true)
+                .set("ai", function (button) {
+                    if (!button || !button.link) {
+                        return 0;
+                    }
+                    const current = get.player();
+                    const other = get.event().shuoyeNinglunTarget;
+                    const key = button.link;
+                    let score = 1;
+                    if (key == "hp") {
+                        score = current.hp < current.maxHp ? 3 : 1;
+                    } else if (key == "maxhp") {
+                        score = current.maxHp > 3 ? 3 : 2.2;
+                    } else if (key == "draw") {
+                        score = 2.4;
+                    } else if (key == "damage") {
+                        score = other && other.hp > 1 && other.countCards("h") > 0 ? 3.2 : 1.6;
+                    } else if (key == "sha") {
+                        score = 2;
+                    }
+                    return score + Math.random();
+                })
+                .forResult();
+            if (!choice.bool || !choice.links || !choice.links.length) {
+                return [];
+            }
+            const list = [];
+            for (let i = 0; i < choice.links.length; i++) {
+                const key = choice.links[i];
+                if (!names[key] || list.indexOf(key) >= 0) {
+                    continue;
+                }
+                list.push(key);
+                if (list.length >= upper) {
+                    break;
+                }
+            }
+            return list;
+        },
         // ③④⑤：数值堆到 storage[skill]（正=加成、负=减益），临时技到期由 onremove: "storage" 清掉
         addModStack(player, skill, num, expire) {
             const value = (player.getStorage(skill, 0) || 0) + num;
@@ -32196,97 +32300,113 @@ shuoye_shanxian: {
         },
         async content(event, trigger, player) {
             // 联机：filter / ai 会被序列化到客机执行，只能引用全局 lib/game/get，不放闭包变量
-            const result = await player
-                .chooseTarget("###宁论###令一名其他角色下回合一项-1，然后你本回合获得对应加成", 1, function (card, chooser, target) {
+            const names = lib.skill.shuoye_ninglun.getItemNames();
+            const picks = [];
+            // ① 选角色：点一名或两名，然后确定；直接取消 = 不发动
+            const first = await player
+                .chooseTarget("###宁论###选择一名或两名角色（至多共两项-1，然后你本回合获得对应加成）", [1, 2], function (card, chooser, target) {
                     if (!target || target == chooser || !target.isIn()) {
                         return false;
                     }
                     return lib.skill.shuoye_ninglun.getFreeItems(target).length > 0;
                 })
                 .set("ai", function (target) {
-                    const current = get.player();
-                    const att = get.attitude(current, target);
-                    if (att >= 0) {
-                        return -1;
-                    }
-                    return -att + Math.random();
+                    return lib.skill.shuoye_ninglun.scoreTarget(get.player(), target);
                 })
+                .set("noAutoConfirm", true)
                 .forResult();
-            if (!result.bool || !result.targets || !result.targets.length) {
+            if (!first.bool || !first.targets || !first.targets.length) {
                 return;
             }
-            const target = result.targets[0];
-            const names = lib.skill.shuoye_ninglun.getItemNames();
-            const free = lib.skill.shuoye_ninglun.getFreeItems(target);
-            if (!free.length) {
+            const chosen = first.targets.slice(0, 2);
+            if (chosen.length > 1) {
+                // ② 两名角色：第一个选一项 → 确定 → 第二个选一项
+                for (let i = 0; i < chosen.length; i++) {
+                    const target = chosen[i];
+                    const list = await lib.skill.shuoye_ninglun.pickItems(player, target, 1, picks);
+                    if (!list.length) {
+                        break;
+                    }
+                    lib.skill.shuoye_ninglun.markUsed(target, list[0]);
+                    picks.push([target, list[0]]);
+                }
+            } else {
+                // ③ 一名角色：面板里可以点两项（打勾后确定），也可以只点一项
+                const target = chosen[0];
+                const list = await lib.skill.shuoye_ninglun.pickItems(player, target, 2, picks);
+                if (!list.length) {
+                    return;
+                }
+                for (let i = 0; i < list.length; i++) {
+                    lib.skill.shuoye_ninglun.markUsed(target, list[i]);
+                    picks.push([target, list[i]]);
+                }
+                // ④ 只定了一项、还剩一项：再走一次「选角色 → 选一项」，可以取消
+                if (picks.length < 2) {
+                    const hasTarget = game.hasPlayer(function (current) {
+                        return current != player && current.isIn() && lib.skill.shuoye_ninglun.getFreeItems(current).length > 0;
+                    });
+                    if (hasTarget) {
+                        const second = await player
+                            .chooseTarget("###宁论###可再选一名角色令其一项-1（可取消）", 1, function (card, chooser, target) {
+                                if (!target || target == chooser || !target.isIn()) {
+                                    return false;
+                                }
+                                return lib.skill.shuoye_ninglun.getFreeItems(target).length > 0;
+                            })
+                            .set("ai", function (target) {
+                                return lib.skill.shuoye_ninglun.scoreTarget(get.player(), target);
+                            })
+                            .set("noAutoConfirm", true)
+                            .forResult();
+                        if (second.bool && second.targets && second.targets.length) {
+                            const secondTarget = second.targets[0];
+                            const secondList = await lib.skill.shuoye_ninglun.pickItems(player, secondTarget, 1, picks);
+                            if (secondList.length) {
+                                lib.skill.shuoye_ninglun.markUsed(secondTarget, secondList[0]);
+                                picks.push([secondTarget, secondList[0]]);
+                            }
+                        }
+                    }
+                }
+            }
+            if (!picks.length) {
                 return;
             }
-            const buttons = free.map(function (key) {
-                return [key, `<div class="popup text" style="width:calc(100% - 10px);display:inline-block">${names[key]}-1</div>`];
-            });
-            const choice = await player
-                .chooseButton({
-                    createDialog: [`宁论：选择令${get.translation(target)}下回合减少的一项`, [buttons, "textbutton"]],
-                    forced: true,
-                })
-                .set("shuoyeNinglunTarget", target)
-                .set("ai", function (button) {
-                    if (!button || !button.link) {
-                        return 0;
-                    }
-                    const current = get.player();
-                    const other = get.event().shuoyeNinglunTarget;
-                    const key = button.link;
-                    let score = 1;
-                    if (key == "hp") {
-                        score = current.hp < current.maxHp ? 3 : 1;
-                    } else if (key == "maxhp") {
-                        score = current.maxHp > 3 ? 3 : 2.2;
-                    } else if (key == "draw") {
-                        score = 2.4;
-                    } else if (key == "damage") {
-                        score = other && other.hp > 1 && other.countCards("h") > 0 ? 3.2 : 1.6;
-                    } else if (key == "sha") {
-                        score = 2;
-                    }
-                    return score + Math.random();
-                })
-                .forResult();
-            if (!choice.bool || !choice.links || !choice.links.length) {
-                return;
+            // 受影响的目标去重（用于后面判定【支骸】）
+            const hitTargets = [];
+            for (let i = 0; i < picks.length; i++) {
+                if (hitTargets.indexOf(picks[i][0]) < 0) {
+                    hitTargets.push(picks[i][0]);
+                }
             }
-            const key = choice.links[0];
-            if (!names[key]) {
-                return;
+            // 一次发动只打一条【宁论】日志（带本次全部目标）与一次技能语音
+            player.logSkill("shuoye_ninglun", hitTargets);
+            // 逐项结算：减益记账 + 标记 + 你本回合的对应加成
+            for (let i = 0; i < picks.length; i++) {
+                const target = picks[i][0];
+                const key = picks[i][1];
+                if (!target.isIn()) {
+                    continue;
+                }
+                game.log(target, "下回合", "#y" + names[key] + "-1");
+                // 在被减少的角色身上挂【宁论】标记，悬停可看五项里哪些已经被 -1 过
+                if (!target.hasSkill("shuoye_ninglun_mark")) target.addSkill("shuoye_ninglun_mark");
+                try {
+                    target.markSkill("shuoye_ninglun_mark");
+                    target.updateMarks();
+                } catch (e) {}
+                lib.skill.shuoye_ninglun.addPending(target, key);
+                await lib.skill.shuoye_ninglun.gainBuff(player, key);
             }
-            player.logSkill("shuoye_ninglun", target);
-            // 记账：整局累计
-            game.broadcastAll(
-                function (current, name) {
-                    if (!current.storage) {
-                        current.storage = {};
+            // 五项齐全 → 【支骸】（一回合里可能不止一名角色凑齐）
+            if (player.isIn() && player.hasSkill("shuoye_zhihai")) {
+                for (let i = 0; i < hitTargets.length; i++) {
+                    const target = hitTargets[i];
+                    if (target.isIn() && lib.skill.shuoye_ninglun.getFreeItems(target).length == 0) {
+                        await player.useSkill("shuoye_zhihai", [target]);
                     }
-                    const used = Array.isArray(current.storage.shuoye_ninglun_used) ? current.storage.shuoye_ninglun_used : [];
-                    if (used.indexOf(name) < 0) {
-                        used.push(name);
-                    }
-                    current.storage.shuoye_ninglun_used = used;
-                },
-                target,
-                key
-            );
-            game.log(target, "下回合", "#y" + names[key] + "-1");
-            // 在被减少的角色身上挂【宁论】标记，悬停可看五项里哪些已经被 -1 过
-            if (!target.hasSkill("shuoye_ninglun_mark")) target.addSkill("shuoye_ninglun_mark");
-            try {
-                target.markSkill("shuoye_ninglun_mark");
-                target.updateMarks();
-            } catch (e) {}
-            lib.skill.shuoye_ninglun.addPending(target, key);
-            await lib.skill.shuoye_ninglun.gainBuff(player, key);
-            // 五项齐全 → 【支骸】
-            if (target.isIn() && player.isIn() && player.hasSkill("shuoye_zhihai") && lib.skill.shuoye_ninglun.getFreeItems(target).length == 0) {
-                await player.useSkill("shuoye_zhihai", [target]);
+                }
             }
         },
     },
@@ -34632,6 +34752,40 @@ function shuoyeLantianInstallView() {
 
 shuoyeSgjInstallPrefix();
 shuoyeLantianInstallView();
+
+// ===== 【宁论】所有选择框都要保留“确定”按钮 =====
+// 本体 checkEnd 的 autoConfirm（library/hooks/index.js:185-203）在「单选」时会自动确认：
+// 只要有 ok && auto && auto_confirm 就 ui.click.ok()，而 auto 只在 range[0]!=range[1] 或 >1 时才为 false
+// （game/check.js:14-18），所以 selectButton:1 / selectTarget:1 的框“点一下就过”，没机会反悔。
+// 这里给显式带 event.noAutoConfirm 的事件跳过自动确认；与「活动武将」的同名补丁链式共存
+// （它也是 find 名字为 autoConfirm 的那项再包一层并原样调用），两边都能坚持自己的标记。
+function shuoyeInstallNoAutoConfirm() {
+    try {
+        if (lib._shuoyeNoAutoConfirm) {
+            return;
+        }
+        const list = lib.hooks && lib.hooks.checkEnd;
+        if (!Array.isArray(list)) {
+            return;
+        }
+        const index = list.findIndex(function (fn) {
+            return typeof fn === "function" && fn.name === "autoConfirm";
+        });
+        if (index < 0) {
+            return;
+        }
+        const old = list[index];
+        list[index] = function autoConfirm(event, ...args) {
+            if (event && event.noAutoConfirm) {
+                return;
+            }
+            return old.call(this, event, ...args);
+        };
+        lib._shuoyeNoAutoConfirm = true;
+    } catch (e) {}
+}
+
+shuoyeInstallNoAutoConfirm();
 
 // ===== 【幻·天将士】公共入口：常/幻形态、[源]、点数记录、回合计数 =====
 // 这些函数会被 filter / ai / content / broadcastAll 在客机执行，统一挂在全局 lib.shuoyeHt 上，
