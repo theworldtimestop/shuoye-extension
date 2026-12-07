@@ -32619,6 +32619,33 @@ shuoye_shanxian: {
                 return !!lib.translate[skill];
             });
         },
+        // 克隆武将的立绘描述：与引擎 setBackground 同源（先 info.img，再 trashBin 里的 img:/ext:/db:）
+        // 返回引擎认的写法："img:路径" / "ext:路径" / "db:键"；都没就退回 image/character/<id>.jpg
+        // 例：苍翼默示录把立绘放在 trashBin（桌面端 'ext:苍翼默示录/picture/character/<id>.jpg'，
+        // 浏览器端 'db:extension-苍翼默示录:<id>.jpg'），只读 info.img 会退到不存在的默认路径 → 只剩剪影。
+        cloneTrash(info, base) {
+            if (info) {
+                if (typeof info.img == "string" && info.img) {
+                    const path = info.img;
+                    // 引擎的 img 分支不会帮你把 ext: 换成 extension/，留着会 404
+                    return "img:" + (path.indexOf("ext:") === 0 ? "extension/" + path.slice(4) : path);
+                }
+                const trash = Array.isArray(info.trashBin) ? info.trashBin : [];
+                for (let i = 0; i < trash.length; i++) {
+                    const item = trash[i];
+                    if (typeof item != "string") {
+                        continue;
+                    }
+                    if (item.indexOf("img:") === 0 || item.indexOf("db:") === 0 || item.indexOf("ext:") === 0) {
+                        return item;
+                    }
+                }
+            }
+            if (base && base != "unknown") {
+                return "img:image/character/" + base + ".jpg";
+            }
+            return "";
+        },
         // 同名武将：注册一个只共享“名字/立绘/势力”的隐藏武将。
         // 各端都要有角色数据，否则客机 player.init 在 lib.character 里找不到会造出空壳。
         ensureClone(target) {
@@ -32632,33 +32659,44 @@ shuoye_shanxian: {
             const baseAb = lib.translate[base + "_ab"];
             // 有短名(_ab)的武将，战场上名牌显示的是短名，所以短名也得带后缀，否则名牌上看不到“咎骸”
             const ab = baseAb ? String(baseAb).replace(/·咎骸$/, "") + "·咎骸" : "";
-            // 立绘：优先用武将自带的 img；没有的话按引擎默认路径 image/character/<id>.jpg 拼，
-            // 失败时 setBackground 会自己回落到默认剪影，不会报错
-            const img = (info && info.img) || (base && base != "unknown" ? "image/character/" + base + ".jpg" : "");
+            // 立绘：取和引擎 setBackground 同一份描述（见 cloneTrash），
+            // 否则像苍翼默示录这种把图放 trashBin 的扩展，克隆体只会剩默认剪影
+            const imgData = lib.skill.shuoye_zhihai.cloneTrash(info, base);
             const sex = (info && info.sex) || (target && target.sex) || "male";
             const group = (info && info.group) || (target && target.group) || "qun";
             const intro = (lib.characterIntro && lib.characterIntro[base]) || "";
             game.broadcastAll(
-                function (id, name2, ab2, img2, sex2, group2, intro2) {
-                    if (!lib.character[id]) {
-                        const data = img2 ? ["img:" + img2, "unseen"] : ["unseen"];
-                        lib.character[id] = get.convertedCharacter([sex2, group2, 1, [], data]);
-                    }
-                    lib.translate[id] = name2;
-                    if (ab2) {
-                        lib.translate[id + "_ab"] = ab2;
-                    } else {
-                        // 清掉可能残留的旧短名，保证名牌显示“原名·咎骸”
-                        delete lib.translate[id + "_ab"];
-                    }
-                    if (intro2 && lib.characterIntro && !lib.characterIntro[id]) {
-                        lib.characterIntro[id] = intro2;
-                    }
+                function (id, name2, ab2, imgData2, sex2, group2, intro2) {
+                    try {
+                        const data = imgData2 ? [imgData2, "unseen"] : ["unseen"];
+                        if (!lib.character[id]) {
+                            lib.character[id] = get.convertedCharacter([sex2, group2, 1, [], data]);
+                        }
+                        // 已经存在（客机上 player.init 可能先垫了个空壳）也要把立绘补上
+                        const ch = lib.character[id];
+                        if (ch && imgData2) {
+                            if (imgData2.indexOf("img:") === 0) {
+                                ch.img = imgData2.slice(4);
+                            } else if (Array.isArray(ch.trashBin) && ch.trashBin.indexOf(imgData2) < 0) {
+                                ch.trashBin.push(imgData2);
+                            }
+                        }
+                        lib.translate[id] = name2;
+                        if (ab2) {
+                            lib.translate[id + "_ab"] = ab2;
+                        } else {
+                            // 清掉可能残留的旧短名，保证名牌显示“原名·咎骸”
+                            delete lib.translate[id + "_ab"];
+                        }
+                        if (intro2 && lib.characterIntro && !lib.characterIntro[id]) {
+                            lib.characterIntro[id] = intro2;
+                        }
+                    } catch (e) {}
                 },
                 cloneId,
                 name,
                 ab,
-                img,
+                imgData,
                 sex,
                 group,
                 intro
@@ -32778,6 +32816,27 @@ shuoye_shanxian: {
             // 召唤失败就不夺技能，避免技能凭空消失
             if (!summon) {
                 return;
+            }
+            // 立绘兜底：联机时客机若在克隆武将数据到达前就 init 了，会出现“只有剪影”。
+            // 这里各端按同一份描述把头像重画一次（setBackground 自己处理 img:/ext:/db: 与剪影回落）。
+            if (lib.shuoyeWj && typeof lib.shuoyeWj.dispatch == "function") {
+                lib.shuoyeWj.dispatch(
+                    function (spid, id) {
+                        try {
+                            const current = (lib.playerOL && lib.playerOL[spid]) || (game.playerMap && game.playerMap[spid]);
+                            if (!current || !current.node || !current.node.avatar) {
+                                return;
+                            }
+                            current.node.avatar.setBackground(id, "character");
+                            current.node.avatar.show();
+                            if (current.node.name && lib.translate[id]) {
+                                current.node.name.innerHTML = get.slimName(id);
+                            }
+                        } catch (e) {}
+                    },
+                    summon.playerid,
+                    cloneId
+                );
             }
             // 3）目标永久失去该技能（夺取，不是复制）
             if (stolen && target.hasSkill(stolen)) {
