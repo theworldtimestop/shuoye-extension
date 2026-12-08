@@ -35728,14 +35728,16 @@ shuoye_hzyr_heishan_fx: {
                 let bonus = false;
                 let nocount = false;
                 if (cards.length && targets.length) {
-                    bonus = true;
                     nocount = true;
+                    // 我方转化牌的花色集合（去重；含无花色的牌时为 null）
+                    const mine = lib.shuoyeHzyr.suitsOf(cards);
                     for (const target of targets) {
                         const suits = lib.shuoyeHzyr.handSuits(target);
-                        // 条件一：本次转化的牌数 = 目标手牌花色种类数
-                        if (cards.length != suits.length) bonus = false;
-                        // 条件二：本次转化的牌花色均包含在目标手牌花色里
-                        if (!cards.every((card) => suits.includes(get.suit(card)))) nocount = false;
+                        // 条件一：**任意一个**目标满足「我的花色种类数 == 其手牌花色种类数」就给伤害+1
+                        if (mine && mine.length == suits.length) bonus = true;
+                        // 条件二（花色相同）：双向包含，即两个花色集合完全相等——
+                        // 我用来转化的牌的每种花色对方手里都有，且对方手里的每种花色我都用到了
+                        if (!lib.shuoyeHzyr.sameSuitSet(cards, suits)) nocount = false;
                     }
                 }
                 trigger.shuoye_hzyr_heishan_used = true;
@@ -35752,7 +35754,7 @@ shuoye_hzyr_heishan_fx: {
                         if (trigger.card) trigger.card.shuoye_hzyr_heishan_dmg = true;
                     } catch (e) {}
                     trigger.baseDamage = (Number(trigger.baseDamage) || 1) + 1;
-                    game.log(player, "发动", "#g【黑闪】", "：转化牌数与目标手牌花色数相同，伤害+1");
+                    game.log(player, "发动", "#g【黑闪】", "：转化牌花色种类数与目标手牌花色种类数相同，伤害+1");
                 }
                 if (nocount) {
                     // 引擎在触发 useCard 之前已经把次数记上了，这里退回去
@@ -35762,7 +35764,7 @@ shuoye_hzyr_heishan_fx: {
                         const cardName = trigger.card && trigger.card.name;
                         if (cardName && typeof stat[cardName] === "number") stat[cardName]--;
                     }
-                    game.log(player, "发动", "#g【黑闪】", "：转化牌花色均在目标手牌花色中，不计入使用次数");
+                    game.log(player, "发动", "#g【黑闪】", "：转化牌与目标手牌花色完全一致，不计入使用次数");
                 }
                 return;
             }
@@ -37326,6 +37328,27 @@ if (!lib.shuoyeHzyr) {
         },
         handSuitCount(player) {
             return lib.shuoyeHzyr.handSuits(player).length;
+        },
+        // 一组牌的花色集合（去重，无花色的牌会让结果直接不可用）
+        suitsOf(cards) {
+            const suits = [];
+            for (const card of cards || []) {
+                const suit = get.suit(card);
+                // 有一张无花色的牌（虚拟牌/无色）就不可能和对方手牌花色一致
+                if (!suit || suit == "none") return null;
+                if (!suits.includes(suit)) suits.push(suit);
+            }
+            return suits;
+        },
+        // 【黑闪】的「花色相同」：双向包含——
+        // 我用来转化的牌的花色，对方手里都有；对方手里有的花色，我转化的牌也都有。
+        // 也就是两个花色集合完全相等（任一张牌无花色则直接判否）。
+        sameSuitSet(cards, targetSuits) {
+            const mine = lib.shuoyeHzyr.suitsOf(cards);
+            if (!mine || !mine.length) return false;
+            const theirs = Array.isArray(targetSuits) ? targetSuits : lib.shuoyeHzyr.handSuits(targetSuits);
+            if (!theirs || mine.length != theirs.length) return false;
+            return mine.every((suit) => theirs.includes(suit));
         },
         // ---------------- 【容器】是否在场 ----------------
         // 不单靠 init 的标记：角色技能不一定走 addSkill 的 init，这里直接看场上有没有人挂着【容器】。
