@@ -37536,6 +37536,12 @@ if (!lib.shuoyeHzyr) {
         // 红色闪电 + 暗色核心闪光 + 红色冲击环 + 受击抖动。
         // 注意：必须写成 function 表达式（不能写成对象方法的简写），
         // 否则 get.funcInfoOL 序列化时拿不到合法的函数串，客机上会被换成空函数（变成只在主机播）。
+        // 黑闪特效：挂在**目标角色节点内部**、用相对尺寸定位
+        // （同 一中杀【雷辰静】chaodaoti_yzs.Effect 的做法：svg 直接 appendChild 到角色节点，
+        //  position:absolute + 相对尺寸 → 任何布局/缩放都不会跑偏）。
+        // 旧版用 getBoundingClientRect() 算视口坐标、画在 body 的 fixed 层上：
+        // 手机端整页带缩放 transform 时视口坐标会被二次变换，特效就全挤到顶部中央。
+        // ⚠ 这个函数会被 game.broadcastAll 序列化下发到客机，函数体内不能引用外部闭包变量。
         heishanEffect: function (player) {
             if (!player) return;
 
@@ -37550,32 +37556,44 @@ if (!lib.shuoyeHzyr) {
             };
             const pEl = toEl(player);
             if (!pEl) return;
+            if (!document || !document.createElement) return;
 
-            const rect = pEl.getBoundingClientRect();
-            if (!rect.width && !rect.height) return;
-
-            const cx = rect.left + rect.width / 2;
-            const cy = rect.top + rect.height / 2;
-            const baseLen = Math.max(rect.width, rect.height) / 2 + 26;
+            // 角色节点的布局尺寸：offsetWidth 不受页面缩放影响，正好当局部坐标系的基准
+            const box = Math.max(pEl.offsetWidth || 0, pEl.offsetHeight || 0) || 100;
+            const k = box / 100;                        // 相对「100px 角色框」的缩放系数
+            const size = Math.round(box * 2.6);         // 特效框边长（角色框的 2.6 倍，闪电能向外窜）
+            const half = size / 2;
+            const baseLen = box / 2 + 26 * k;
             const rand = (a, b) => a + Math.random() * (b - a);
             const NS = 'http://www.w3.org/2000/svg';
 
-            /* ---------- 容器 ---------- */
+            // 同一个角色重复命中时先清掉上一份，避免叠加
+            try {
+                const old = pEl.querySelector ? pEl.querySelector('.shuoye-heishan-fx') : null;
+                if (old && old.remove) old.remove();
+            } catch (e) {}
+
+            // 角色节点需要是定位上下文（绝大多数布局下它已经是 absolute/relative，这里兵底一下）
+            try {
+                const cs = window.getComputedStyle ? window.getComputedStyle(pEl) : null;
+                if (cs && cs.position === 'static') pEl.style.position = 'relative';
+            } catch (e) {}
+
+            /* ---------- 容器：相对角色节点居中，跟随布局 ---------- */
             const wrap = document.createElement('div');
+            wrap.className = 'shuoye-heishan-fx';
             wrap.style.cssText =
-                'position:fixed;left:0;top:0;width:100%;height:100%;' +
-                'pointer-events:none;overflow:visible;z-index:999999;';
-            document.body.appendChild(wrap);
+                'position:absolute;left:50%;top:50%;' +
+                `width:${size}px;height:${size}px;margin:${-half}px 0 0 ${-half}px;` +
+                'pointer-events:none;overflow:visible;z-index:1000;';
+            pEl.appendChild(wrap);
 
-            /* ---------- SVG 画布 ---------- */
-            const svg = document.createElementNS(NS, 'svg');
-            svg.setAttribute('width', '100%');
-            svg.setAttribute('height', '100%');
-            svg.style.cssText = 'position:absolute;left:0;top:0;overflow:visible;';
-            wrap.appendChild(svg);
-
-            /* 红色辉光滤镜 */
-            const fid = 'bf' + Math.random().toString(36).slice(2, 8);
+            /* 红色辉光滤镜（单独放一个隐藏 svg，每道闪电各自的 svg 用 url(#id) 引用） */
+            const fid = 'shuoye-hsfx-' + Math.random().toString(36).slice(2, 8);
+            const defSvg = document.createElementNS(NS, 'svg');
+            defSvg.setAttribute('width', '0');
+            defSvg.setAttribute('height', '0');
+            defSvg.style.cssText = 'position:absolute;left:0;top:0;overflow:hidden;';
             const defs = document.createElementNS(NS, 'defs');
             const filter = document.createElementNS(NS, 'filter');
             filter.setAttribute('id', fid);
@@ -37598,7 +37616,8 @@ if (!lib.shuoyeHzyr) {
             filter.appendChild(blur);
             filter.appendChild(merge);
             defs.appendChild(filter);
-            svg.appendChild(defs);
+            defSvg.appendChild(defs);
+            wrap.appendChild(defSvg);
 
             /* ---------- 生成中心线（相对中心 0,0） ---------- */
             const genCenterLine = (angle, len) => {
@@ -37656,6 +37675,11 @@ if (!lib.shuoyeHzyr) {
                 const edgeD = taperPath(pts, 5.5 * R, 21 * R);  // 根部 ~5.5px 末端 ~21px
                 const coreD = taperPath(pts, 3.2 * R, 15 * R);  // 根部 ~3.2px 末端 ~15px
 
+                // 每道闪电一个 svg：尺寸固定且居中，CSS scale 的变换原点天然是中心
+                const bolt = document.createElementNS(NS, 'svg');
+                bolt.setAttribute('viewBox', `${-half} ${-half} ${size} ${size}`);
+                bolt.style.cssText = `position:absolute;left:0;top:0;width:${size}px;height:${size}px;overflow:visible;pointer-events:none;`;
+
                 const g = document.createElementNS(NS, 'g');
 
                 // 1) 外层红色辉光（模糊）
@@ -37681,21 +37705,22 @@ if (!lib.shuoyeHzyr) {
                 g.appendChild(halo);
                 g.appendChild(edge);
                 g.appendChild(core);
-                svg.appendChild(g);
+                bolt.appendChild(g);
+                wrap.appendChild(bolt);
 
                 const LIFE = 320;
 
-                // 从中心向外“窜”出 + 闪烁淡出
-                g.style.willChange = 'transform, opacity';
-                g.animate([
-                    { transform: `translate(${cx}px, ${cy}px) scale(0.02)`, opacity: 0 },
-                    { transform: `translate(${cx}px, ${cy}px) scale(1.08)`, opacity: 1, offset: 0.22 },
-                    { transform: `translate(${cx}px, ${cy}px) scale(1)`, opacity: 1, offset: 0.48 },
-                    { transform: `translate(${cx}px, ${cy}px) scale(1)`, opacity: 0.35, offset: 0.68 },
-                    { transform: `translate(${cx}px, ${cy}px) scale(1)`, opacity: 0 }
+                // 从中心向外“窜”出 + 闪烁淡出（bolt 已居中，只需缩放）
+                bolt.style.willChange = 'transform, opacity';
+                bolt.animate([
+                    { transform: 'scale(0.02)', opacity: 0 },
+                    { transform: 'scale(1.08)', opacity: 1, offset: 0.22 },
+                    { transform: 'scale(1)', opacity: 1, offset: 0.48 },
+                    { transform: 'scale(1)', opacity: 0.35, offset: 0.68 },
+                    { transform: 'scale(1)', opacity: 0 }
                 ], { duration: LIFE, easing: 'ease-out', fill: 'forwards' });
 
-                setTimeout(() => g.remove(), LIFE + 60);
+                setTimeout(() => bolt.remove(), LIFE + 60);
             };
 
             /* ---------- 三波放射状闪电（0 / 150 / 300ms） ---------- */
@@ -37707,7 +37732,7 @@ if (!lib.shuoyeHzyr) {
                 const base = Math.random() * Math.PI * 2;
                 for (let i = 0; i < wave.count; i++) {
                     const angle = base + (i / wave.count) * Math.PI * 2 + rand(-0.35, 0.35);
-                    const len = baseLen + rand(8, 76);
+                    const len = baseLen + rand(8, 76) * k;
                     setTimeout(() => spawnBolt(angle, len), wave.delay + rand(0, 70));
                 }
             });
@@ -37715,8 +37740,8 @@ if (!lib.shuoyeHzyr) {
             /* ---------- 暗色核心闪光 ---------- */
             const dark = document.createElement('div');
             dark.style.cssText =
-                `position:absolute;left:${cx}px;top:${cy}px;` +
-                'width:100px;height:100px;margin:-50px 0 0 -50px;border-radius:50%;' +
+                'position:absolute;left:50%;top:50%;' +
+                `width:${100 * k}px;height:${100 * k}px;margin:${-50 * k}px 0 0 ${-50 * k}px;border-radius:50%;` +
                 'pointer-events:none;opacity:0;' +
                 'background:radial-gradient(circle,' +
                 'rgba(0,0,0,.98) 0%,' +
@@ -37733,8 +37758,8 @@ if (!lib.shuoyeHzyr) {
             /* ---------- 红色冲击环 ---------- */
             const ring = document.createElement('div');
             ring.style.cssText =
-                `position:absolute;left:${cx}px;top:${cy}px;` +
-                'width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:50%;' +
+                'position:absolute;left:50%;top:50%;' +
+                `width:${120 * k}px;height:${120 * k}px;margin:${-60 * k}px 0 0 ${-60 * k}px;border-radius:50%;` +
                 'border:3px solid rgba(255,45,45,.95);pointer-events:none;opacity:0;' +
                 'box-shadow:0 0 26px rgba(255,40,40,.95), inset 0 0 26px rgba(255,40,40,.7);';
             wrap.appendChild(ring);
@@ -37743,9 +37768,9 @@ if (!lib.shuoyeHzyr) {
                 { transform: 'scale(1.9)', opacity: 0, borderWidth: '1px' }
             ], { duration: 480, easing: 'cubic-bezier(.15,.8,.3,1)', fill: 'forwards' });
 
-            /* ---------- 角色受击抖动 ---------- */
-            if (pEl.animate) {
-                pEl.animate([
+            /* ---------- 受击抖动（抖特效层，不动角色节点：手机端角色节点带布局 transform） ---------- */
+            if (wrap.animate) {
+                wrap.animate([
                     { transform: 'translate(0px, 0px)' },
                     { transform: 'translate(2px, -2px)' },
                     { transform: 'translate(-3px, 1px)' },
