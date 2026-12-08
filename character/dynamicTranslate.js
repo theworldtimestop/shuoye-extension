@@ -74,5 +74,32 @@ const dynamicTranslates = {
         const name = lib.shuoyeSh ? lib.shuoyeSh.levelName(level) : "一级";
         return `<span class='bluetext'>当前${name}</span><br>${lib.translate[skill + "_info"] || ""}`;
     },
+    // 【虎杖悠仁】契阔：阳间模式只给 10 张（平时 20 张）；已发动时在描述前标出。
+    // 阳间开关读 _status.shuoyeQumoshi（房主 broadcastAll 同步到三端），所以联机描述一致。
+    shuoye_hzyr_qikuo(player, skill) {
+        let text = lib.translate[skill + "_info"] || "";
+        try {
+            if (lib.shuoyeIf && lib.shuoyeIf.qumoshi()) text = text.replace("随机20张", "随机10张");
+        } catch (e) {}
+        let done = false;
+        try {
+            done = !!(player && ((player.storage && player.storage.shuoye_hzyr_qikuo_done) || (player.awakenedSkills && player.awakenedSkills.includes(skill))));
+        } catch (e) {}
+        if (!done) return text;
+        return `<span class='bluetext'>本局已发动</span><br>${text}`;
+    },
+    // 神秘农家乐 / 无量空处：术式熔断与对拼失败冷却直接写进描述（状态同步走 broadcastAll）
+    shuoye_hzyr_shenminongjiale(player, skill) {
+        try {
+            return lib.shuoyeIf.domainDesc(player, skill);
+        } catch (e) {}
+        return lib.translate[skill + "_info"] || "";
+    },
+    shuoye_if_wuliang(player, skill) {
+        try {
+            return lib.shuoyeIf.domainDesc(player, skill);
+        } catch (e) {}
+        return lib.translate[skill + "_info"] || "";
+    },
 };
 export default dynamicTranslates;

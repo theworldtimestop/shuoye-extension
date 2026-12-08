@@ -208,5 +208,16 @@ const voices = {
 "#ext:朔夜/audio/die/shuoye_huan_tianjiangshi1:die": "我们最终……都会毁灭于我们所热爱的事物",
 // 入幻皮肤（characterSubstitute 的皮肤名）也要单独一条，否则换肤后台词页会查 #<皮肤名>:die 而空着
 "#shuoye_huan_tianjiangshi_ruhuan:die": "我们最终……都会毁灭于我们所热爱的事物",
+	// 【虎杖悠仁】宝器 / 契阔 / 黑闪 / 四海皆兄弟 / 斩击
+	// 原版两条路径都读这张表：① 点技能看台词走 get.Audio.skill(...).textList；
+	// ② 千幻聆音走 game.parseSkillTextMap → 同样按 #ext:…/<技能id><序号> 查文本。
+	// 键名必须和 audio 字段解析出的文件名一一对应（skillId1/2/3…），否则面板里台词是空的。
+	"#ext:朔夜/audio/skill/shuoye_hzyr_rongqi1": "（宿傩大笑）",
+	"#ext:朔夜/audio/skill/shuoye_hzyr_rongqi2": "太美妙了……可以大开杀戒了！",
+	"#ext:朔夜/audio/skill/shuoye_hzyr_rongqi3": "月光果然应该亲身感受最带劲啊",
+	"#ext:朔夜/audio/skill/shuoye_hzyr_qikuo1": "月光果然应该亲身感受最带劲啊",
+	"#ext:朔夜/audio/skill/shuoye_hzyr_heishan1": "（黑闪）",
+	"#ext:朔夜/audio/skill/shuoye_hzyr_sihaijiexiongdi1": "（四海皆兄弟·加伤）",
+	"#ext:朔夜/audio/skill/shuoye_hzyr_zhanji1": "（斩击）",
 };
 export default voices;

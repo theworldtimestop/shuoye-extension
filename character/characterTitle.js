@@ -1,6 +1,8 @@
 import { lib, game, ui, get, ai, _status } from "noname"
 
 const characterTitles = {
+	// 【虎杖悠仁】黑闪王
+	shuoye_huzhangyuren: "黑闪王",
 	shuoye_cuige: "摄政王",
 	shuoye_cuige_boss: "摄政王",
 	shuoye_ifwutiaowu: "向北",

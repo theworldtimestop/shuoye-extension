@@ -1341,10 +1341,12 @@ if (!lib.shuoyeIf) {
         // 在角色武将牌上方弹一个 2 秒的文字气泡。只做「广播 + DOM」，不创建游戏事件、不 await，
         // 所以不会阻塞结算；主机执行时 game.broadcastAll 会把同一段函数下发给每个客机本地渲染
         // （客机上 game.broadcastAll 直接 return，不会再二次广播）。
-        bubble(player, text) {
+        // time：气泡存活毫秒数（默认 2000，调用方可传 3000 等）
+        bubble(player, text, time) {
             if (!player || !player.playerid || !text) return;
+            const hold = Math.max(500, Number(time) || 2000);
             try {
-                game.broadcastAll(function (playerid, str) {
+                game.broadcastAll(function (playerid, str, stay) {
                     try {
                         if (!str || !ui.window || !ui.arena) return;
                         let target = null;
@@ -1397,7 +1399,7 @@ if (!lib.shuoyeIf) {
                                 if (ui.shuoyeIfBubble === dialog) ui.shuoyeIfBubble = null;
                                 dialog.delete();
                             } catch (e) {}
-                        }, 2000);
+                        }, stay);
                         // 退出到菜单时兜底清残留节点（只注册一次）
                         if (!lib.shuoyeIfBubbleFree) {
                             lib.shuoyeIfBubbleFree = true;
@@ -1413,23 +1415,37 @@ if (!lib.shuoyeIf) {
                             } catch (e) {}
                         }
                     } catch (e) {}
-                }, player.playerid, String(text));
+                }, player.playerid, String(text), hold);
             } catch (e) {}
         },
         // 建立领域：状态、全局技、背景层、系统技能条
-        createDomain(player, count) {
-            game.broadcastAll(function (target, num) {
+        // type：「wuliang」无量空处 / 「shenminongjiale」神秘农家乐（背景、BGM、系统栏、领域效果技都按类型选）
+        createDomain(player, count, type) {
+            const kind = type === "shenminongjiale" ? "shenminongjiale" : "wuliang";
+            // 【展开】台词统一放这里，而不是各技能自己的 content：
+            // 对拼胜出的不一定是主动展开者——参与者用 shuoye_domain_duipin / shuoye_domain_defend
+            // 赢下对拼时也走 createDomain，只有这个入口能覆盖“拼领域赢了”那条路径。
+            // 语音内部有 2 秒同 key 去重，重复进入不会叠音。
+            if (kind == "wuliang") lib.shuoyeNilu.voice("shuoye_if_wuliang1.mp3", 0, 2, player);
+            game.broadcastAll(function (target, num, domainKind) {
                 try {
                     _status.shuoyeIfDomainPlayer = target;
                     _status.shuoyeIfDomainCount = num;
-                    if (!target.hasSkill("shuoye_if_wuliang_domain")) target.addSkill("shuoye_if_wuliang_domain");
+                    _status.shuoyeIfDomainType = domainKind;
+                    // 通用：回合递减 + 领域主人阵亡解除
                     if (!target.hasSkill("shuoye_if_wuliang_turn")) target.addSkill("shuoye_if_wuliang_turn");
                     if (!target.hasSkill("shuoye_if_wuliang_die")) target.addSkill("shuoye_if_wuliang_die");
+                    // 领域效果技按类型二选一（无量空处：领域内用牌失去体力；神秘农家乐：手牌可见/掠花色）
+                    if (domainKind == "shenminongjiale") {
+                        if (target.hasSkill("shuoye_if_wuliang_domain")) target.removeSkill("shuoye_if_wuliang_domain");
+                    } else {
+                        if (!target.hasSkill("shuoye_if_wuliang_domain")) target.addSkill("shuoye_if_wuliang_domain");
+                    }
+                    const bgPath = domainKind == "shenminongjiale" ? "extension/朔夜/image/shuoye_hzyr_bg.jpg" : "extension/朔夜/image/shuoye_if_domain.png";
                     let node = ui.shuoyeIfDomainNode;
                     if (!node) {
                         node = ui.create.div(".background.upper.shuoye-if-domain");
                         node.style.cssText = "position:fixed;left:0;top:0;width:100%;height:100%;background-size:cover;background-position:center;z-index:-1;pointer-events:none;opacity:0;transition:opacity .8s;";
-                        node.setBackgroundImage(lib.assetURL + "extension/朔夜/image/shuoye_if_domain.png");
                         try {
                             document.body.insertBefore(node, ui.window);
                         } catch (e) {
@@ -1437,6 +1453,8 @@ if (!lib.shuoyeIf) {
                         }
                         ui.shuoyeIfDomainNode = node;
                     }
+                    // 领域换人或换类型时背景也要跟着换（不是只在第一次建立时设）
+                    node.setBackgroundImage(lib.assetURL + bgPath);
                     setTimeout(function () {
                         try {
                             node.style.opacity = "1";
@@ -1448,7 +1466,7 @@ if (!lib.shuoyeIf) {
                         } catch (e) {}
                         ui.shuoyeIfDomainSystem = null;
                     }
-                    const system = ui.create.system("无量空处", null, true, true);
+                    const system = ui.create.system(domainKind == "shenminongjiale" ? "神秘农家乐" : "无量空处", null, true, true);
                     ui.shuoyeIfDomainSystem = system;
                     lib.setPopped(system, function () {
                         const uiIntro = ui.create.dialog("hidden");
@@ -1456,52 +1474,682 @@ if (!lib.shuoyeIf) {
                         uiIntro.addText("剩余 " + (Number(_status.shuoyeIfDomainCount) || 0) + " 回合");
                         return uiIntro;
                     }, 200);
-                } catch (e) {}
-            }, player, count);
-        },
-        // 展开领域（含领域对拼），返回实际生效的回合数（0 表示被抵消）
-        expand(player, num) {
-            let count = num;
-            const prevOwner = lib.shuoyeIf.domainOwner();
-            if (prevOwner && prevOwner !== player && lib.shuoyeIf.isDomain()) {
-                const prev = lib.shuoyeIf.domainCount();
-                if (count <= prev) {
-                    game.broadcastAll(function (value) {
-                        _status.shuoyeIfDomainCount = value;
-                    }, prev - count);
-                    game.log(player, "的领域被", prevOwner, "的领域抵消");
-                    return 0;
-                }
-                count -= prev;
-                lib.shuoyeIf.endDomain(true);
-            }
-            // 与【一中杀】的领域对拼（存在时）：只比较强度并收掉对方领域
-            try {
-                if (_status._yzsDomain && _status._yzsDomainPlayer && _status._yzsDomainPlayer !== player && typeof _status._yzsDomainCount == "number") {
-                    const prev = _status._yzsDomainCount;
-                    if (count <= prev) {
-                        game.broadcastAll(function (value) {
-                            _status._yzsDomainCount = value;
-                        }, prev - count);
-                        game.log(player, "的领域被", _status._yzsDomainPlayer, "的领域抵消");
-                        return 0;
-                    }
-                    count -= prev;
-                    game.broadcastAll(function () {
+                    // 【神秘农家乐】领域 BGM：循环播放，领域结束时由 endDomain 换回
+                    if (domainKind == "shenminongjiale") {
                         try {
-                            if (ui.domain && ui.domain.destroy) ui.domain.destroy();
-                            delete _status._yzsDomain;
-                            delete _status._yzsDomainPlayer;
-                            _status._yzsDomainCount = 0;
+                            _status.shuoyeHzyrDomainBgm = true;
+                            _status.tempMusic = "ext:朔夜/audio/skill/shuoye_hzyr_lingyu1.mp3";
+                            game.playBackgroundMusic();
+                            if (ui.backgroundMusic) ui.backgroundMusic.loop = true;
+                        } catch (e) {}
+                    } else if (_status.shuoyeHzyrDomainBgm) {
+                        // 从神秘农家乐换到别的领域：BGM 也得换回来，不能留着上一场的曲子
+                        delete _status.shuoyeHzyrDomainBgm;
+                        try {
+                            if (String(_status.tempMusic || "").indexOf("shuoye_hzyr_lingyu") >= 0) delete _status.tempMusic;
+                            game.playBackgroundMusic();
+                        } catch (e) {}
+                    }
+                    // 【神秘农家乐】手牌可见入口：只给领域主人本机建按钮（纯本机 UI，不阻塞结算）
+                    try {
+                        if (ui.shuoyeHzyrHandBtn) {
+                            ui.shuoyeHzyrHandBtn.remove();
+                            ui.shuoyeHzyrHandBtn = null;
+                        }
+                        if (domainKind == "shenminongjiale" && game.me && target == game.me) {
+                            const button = ui.create.system("查看手牌", null, true, true);
+                            ui.shuoyeHzyrHandBtn = button;
+                            lib.setPopped(button, function () {
+                                const uiIntro = ui.create.dialog("hidden");
+                                for (const p of game.players.concat(game.dead)) {
+                                    if (!p || !p.isAlive()) continue;
+                                    const cards = p.getCards("h");
+                                    uiIntro.addText(get.translation(p) + "（" + cards.length + "）");
+                                    if (cards.length) uiIntro.addSmall(cards);
+                                }
+                                return uiIntro;
+                            }, 200);
+                        }
+                    } catch (e) {}
+                } catch (e) {}
+            }, player, count, kind);
+            // 兜底：退出对局/回菜单时把领域演出（背景、BGM、查看手牌按钮）收干净
+            try {
+                if (!lib.shuoyeHzyrDomainFree) {
+                    lib.shuoyeHzyrDomainFree = true;
+                    lib.onfree.push(function () {
+                        try {
+                            lib.shuoyeIf.endDomain(true);
                         } catch (e) {}
                     });
                 }
             } catch (e) {}
-            lib.shuoyeIf.createDomain(player, count);
+        },
+        // ---------------- 领域对拼（模仿一中杀的多方对拼） ----------------
+        // 一中杀领域信息（未安装/未展开时 count 为 0）
+        yzsInfo() {
+            try {
+                if (_status._yzsDomain && _status._yzsDomainPlayer && typeof _status._yzsDomainCount == "number" && _status._yzsDomainCount > 0) {
+                    return { owner: _status._yzsDomainPlayer, count: _status._yzsDomainCount };
+                }
+            } catch (e) {}
+            return { owner: null, count: 0 };
+        },
+        // 这场对拼里“对方”当前的最高强度（含一中杀已展开领域的剩余回合）
+        yzsPeak(trigger) {
+            let peak = 0;
+            try {
+                if (trigger && trigger.ExpandPlayerMap && typeof trigger.ExpandPlayerMap.forEach == "function") {
+                    trigger.ExpandPlayerMap.forEach(function (data) {
+                        const num = Number(data && data.num) || 0;
+                        if (num > peak) peak = num;
+                    });
+                } else if (trigger && typeof trigger.num == "number") {
+                    peak = Number(trigger.num) || 0;
+                }
+            } catch (e) {}
+            return Math.max(peak, lib.shuoyeIf.yzsInfo().count);
+        },
+        // 把一中杀这场对拼的所有人投入清空（对方领域不再形成）
+        yzsCancel(trigger) {
+            try {
+                if (trigger.ExpandPlayerMap && typeof trigger.ExpandPlayerMap.forEach == "function") {
+                    trigger.ExpandPlayerMap.forEach(function (data) {
+                        if (data) data.num = 0;
+                    });
+                }
+                if (typeof trigger.num == "number") trigger.num = 0;
+            } catch (e) {}
+        },
+        // 扣减一中杀这场对拼里最大那一位的投入（不足以全吞时）
+        yzsTrim(trigger, amount) {
+            const cut = Math.max(0, Number(amount) || 0);
+            if (!cut) return;
+            try {
+                let target = null, max = -1;
+                if (trigger.ExpandPlayerMap && typeof trigger.ExpandPlayerMap.forEach == "function") {
+                    trigger.ExpandPlayerMap.forEach(function (data) {
+                        const num = Number(data && data.num) || 0;
+                        if (num > max) {
+                            max = num;
+                            target = data;
+                        }
+                    });
+                }
+                if (target) target.num = Math.max(0, (Number(target.num) || 0) - cut);
+                else if (typeof trigger.num == "number") trigger.num = Math.max(0, trigger.num - cut);
+            } catch (e) {}
+        },
+        // 扣减本包领域的剩余回合（不够就解除）
+        selfReduce(amount) {
+            const count = lib.shuoyeIf.isDomain() ? lib.shuoyeIf.domainCount() : 0;
+            const cut = Math.max(0, Number(amount) || 0);
+            if (!count || !cut) return 0;
+            const left = Math.max(0, count - cut);
+            if (left > 0) {
+                game.broadcastAll(function (value) {
+                    _status.shuoyeIfDomainCount = value;
+                }, left);
+            } else {
+                lib.shuoyeIf.endDomain(true);
+            }
+            return count - left;
+        },
+        // 扣减一中杀领域的剩余回合（不够就收掉它的背景层与全局技）
+        yzsReduce(amount) {
+            const info = lib.shuoyeIf.yzsInfo();
+            const cut = Math.max(0, Number(amount) || 0);
+            if (!info.count || !cut) return 0;
+            const left = Math.max(0, info.count - cut);
+            game.broadcastAll(function (value) {
+                try {
+                    _status._yzsDomainCount = value;
+                    if (value > 0) return;
+                    if (ui.domain && ui.domain.destroy) ui.domain.destroy();
+                    delete _status._yzsDomain;
+                    delete _status._yzsDomainPlayer;
+                    _status._yzsDomainCount = 0;
+                } catch (e) {}
+            }, left);
+            return info.count - left;
+        },
+        // ---------------- 术式熔断 ----------------
+        // 限定领域技成功展开后，该术式进入「熔断」：本局不能再发动，只能靠反转术式一类效果恢复。
+        // 刻意不用 awakenSkill / tempBanSkill：这两个都会沿 skill.group 递归禁掉子技
+        // （player.js 的 disableSkill 递归、filterTrigger 里的 expandSkills），
+        // 用在【神秘农家乐】上会把它抢花色的领域效果（shuoye_hzyr_domain_fx）一起废掉。
+        // 所以用独立名单，只让「该技能自己的 filter」认这一条，精确只封那一个 id。
+        rongduanKey() {
+            return "shuoye_shushi_rongduan";
+        },
+        rongduanList(player) {
+            const list = player && player.storage ? player.storage.shuoye_shushi_rongduan : null;
+            return Array.isArray(list) ? list.slice(0) : [];
+        },
+        isRongduan(player, skill) {
+            if (!player || !skill) return false;
+            return lib.shuoyeIf.rongduanList(player).includes(skill);
+        },
+        // 成功展开领域：消耗限定次数 + 进入术式熔断（对拼被抵消时不要调用）
+        burnDomain(player, skill) {
+            if (!player || !skill) return;
+            if (lib.shuoyeIf.isRongduan(player, skill)) return;
+            const key = lib.shuoyeIf.rongduanKey();
+            game.broadcastAll(function (target, name, storageKey) {
+                if (!target.storage) target.storage = {};
+                target.storage[name] = true;
+                if (!Array.isArray(target.storage[storageKey])) target.storage[storageKey] = [];
+                if (!target.storage[storageKey].includes(name)) target.storage[storageKey].push(name);
+            }, player, skill, key);
+            try {
+                player.markSkill(key);
+            } catch (e) {}
+            game.log(player, "陷入了", "#g术式熔断", "：", "#r【" + get.translation(skill) + "】", "本局无法再次发动");
+        },
+        // 解除熔断（反转术式一类效果）：删名单 + 恢复限定次数 + 标记同步
+        repairDomain(player, skill) {
+            if (!player || !skill) return;
+            const key = lib.shuoyeIf.rongduanKey();
+            game.broadcastAll(function (target, name, storageKey) {
+                if (!target.storage) return;
+                target.storage[name] = false;
+                if (Array.isArray(target.storage[storageKey])) {
+                    target.storage[storageKey] = target.storage[storageKey].filter(function (one) {
+                        return one != name;
+                    });
+                }
+            }, player, skill, key);
+            try {
+                if (lib.shuoyeIf.rongduanList(player).length) player.markSkill(key);
+                else player.unmarkSkill(key);
+            } catch (e) {}
+            game.log(player, "的", "#g术式熔断", "解除了：", "#r【" + get.translation(skill) + "】");
+        },
+        // 对拼资格：除领域主人外、身上有可用的领域技、有手牌
+        canClash(player) {
+            if (!player || !player.isAlive || !player.isAlive()) return false;
+            if (lib.shuoyeIf.domainOwner() == player) return false;
+            if (!lib.shuoyeIf.domainSkillOf(player)) return false;
+            return player.countCards("h") > 0;
+        },
+        // 通用识别「领域展开」技能（不写死武将）：
+        // 1) 本包两个领域技（阳间模式下【无量空处】整技禁用，不算）
+        // 2) 其它扩展的写法：技能上带 domain:true 标记（一中杀同款）
+        // 3) 兜底：技能描述里带【领域展开】词条
+        // 已被限定/觉醒用掉或失效的领域技跳过
+        domainSkillOf(player) {
+            if (!player || !player.getSkills) return null;
+            const usedUp = function (skill) {
+                try {
+                    if (player.awakenedSkills && player.awakenedSkills.includes(skill)) return true;
+                    if (player.disabledSkills && player.disabledSkills[skill]) return true;
+                    // 术式熔断中的领域技不再算「可用领域技」，不能拿它去参与领域对拼
+                    if (lib.shuoyeIf.isRongduan(player, skill)) return true;
+                } catch (e) {}
+                return false;
+            };
+            try {
+                if (player.hasSkill("shuoye_if_wuliang") && !lib.shuoyeIf.qumoshi() && !usedUp("shuoye_if_wuliang")) return "shuoye_if_wuliang";
+                if (player.hasSkill("shuoye_hzyr_shenminongjiale") && !usedUp("shuoye_hzyr_shenminongjiale")) return "shuoye_hzyr_shenminongjiale";
+                let skills = [];
+                try {
+                    skills = game.expandSkills(player.getSkills("invisible").slice());
+                } catch (e) {
+                    skills = player.getSkills("invisible").slice();
+                }
+                for (const skill of skills) {
+                    if (typeof skill != "string" || skill.startsWith("shuoye_")) continue;
+                    const info = lib.skill[skill];
+                    if (!info) continue;
+                    if (info.domain === true && !usedUp(skill)) return skill;
+                }
+                for (const skill of skills) {
+                    if (typeof skill != "string" || skill.startsWith("shuoye_")) continue;
+                    const info = lib.skill[skill];
+                    if (!info) continue;
+                    const text = lib.translate[skill + "_info"];
+                    if (typeof text != "string") continue;
+                    // 本包的写法是 poptip 词条；其它扩展可能直接写「领域展开」四个字，两种都认
+                    if ((text.includes("shuoye_if_domain_rule") || text.includes("领域展开")) && !usedUp(skill)) return skill;
+                }
+            } catch (e) {}
+            return null;
+        },
+        // 对拼用哪种领域：本包的走本包框架；其它扩展（domain:true 写法）交给对应框架
+        clashKind(player) {
+            const skill = lib.shuoyeIf.domainSkillOf(player);
+            if (!skill) return null;
+            if (skill == "shuoye_if_wuliang") return "wuliang";
+            if (skill == "shuoye_hzyr_shenminongjiale") return "shenminongjiale";
+            return "yzs";
+        },
+        // 询问其他拥有领域技的角色是否弃牌对拼（投入张数就是强度）
+        async askClash(opener) {
+            const list = [];
+            const strength = Number(opener.storage.shuoye_hzyr_clash_num) || 0;
+            for (const current of game.filterPlayer((p) => lib.shuoyeIf.canClash(p))) {
+                if (current == opener || !lib.shuoyeIf.canClash(current)) continue;
+                const info = lib.shuoyeIf.isDomain() ? lib.shuoyeIf.domainCount() : 0;
+                const result = await current
+                    .chooseToDiscard(`${get.translation(opener)}展开了${get.cnNumber(strength)}点强度的领域，是否弃置任意张手牌进行“领域对拼”？${info ? `（当前领域还剩${get.cnNumber(info)}回合）` : ""}`, [1, Infinity], "h")
+                    .set("allowChooseAll", true)
+                    .set("ai", function (card) {
+                        const me = get.player();
+                        const owner = lib.shuoyeIf.domainOwner();
+                        // 只对敌对领域出手；投入量不超过自己手牌的一半
+                        if (!owner || get.attitude(me, owner) >= 0) return 0;
+                        if (me.countCards("h") < 2) return 0;
+                        return 6 - get.value(card);
+                    })
+                    .forResult();
+                if (result.bool && result.cards && result.cards.length) {
+                    const skill = lib.shuoyeIf.domainSkillOf(current);
+                    const kind = skill == "shuoye_if_wuliang" ? "wuliang" : skill == "shuoye_hzyr_shenminongjiale" ? "shenminongjiale" : "yzs";
+                    list.push({ player: current, num: result.cards.length, kind: kind, domain: kind === "yzs" ? skill : null });
+                }
+            }
+            return list;
+        },
+        // 统一结算：多方投入 + 已存在领域一起比强度（最高者胜；并列最高则互相抵消）
+        resolveClash(participants) {
+            const list = (participants || []).filter((item) => item && item.player && (Number(item.num) || 0) > 0);
+            if (!list.length) return null;
+            const prevCount = lib.shuoyeIf.isDomain() ? lib.shuoyeIf.domainCount() : 0;
+            const yzs = lib.shuoyeIf.yzsInfo();
+            const max = Math.max(...list.map((item) => Number(item.num) || 0));
+            const winners = list.filter((item) => (Number(item.num) || 0) == max);
+            const others = list.filter((item) => (Number(item.num) || 0) != max).map((item) => Number(item.num) || 0);
+            others.push(prevCount, yzs.count);
+            const consumed = Math.max(0, ...others);
+            // 并列最高：双方领域都展开不成，已存在的领域也被扣掉
+            if (winners.length > 1) {
+                game.log(list.map((item) => item.player), "展开了领域对拼，没有胜者，双方的领域互相抵消");
+                lib.shuoyeIf.selfReduce(max);
+                lib.shuoyeIf.yzsReduce(max);
+                return null;
+            }
+            const winner = winners[0];
+            // 强度没压过已存在领域：本次领域展开不成，只有已存在领域被扣回合
+            if (max <= consumed) {
+                if (prevCount) {
+                    lib.shuoyeIf.selfReduce(max);
+                    game.log(winner.player, "的领域被", lib.shuoyeIf.domainOwner(), "的领域抵消");
+                }
+                if (yzs.count) {
+                    lib.shuoyeIf.yzsReduce(max);
+                    game.log(winner.player, "的领域被", yzs.owner, "的领域抵消");
+                }
+                return null;
+            }
+            // 胜者领域展开：先收掉已存在的领域（一山不容二虎）
+            if (prevCount) lib.shuoyeIf.endDomain(true);
+            if (yzs.count) lib.shuoyeIf.yzsReduce(yzs.count);
+            const count = max - consumed;
+            // 胜者是一中杀角色：领域交给他们的框架接管（背景/BGM/回合递减都用他们的）
+            if (winner.kind === "yzs" && winner.domain) lib.shuoyeIf.openYzsDomain(winner.player, winner.domain, count, winner.color);
+            else lib.shuoyeIf.createDomain(winner.player, count, winner.kind);
             lib.shuoyeIf.resetUsed();
-            return count;
+            // 对拼胜出的不是本次主动展开者时，补充领域展开的全屏字（主动展开者的技能里已经放过）
+            if (list.length > 1 && winner.player != list[0].player) {
+                const color = winner.kind === "yzs" ? winner.color || "thunder" : winner.kind == "shenminongjiale" ? "fire" : "thunder";
+                const domainName = winner.kind === "yzs" ? get.translation(winner.domain || "") : winner.kind == "shenminongjiale" ? "神秘农家乐" : "无量空处";
+                try {
+                    winner.player.$fullscreenpop("领域展开", color);
+                    setTimeout(function () {
+                        try {
+                            winner.player.$fullscreenpop(domainName, color);
+                        } catch (e) {}
+                    }, 1200);
+                } catch (e) {}
+            }
+            if (list.length > 1) game.log(list.map((item) => item.player), "展开了领域对拼，胜者为", winner.player);
+            return { player: winner.player, count: count, kind: winner.kind };
+        },
+        // ---------------- 与一中杀「领域对拼」原生通道对接 ----------------
+        // 一中杀自带完整对拼：任何角色 yzs_ExpandDomain(领域id, 颜色, 强度) 发起事件 → 事件触发
+        // yzs_ExpandDomainBegin → 其他有领域技的角色在里面用
+        // trigger.addExpandPlayer(player, 领域id, 颜色, 强度, animation) 加入 → 他们统一裁决强度最高者展开，
+        // 并播放「胜者自己传进来的 animation」。所以本包不再自己裁决、也不再仿造对方的领域外观：
+        // 双方都走他们的事件，谁的动画谁自己播完。
+        hasNativeClash(player) {
+            return !!(player && typeof player.yzs_ExpandDomain === "function");
+        },
+        domainIdOf(kind) {
+            return kind == "shenminongjiale" ? "shuoye_hzyr_shenminongjiale" : "shuoye_if_wuliang";
+        },
+        domainColorOf(kind) {
+            return kind == "shenminongjiale" ? "fire" : "thunder";
+        },
+        // 我方加入对拼时传给他们的 animation：只用来顶掉「开启者」的 animation
+        // （他们的裁决只在胜者带了 animation 时才替换，不带就会沿用开启者的动画）。
+        // 本包的背景 / BGM / 领域状态统一由 adoptFromYzs → createDomain 建立。
+        nativeAnimation() {
+            return function () {};
+        },
+        // 本包领域赢下对拼后的接管：他们的背景图（extension/一中杀/image/background/<领域>.png）
+        // 与 <领域>_skill 都在他们包内，对本包两个领域不存在，所以把 _status._yzsDomain* 和 ui.domain
+        // 交回本包，改走 createDomain 建立本包的背景 / BGM / 领域效果。
+        adoptFromYzs(player, kind, count) {
+            const num = Math.max(1, Number(count) || 0);
+            game.broadcastAll(function () {
+                try {
+                    if (ui.domain && typeof ui.domain.destroy == "function") ui.domain.destroy();
+                } catch (e) {}
+                delete ui.domain;
+                delete _status._yzsDomain;
+                delete _status._yzsDomainPlayer;
+                _status._yzsDomainCount = 0;
+            });
+            // 无论是我方主动展开还是参与对方展开赢下对拼，限定次数都要算掉并进入术式熔断
+            // （burnDomain 自带 isRongduan 幂等门，与展开方向自己调的那次不会重复）
+            lib.shuoyeIf.burnDomain(player, kind == "shenminongjiale" ? "shuoye_hzyr_shenminongjiale" : "shuoye_if_wuliang");
+            if (kind != "shenminongjiale") lib.shuoyeIf.setFlag(player, "shuoye_if_wuliang_used", 1);
+            lib.shuoyeIf.createDomain(player, num, kind);
+        },
+        // ---------------- 领域对拼失败冷却（神秘农家乐 / 无量空处） ----------------
+        // 对拼没拼过（主动展开被压 / 参与别人的对拼没抢赢 / 并列互相抵消）→ 到「他本人下个回合」开始前
+        // 既不能发动对应领域技，也不能拿它去参与别人的对拼（两个领域分开记，互不牵连）。
+        // 恢复点用他自己的准备阶段：addTempSkill(cd, { player: "phaseZhunbeiBegin" }) 会在
+        // 「他本人准备阶段开始」那一刻被引擎自动移除（gameEvent.trigger 里的 tempSkills 到期判定）。
+        domainCoolList(player) {
+            const list = player && player.storage && player.storage.shuoye_domain_cd;
+            return Array.isArray(list) ? list.slice(0) : [];
+        },
+        domainLocked(player, kind) {
+            if (!player || !player.hasSkill || !player.hasSkill("shuoye_domain_cd")) return false;
+            const list = lib.shuoyeIf.domainCoolList(player);
+            // 兜底：挂着冷却技但没记到具体领域时，一律按不可用处理
+            if (!list.length) return true;
+            return list.includes(kind);
+        },
+        domainCool(player, kind) {
+            if (!player || !player.isAlive || !player.isAlive()) return false;
+            const list = lib.shuoyeIf.domainCoolList(player);
+            if (list.includes(kind)) return true;
+            list.push(kind);
+            // storage 走 broadcastAll（客机各一份，标记才能正确显示）
+            game.broadcastAll(function (target, value) {
+                if (!target.storage) target.storage = {};
+                target.storage.shuoye_domain_cd = value;
+            }, player, list);
+            try {
+                if (!player.hasSkill("shuoye_domain_cd")) player.addTempSkill("shuoye_domain_cd", { player: "phaseZhunbeiBegin" });
+                else player.markSkill("shuoye_domain_cd");
+            } catch (e) {}
+            game.log(player, "的", kind == "wuliang" ? "#g无量空处" : "#g神秘农家乐", "对拼未成，下个回合开始时才能再次展开");
+            return true;
+        },
+        // 领域技描述：把「术式熔断 / 对拼失败冷却」标在描述前面。
+        // 状态本身（storage / _status）由 broadcastAll 同步，所以各端算出来的描述一致。
+        domainDesc(player, skill) {
+            const lines = [];
+            try {
+                if (lib.shuoyeIf.isRongduan(player, skill)) lines.push("本局已熔断，不可再次发动");
+                const kind = skill == "shuoye_if_wuliang" ? "wuliang" : "shenminongjiale";
+                if (lib.shuoyeIf.domainLocked(player, kind)) lines.push("对拼未成：下个回合开始时恢复可用");
+            } catch (e) {}
+            const base = lib.translate[skill + "_info"] || "";
+            if (!lines.length) return base;
+            return `<span class='bluetext'>${lines.join("；")}</span><br>${base}`;
+        },
+        // ---------------- 【反转术式】：恢复一个「因故失效」的技能 ----------------
+        // 可恢复的三种状态（其余一律不碰：已发动的限定/觉醒技、skill_blocker 技能封锁、charlotte 内部技）：
+        //  1) 本包「术式熔断」中的领域技 → repairDomain（删名单 + 恢复限定次数）
+        //  2) 被 tempBanSkill 临时封禁的技 → 清掉 temp_ban_<技>
+        //  3) 被 disableSkill 失效的技（排除 awakenSkill 造成的 _awake 失效）→ enableSkill
+        skillDisabled(player, skill) {
+            const map = player && player.disabledSkills;
+            if (!map) return false;
+            for (const key in map) {
+                if (typeof key != "string" || key.endsWith("_awake")) continue;
+                const list = map[key];
+                if (Array.isArray(list) && list.includes(skill)) return true;
+            }
+            return false;
+        },
+        restorableSkills(player) {
+            const out = [];
+            if (!player || !player.skills) return out;
+            const raw = [];
+            raw.addArray(player.skills || []);
+            raw.addArray(player.hiddenSkills || []);
+            raw.addArray(player.invisibleSkills || []);
+            for (const skill of raw) {
+                if (!skill || out.includes(skill)) continue;
+                const info = lib.skill[skill];
+                if (!info) continue;
+                // 内部技、没中文名的（避免选择框里冒出内部 id）
+                if (info.charlotte) continue;
+                if (!lib.translate[skill]) continue;
+                // 已发动的限定技 / 觉醒技不洗回来
+                if (player.awakenedSkills && player.awakenedSkills.includes(skill)) continue;
+                if (lib.shuoyeIf.isRongduan(player, skill)) {
+                    out.push(skill);
+                    continue;
+                }
+                if (player.isTempBanned && player.isTempBanned(skill)) {
+                    out.push(skill);
+                    continue;
+                }
+                if (lib.shuoyeIf.skillDisabled(player, skill)) out.push(skill);
+            }
+            return out;
+        },
+        restoreOneSkill(player, skill) {
+            let done = false;
+            try {
+                if (lib.shuoyeIf.isRongduan(player, skill)) {
+                    lib.shuoyeIf.repairDomain(player, skill);
+                    done = true;
+                }
+            } catch (e) {}
+            try {
+                if (player.isTempBanned && player.isTempBanned(skill)) {
+                    game.broadcastAll(function (target, name) {
+                        if (target.storage) delete target.storage["temp_ban_" + name];
+                    }, player, skill);
+                    done = true;
+                }
+            } catch (e) {}
+            try {
+                if (lib.shuoyeIf.skillDisabled(player, skill)) {
+                    game.broadcastAll(function (target, name) {
+                        if (target && typeof target.enableSkill == "function") target.enableSkill(name);
+                    }, player, skill);
+                    done = true;
+                }
+            } catch (e) {}
+            return done;
+        },
+        // ---------------- 一中杀「领域对拼」边界保护 ----------------
+        // 他们的 func/trigger.js:2847-2854 里有两条都依赖 ui.domain 的分支：
+        //   if (ui.domain) { ui.domain.destroy(); } else { node.classList... }   ← node 从未定义
+        // 以及胜者分支的 document.body.insertBefore(node, ui.domain)。
+        // 所以 ui.domain 为空时无论走哪条都会抛异常，异常会把他们的事件卡死（“刚好全部抵消”时必现）。
+        // 对策：需要时补一个占位节点，且**必须是 document.body 的子节点**——上一版用了游离节点，
+        // 胜者分支 insertBefore 找不到参照节点会抛 NotFoundError，反而把整个对拼卡死。
+        yzsSafeNode() {
+            game.broadcastAll(function () {
+                try {
+                    if (ui.domain) return;
+                    if (!ui.create || typeof ui.create.div != "function") return;
+                    if (!document || !document.body) return;
+                    const fake = ui.create.div(".hidden");
+                    fake.style.display = "none";
+                    fake.style.pointerEvents = "none";
+                    document.body.appendChild(fake);
+                    fake.destroy = function () {
+                        try {
+                            fake.remove();
+                        } catch (e) {}
+                        if (ui.domain === fake) delete ui.domain;
+                    };
+                    ui.domain = fake;
+                    // 没人消费时（例如对拼直接 return，不动 ui.domain）自己收掉，不留残留节点
+                    setTimeout(function () {
+                        try {
+                            if (ui.domain === fake) delete ui.domain;
+                            fake.remove();
+                        } catch (e) {}
+                    }, 8000);
+                } catch (e) {}
+            });
+        },
+        // 主动展开：返回 {player,count,kind,native}；没有达成领域时 player 为 null
+        // 对拼对象是通用的：装了 一中杀 就交给他们的 yzs_ExpandDomain（对方会带自己的演出），
+        // 没装时退回本包自己的 askClash / resolveClash。
+        async expandWithClash(player, num, kind) {
+            if (!player || !(Number(num) > 0)) return null;
+            const domainKind = kind === "shenminongjiale" ? "shenminongjiale" : "wuliang";
+            if (lib.shuoyeIf.hasNativeClash(player)) {
+                const domainId = lib.shuoyeIf.domainIdOf(domainKind);
+                // 刚好抵消（强度相等）时他们会走到引用未定义 node 的分支，ui.domain 为空就会抛错卡死，
+                // 先放个临时假节点顶住（详见 lib.shuoyeIf.yzsSafeNode）
+                lib.shuoyeIf.yzsSafeNode();
+                let result = null;
+                try {
+                    // 末尾的 true 是他们的 forced：他们的事件在「同一领域同一个人正在开着」时会
+                    // _status.event.next.remove(next) + resolve 直接从队列里抽走，这种被抽走的事件
+                    // forResult() 等不到（会卡住技能 content），传 forced 就能绕开那个分支。
+                    result = await player.yzs_ExpandDomain(domainId, lib.shuoyeIf.domainColorOf(domainKind), Number(num), true).forResult();
+                } catch (e) {
+                    result = null;
+                }
+                // 他们的事件成立时 result 为 {bool:true, domain: 胜者领域id, before}，否则 {bool:false}
+                // 我方赢下时 yzs_ExpandDomainEnd 已经把领域接到本包，这里直接读本包状态取回合数
+                const won = !!(result && result.bool && result.domain == domainId);
+                const count = won && lib.shuoyeIf.isDomain() && lib.shuoyeIf.domainOwner() == player ? lib.shuoyeIf.domainCount() : 0;
+                return { player: won ? player : null, count: count, kind: domainKind, native: true };
+            }
+            game.broadcastAll(function (target, value) {
+                if (!target.storage) target.storage = {};
+                target.storage.shuoye_hzyr_clash_num = value;
+            }, player, Number(num));
+            const participants = [{ player: player, num: Number(num), kind: domainKind }];
+            const others = await lib.shuoyeIf.askClash(player);
+            participants.push(...others);
+            game.broadcastAll(function (target) {
+                if (target.storage) delete target.storage.shuoye_hzyr_clash_num;
+            }, player);
+            const resolve = lib.shuoyeIf.resolveClash(participants);
+            if (resolve) resolve.native = false;
+            return resolve;
+        },
+        // 【一中杀】把领域开在他们的框架里：设 _status._yzsDomain*、建他们的背景层、挂他们的领域全局技。
+        // 生命周期由他们自己的全局规则技 _yzsDomainCount 管（phaseAfter 递减、减到 0 时调 node.destroy）。
+        openYzsDomain(player, domainId, count, color) {
+            if (!domainId) return false;
+            const num = Math.max(1, Number(count) || 1);
+            // 一中杀角色赢下对拼时，领域由我们的框架代为建立（走 openYzsDomain），
+            // 他们技能自己的 content / addExpandPlayer 不会执行，所以那句【领域展开】台词也不会响。
+            // 这里主动补一次他们的领域技台词：技能声明了 audio 就有声，没有就静默。
+            try {
+                game.trySkillAudio(domainId, player, true);
+            } catch (e) {}
+            // 他们的「领域展开」演出是写在自己技能 content 里的（视频 + BGM + 动画），
+            // 这条代为建立的路径不经过 content，所以必须自己补。
+            // 他们的背景视频命名有通用约定：extension/一中杀/image/background/<领域id>.mp4，
+            // 而且音频就在视频里（他们大多没写 audio 字段），所以视频一补声音就有了。
+            game.broadcastAll(function (domainName) {
+                try {
+                    if (typeof document === "undefined" || !document.body) return;
+                    if (!domainName) return;
+                    const video = document.createElement("video");
+                    video.src = lib.assetURL + "extension/一中杀/image/background/" + domainName + ".mp4";
+                    video.autoplay = true;
+                    video.loop = false;
+                    video.muted = false;
+                    video.preload = "auto";
+                    video.style.cssText = "position:fixed;left:0;top:0;width:100%;height:100%;object-fit:cover;pointer-events:none;z-index:60;opacity:0;transition:opacity .8s;";
+                    const clear = function () {
+                        try {
+                            video.remove();
+                        } catch (e) {}
+                    };
+                    video.addEventListener("ended", clear);
+                    video.addEventListener("error", clear);
+                    document.body.appendChild(video);
+                    setTimeout(function () {
+                        try {
+                            video.style.opacity = "1";
+                        } catch (e) {}
+                    }, 50);
+                    // 兜底：15 秒后无论是否 ended 都撤掉，不留残留节点
+                    setTimeout(clear, 15000);
+                } catch (e) {}
+            }, domainId);
+            game.broadcastAll(function (target, domain, turns, colorCode) {
+                try {
+                    _status._yzsDomain = domain;
+                    _status._yzsDomainPlayer = target;
+                    _status._yzsDomainCount = turns;
+                    const path = "extension/一中杀/image/background/" + domain + ".png";
+                    const node = ui.create.div(".background.upper.domain");
+                    try {
+                        if (typeof game.yzs_setBackgroundImage == "function") game.yzs_setBackgroundImage(node, path, true);
+                        else node.setBackgroundImage(lib.assetURL + path);
+                    } catch (e) {}
+                    node.style.backgroundSize = "cover";
+                    node.style.backgroundRepeat = "no-repeat";
+                    node.style.backgroundPosition = "center";
+                    node.style.zIndex = "-1";
+                    node.style.pointerEvents = "none";
+                    node.domain = domain;
+                    node.skill = domain + "_skill";
+                    node.player = target;
+                    node.destroy = function () {
+                        try {
+                            if (node.skill) game.removeGlobalSkill(node.skill);
+                            if (node.system) node.system.remove();
+                        } catch (e) {}
+                        node.classList.add("hidden");
+                        setTimeout(function () {
+                            try {
+                                node.remove();
+                            } catch (e) {}
+                        }, 3000);
+                        if (ui.domain === node) ui.domain = null;
+                    };
+                    if (ui.domain) {
+                        document.body.insertBefore(node, ui.domain);
+                        try {
+                            ui.domain.destroy();
+                        } catch (e) {}
+                    } else {
+                        node.classList.add("hidden");
+                        document.body.insertBefore(node, ui.window);
+                        try {
+                            ui.refresh(node);
+                        } catch (e) {}
+                        node.classList.remove("hidden");
+                    }
+                    ui.domain = node;
+                    try {
+                        const label = lib.translate[domain + "_skill"] || lib.translate[domain] || domain;
+                        node.system = ui.create.system(label, null, true, true);
+                        lib.setPopped(node.system, function () {
+                            const uiIntro = ui.create.dialog("hidden");
+                            uiIntro.addText("领域主人：" + get.translation(_status._yzsDomainPlayer));
+                            uiIntro.addText("剩余 " + (Number(_status._yzsDomainCount) || 0) + " 回合");
+                            return uiIntro;
+                        }, 200);
+                    } catch (e) {}
+                    // 领域全局技：各端都挂（他们的原版只在主机 add，这里顺手在三端一起挂上）
+                    try {
+                        game.addGlobalSkill(domain + "_skill");
+                    } catch (e) {}
+                } catch (e) {}
+            }, player, domainId, num, color || "fire");
+            game.log(player, "展开了领域：", get.translation(domainId), "（" + num + "回合）");
+            return true;
+        },
+        // 展开领域（保留旧接口）
+        expand(player, num) {
+            const result = lib.shuoyeIf.resolveClash([{ player: player, num: Number(num) || 0, kind: "wuliang" }]);
+            return result && result.player == player ? result.count : 0;
         },
         endDomain(silent) {
+            const kind = _status.shuoyeIfDomainType;
             game.broadcastAll(function () {
                 try {
                     const node = ui.shuoyeIfDomainNode;
@@ -1525,14 +2173,30 @@ if (!lib.shuoyeIf) {
                         if (owner.hasSkill("shuoye_if_wuliang_turn")) owner.removeSkill("shuoye_if_wuliang_turn");
                         if (owner.hasSkill("shuoye_if_wuliang_die")) owner.removeSkill("shuoye_if_wuliang_die");
                     }
+                    // 【神秘农家乐】的查看手牌入口
+                    if (ui.shuoyeHzyrHandBtn) {
+                        try {
+                            ui.shuoyeHzyrHandBtn.remove();
+                        } catch (e) {}
+                        ui.shuoyeHzyrHandBtn = null;
+                    }
+                    // 【神秘农家乐】的 BGM / 背景：一定要换回来，不留残留
+                    if (_status.shuoyeHzyrDomainBgm) {
+                        delete _status.shuoyeHzyrDomainBgm;
+                        try {
+                            if (String(_status.tempMusic || "").indexOf("shuoye_hzyr_lingyu") >= 0) delete _status.tempMusic;
+                            game.playBackgroundMusic();
+                        } catch (e) {}
+                    }
                 } catch (e) {}
                 delete _status.shuoyeIfDomainPlayer;
+                delete _status.shuoyeIfDomainType;
                 _status.shuoyeIfDomainCount = 0;
                 for (const player of game.players.concat(game.dead)) {
                     if (player && player.storage) delete player.storage.shuoye_if_domain_used;
                 }
             });
-            if (!silent) game.log("无量空处", "的领域消散了");
+            if (!silent) game.log(kind == "shenminongjiale" ? "神秘农家乐" : "无量空处", "的领域消散了");
         },
         // ---------------- 视频 / 背景 / BGM ----------------
         // 视频公共预处理（照【乙骨忧太】那套）：内联播放 + 透明 poster。
@@ -22929,16 +23593,29 @@ shuoye_if_wuliang: {
         audio: "ext:朔夜/audio/skill:2",
         logAudio: () => false,
         enable: "phaseUse",
+        // 限定技：每局一次。成功展开后本术式进入「术式熔断」，
+        // 只能靠反转术式一类效果恢复（mark:false → 不自带限定标记，状态统一看熔断标记）
+        limited: true,
+        mark: false,
+        // 不要播限定技那套全屏特写：领域展开已经有自己的 $fullscreenpop 演出，
+        // limited 默认会把 skillAnimation 置 true（finishSkill 的 ??=），这里显式关掉
+        skillAnimation: false,
         selectCard: [1, Infinity],
         filterCard: true,
         position: "h",
         allowChooseAll: true,
+        // 领域对拼：拥有领域技的角色在别人展开领域时可弃牌对拼（隐藏权限，不占技能栅）
+        group: ["shuoye_domain_duipin", "shuoye_domain_defend"],
         filter(event, player) {
             // 【阳间模式】iF五条悟的【无量空处】整技禁用：filter 恒 false，
             // 出牌阶段不会出现发动按钮（技能描述同步显示「该模式不可用」）
             if (lib.shuoyeIf.qumoshi()) return false;
-            // getStorage 默认返回 []（真值），这里必须直接读 storage
+            // 对拼没拼过 → 自己下个回合开始前不可发动（shuoye_domain_cd）
+            if (lib.shuoyeIf.domainLocked(player, "wuliang")) return false;
+            // 限定次数已消耗 / 处于术式熔断 → 不可发动
             if (player.storage.shuoye_if_wuliang_used) return false;
+            if (player.storage.shuoye_if_wuliang) return false;
+            if (lib.shuoyeIf.isRongduan(player, "shuoye_if_wuliang")) return false;
             if (lib.shuoyeIf.isDomain() && lib.shuoyeIf.domainOwner() == player) return false;
             return player.countCards("h") > 0;
         },
@@ -22946,19 +23623,29 @@ shuoye_if_wuliang: {
             // 所选手牌由引擎 useSkill 流程弃置，这里不再重复弃置
             const cards = (event.cards || []).slice();
             if (!cards.length) return;
-            lib.shuoyeIf.setFlag(player, "shuoye_if_wuliang_used", 1);
-            lib.shuoyeNilu.voice("shuoye_if_wuliang1.mp3", 0, 2, player);
-            const count = lib.shuoyeIf.expand(player, cards.length);
+            // 展开语音不在这个技能里播：只有真正建立领域时才播（见 lib.shuoyeIf.createDomain），
+            // 否则被对拼抵消时也会响
+            // 展开前先走领域对拼（其他领域角色可弃牌反压，强度高者展开）
+            const clash = await lib.shuoyeIf.expandWithClash(player, cards.length, "wuliang");
+            const count = clash && clash.player == player ? clash.count : 0;
             if (count > 0) {
+                // 只有真正开出领域才消耗限定次数并熔断；被对拼抵消不消耗，下回合可再开
+                lib.shuoyeIf.setFlag(player, "shuoye_if_wuliang_used", 1);
+                lib.shuoyeIf.burnDomain(player, "shuoye_if_wuliang");
                 game.log(player, "展开了领域：无量空处（" + count + "回合）");
-                player.$fullscreenpop("领域展开", "thunder");
-                setTimeout(() => {
-                    try {
-                        player.$fullscreenpop("无量空处", "thunder");
-                    } catch (e) {}
-                }, 1200);
+                // 走一中杀原生通道时，全屏字与领域演出由他们的流程播，这里不再重复
+                if (!clash.native) {
+                    player.$fullscreenpop("领域展开", "thunder");
+                    setTimeout(() => {
+                        try {
+                            player.$fullscreenpop("无量空处", "thunder");
+                        } catch (e) {}
+                    }, 1200);
+                }
             } else {
                 player.popup("抵消");
+                // 没拼过：限定次数不消耗，但到自己下个回合开始前不能再展开（与虎杖的神秘农家乐同规则）
+                lib.shuoyeIf.domainCool(player, "wuliang");
             }
         },
         ai: { order: 4.5, result: { player: 1 } },
@@ -22969,6 +23656,8 @@ shuoye_if_wuliang_domain: {
         charlotte: true,
         popup: false,
         silent: true,
+        // nopop：领域效果内部规则技，不上技能栏（领域效果看领域标记/系统栏，不需要占用技能栅）
+        nopop: true,
         forced: true,
         trigger: { global: ["useCardAfter", "respondAfter"] },
         filter(event, player) {
@@ -22997,6 +23686,8 @@ shuoye_if_wuliang_turn: {
         charlotte: true,
         popup: false,
         silent: true,
+        // nopop：领域生命周期内部规则技，不上技能栏（十周年UI 只靠 nopop 过滤技能栏）
+        nopop: true,
         forced: true,
         trigger: { global: "phaseAfter", player: "phaseAfter" },
         filter(event, player) {
@@ -23013,6 +23704,33 @@ shuoye_if_wuliang_turn: {
         },
     },
 //#noname-kit-end skill:shuoye_if_wuliang_turn
+//#noname-kit-begin skill:shuoye_shushi_rongduan
+shuoye_shushi_rongduan: {
+        charlotte: true,
+        popup: false,
+        silent: true,
+        nopop: true,
+        // 只当「状态标记」用：不挂在角色技能表上，由 lib.shuoyeIf.burnDomain / repairDomain
+        // 调 markSkill / unmarkSkill 显示与移除。
+        mark: true,
+        marktext: "熔断",
+        intro: {
+            // fixed：否则 checkMarks 会把「不属于角色技能表」的标记当成脏数据清掉
+            fixed: true,
+            content(storage, player) {
+                const list = Array.isArray(storage) ? storage : [];
+                if (!list.length) return "术式熔断";
+                const names = list.map(function (one) {
+                    return "【" + get.plainText(get.translation(one)) + "】";
+                });
+                return "术式熔断：" + names.join("、") + "<br>这些术式本局无法再次发动，需反转术式一类效果才能恢复。";
+            },
+            markcount() {
+                return 0;
+            },
+        },
+    },
+//#noname-kit-end skill:shuoye_shushi_rongduan
 //#noname-kit-begin skill:shuoye_if_fanzhuan
 shuoye_if_fanzhuan: {
         audio: "ext:朔夜/audio/skill:1",
@@ -23031,20 +23749,32 @@ shuoye_if_fanzhuan: {
             const first = get.suit(cards[0]);
             return cards.every((c) => get.suit(c) == first) ? first : null;
         },
-        // 可以弃置的牌：与【桃】花色不同；【桃】无花色时任意一张
+        // 可以弃置的牌：与【桃】花色相同；【桃】无花色时任意一张
         discardable(player, suit) {
             return player.getCards("he").filter((card) => {
                 if (!card) return false;
                 if (!suit) return true;
-                return get.suit(card) != suit;
+                return get.suit(card) == suit;
             });
         },
-        options(player) {
-            // 直接读 storage：getStorage 默认返回 []（真值）会把未发动的技能也列进来。
-            // 【六眼】按回合自然清除，不作为反转术式的重置目标。
+        // 可恢复的目标 = 专属的两项（苍/赫、无量空处）+ 通用的「因故失效」技能。
+        // 通用部分走 lib.shuoyeIf.restorableSkills：术式熔断 / 被临时封禁 / 被失效的技能，
+        // 不分武将（虎杖拿到这个技能时就是他的神秘农家乐等）。
+        targets(player) {
             const list = [];
-            if (player.storage.shuoye_if_canghe_used) list.push("苍/赫");
-            if (player.storage.shuoye_if_wuliang_used) list.push("无量空处");
+            // 直接读 storage：getStorage 默认返回 []（真值）会把未发动的技能也列进来。
+            // 【六眼】按回合自然清除，不作为恢复目标。
+            if (player.storage.shuoye_if_canghe_used) list.push({ label: "苍/赫", action: "canghe" });
+            if (player.storage.shuoye_if_wuliang_used || player.storage.shuoye_if_wuliang || lib.shuoyeIf.isRongduan(player, "shuoye_if_wuliang")) {
+                list.push({ label: "无量空处", action: "wuliang" });
+            }
+            for (const skill of lib.shuoyeIf.restorableSkills(player)) {
+                // 无量空处已经在上面用更完整的处理（旗标 + 熔断）接过了
+                if (skill == "shuoye_if_wuliang") continue;
+                const label = "【" + get.translation(skill) + "】";
+                if (list.some((item) => item.label == label)) continue;
+                list.push({ label: label, skill: skill });
+            }
             return list;
         },
         filter(event, player) {
@@ -23053,23 +23783,33 @@ shuoye_if_fanzhuan: {
         async content(event, trigger, player) {
             const info = lib.skill.shuoye_if_fanzhuan;
             const suit = info.taoSuit(trigger);
-            const resetSkills = info.options(player);
+            const targets = info.targets(player);
             const discardable = info.discardable(player, suit);
             const suitName = suit ? get.translation(suit) : "";
-            const resetText = "弃置一张" + (suit ? suitName + "以外花色的" : "") + "牌并重置一个技能";
+            const resetText = "弃置一张" + (suit ? suitName + "花色的" : "") + "牌并恢复一个技能";
             const zhang = function () {
                 try {
                     lib.shuoyeNilu.voice("shuoye_if_fanzhuan1.mp3", 0, 2, player);
                 } catch (e) {}
             };
-            // 没有可重置的技能或没有可弃的牌时只剩摸牌选项，不弹选择框
-            if (!resetSkills.length || !discardable.length) {
+            // 没有可恢复的技能或没有可弃的牌时只剩摸牌选项，不弹选择框
+            if (!targets.length || !discardable.length) {
                 zhang();
                 await player.draw(1);
                 game.log(player, "发动【反转术式】摸了一张牌");
                 return;
             }
-            const choice = await player.chooseControl(["摸一张牌", resetText]).set("prompt", "反转术式：选择一项").set("ai", () => 0).forResult();
+            // AI：有值得恢复的东西就优先恢复；偏好值挂到事件上，避免闭包被序列化下发
+            const prefer = targets.length > 0;
+            const choice = await player
+                .chooseControl(["摸一张牌", resetText])
+                .set("prompt", "反转术式：选择一项")
+                .set("shuoye_if_prefer_restore", prefer)
+                .set("ai", function () {
+                    const evt = typeof _status !== "undefined" && _status.event ? _status.event : null;
+                    return evt && evt.shuoye_if_prefer_restore ? 1 : 0;
+                })
+                .forResult();
             if (choice.index == 0) {
                 zhang();
                 await player.draw(1);
@@ -23077,27 +23817,40 @@ shuoye_if_fanzhuan: {
                 return;
             }
             // filterCard 会随事件下发到客机，不能引用外层 suit；挂到事件上用 this / _status.event 读
-            const cardResult = await player.chooseCard("he", 1, true, "反转术式：弃置一张" + (suit ? suitName + "以外花色的" : "") + "牌").set("shuoye_if_suit", suit).set("filterCard", function (card) {
-                let need = null;
-                try {
-                    need = this && this.shuoye_if_suit;
-                } catch (e) {}
-                if (!need && _status && _status.event && _status.event.shuoye_if_suit) need = _status.event.shuoye_if_suit;
-                if (!need) return true;
-                return get.suit(card) != need;
-            }).set("ai", (card) => 6 - get.value(card)).forResult();
+            const cardResult = await player
+                .chooseCard("he", 1, true, "反转术式：弃置一张" + (suit ? suitName + "花色的" : "") + "牌")
+                .set("shuoye_if_suit", suit)
+                .set("filterCard", function (card) {
+                    let need = null;
+                    try {
+                        need = this && this.shuoye_if_suit;
+                    } catch (e) {}
+                    if (!need && _status && _status.event && _status.event.shuoye_if_suit) need = _status.event.shuoye_if_suit;
+                    if (!need) return true;
+                    return get.suit(card) == need;
+                })
+                .set("ai", (card) => 6 - get.value(card))
+                .forResult();
             if (!cardResult.bool || !cardResult.cards || !cardResult.cards.length) return;
             zhang();
             await player.discard(cardResult.cards);
-            const controlResult = await player.chooseControl(resetSkills).set("prompt", "反转术式：选择要重置的技能").forResult();
-            const control = resetSkills[controlResult.index] || resetSkills[0];
-            if (!control) return;
-            if (control == "苍/赫") {
+            const labels = targets.map((item) => item.label);
+            const controlResult = await player.chooseControl(labels).set("prompt", "反转术式：选择要恢复的技能").forResult();
+            const target = targets[controlResult.index] || targets[0];
+            if (!target) return;
+            if (target.action == "canghe") {
                 lib.shuoyeIf.setFlag(player, "shuoye_if_canghe_used", 0);
-            } else if (control == "无量空处") {
+            } else if (target.action == "wuliang") {
                 lib.shuoyeIf.setFlag(player, "shuoye_if_wuliang_used", 0);
+                // 术式熔断中的无量空处：一并解除熔断并恢复限定次数。
+                // 否则会出现「次数回来了但技能仍不可发动」的半损状态。
+                if (lib.shuoyeIf.isRongduan(player, "shuoye_if_wuliang")) {
+                    lib.shuoyeIf.repairDomain(player, "shuoye_if_wuliang");
+                }
+            } else if (target.skill) {
+                lib.shuoyeIf.restoreOneSkill(player, target.skill);
             }
-            game.log(player, "发动【反转术式】弃置了", cardResult.cards, "并重置了【" + control + "】");
+            game.log(player, "发动【反转术式】弃置了", cardResult.cards, "并恢复了", target.label);
         },
     },
 //#noname-kit-end skill:shuoye_if_fanzhuan
@@ -23392,6 +24145,8 @@ shuoye_if_wuliang_die: {
         charlotte: true,
         popup: false,
         silent: true,
+        // nopop：领域生命周期内部规则技，不上技能栏
+        nopop: true,
         forced: true,
         trigger: { player: "dieAfter" },
         filter(event, player) {
@@ -33707,6 +34462,50 @@ shuoye_shanxian: {
         },
     },
 //#noname-kit-end skill:shuoye_ht_shizui
+//#noname-kit-begin skill:_shuoye_ht_yb_clean
+    // 【幻天将士】应变牌回收：带应变效果的牌用掉之后就不再是应变牌。
+    // 不清的话：时罪拿到 / 应变化过的牌用过、弃掉、洗回牌堆、再被别人摸到，
+    // 仍然挂着 yingbian_* 标记，会再次触发应变效果。
+    // 下划线开头 → 引擎 finishSkill 会自动挂成全局技，任何人的牌都受约束。
+    _shuoye_ht_yb_clean: {
+        charlotte: true,
+        popup: false,
+        silent: true,
+        nopop: true,
+        forced: true,
+        trigger: {
+            global: ["useCardAfter", "respondAfter", "cardsDiscardAfter", "discardAfter", "loseToDiscardpileAfter", "loseAfter", "loseAsyncAfter"],
+        },
+        filter(event, player, name) {
+            const z = lib.shuoyeHt;
+            if (!z || !z.hasYingbian) return false;
+            const cards = event.cards || [];
+            if (!cards.length) return false;
+            // 使用 / 打出：牌已经用完，标记立即作废
+            const used = name == "useCardAfter" || name == "respondAfter";
+            for (const card of cards) {
+                if (!z.hasYingbian(card)) continue;
+                if (used) return true;
+                // 其他时机只在牌确实落进弃牌堆时才清：
+                // get.position(card, true) 对处理区（ui.ordering）返回 "o"，
+                // 这样不会在「使用途中先移到处理区」那一步就把标记抹掉、导致本次应变不结算。
+                if (get.position(card, true) == "d") return true;
+            }
+            return false;
+        },
+        async content(event, trigger, player) {
+            const z = lib.shuoyeHt;
+            const used = trigger.name == "useCard" || trigger.name == "respond";
+            const cards = (trigger.cards || []).filter(function (card) {
+                if (!z.hasYingbian(card)) return false;
+                if (used) return true;
+                return get.position(card, true) == "d";
+            });
+            if (!cards.length) return;
+            z.clearYingbian(cards);
+        },
+    },
+//#noname-kit-end skill:_shuoye_ht_yb_clean
 //#noname-kit-begin skill:shuoye_ht_chaoshen
     //【超神】（幻）：入幻时或每轮开始时，随机展示X名武将（X=【源】数，不含自己），可本轮获得其中两个技能
     // 展示方式照 REACGN【若怜·灵感】：先摆出展示到的武将牌，再按武将分组列出可获得的技能。
@@ -33974,11 +34773,12 @@ shuoye_shanxian: {
             player: "useCard1",
         },
         filter(event, player) {
-            return !!(event.card && event.card.hasGaintag && event.card.hasGaintag("shuoye_ht_duwang"));
+            // 同样要兼容转化牌（VCard 不继承底牌的 gaintag）
+            return lib.shuoyeHasGaintag(event.card, "shuoye_ht_duwang");
         },
         content(event, trigger, player) {
-            if (!trigger.directHit) trigger.directHit = [];
-            trigger.directHit.addArray(game.players);
+            // 不可被响应：directHit（闪/杀/决斗）+ nowuxie（无懈）两条链路都要堵，否则锦囊仍会被无懈
+            lib.shuoyeNoRespond(trigger);
             game.log(trigger.card, "不可被响应");
         },
     },
@@ -34153,15 +34953,36 @@ shuoye_shanxian: {
             },
         },
         trigger: {
-            player: "phaseEnd",
+            player: ["phaseEnd", "useCard"],
         },
-        filter(event, player) {
-            return game.hasPlayer(function (p) {
-                return !!(p.storage && p.storage.shuoye_ht_noxx === player.playerid);
+        filter(event, player, name) {
+            if (name == "phaseEnd") {
+                return game.hasPlayer(function (p) {
+                    return !!(p.storage && p.storage.shuoye_ht_noxx === player.playerid);
+                });
+            }
+            // useCard：这张牌的目标里有没有被标记的角色
+            return (event.targets || []).some(function (target) {
+                return !!(target && target.storage && target.storage.shuoye_ht_noxx === player.playerid);
             });
         },
         async content(event, trigger, player) {
-            lib.shuoyeHt.noxTick(player);
+            if (trigger.name == "phaseEnd") {
+                lib.shuoyeHt.noxTick(player);
+                return;
+            }
+            // “无法响应你的牌”：除了来源侧的 norespond 技能标签（只对 chooseToRespond 链路生效），
+            // 闪/杀这类响应走的是 chooseToUse，只认目标事件上的 directHit / directHit2，
+            // 所以这里把限制落到 per-target 的 customArgs 上（只影响被标记的那几个目标）。
+            try {
+                if (!trigger.customArgs) trigger.customArgs = {};
+                for (const target of trigger.targets || []) {
+                    if (!target || !target.storage) continue;
+                    if (target.storage.shuoye_ht_noxx !== player.playerid) continue;
+                    if (!trigger.customArgs[target.playerid]) trigger.customArgs[target.playerid] = {};
+                    trigger.customArgs[target.playerid].directHit2 = true;
+                }
+            } catch (e) {}
         },
     },
 //#noname-kit-end skill:shuoye_ht_noresp
@@ -34533,6 +35354,910 @@ shuoye_shanxian: {
         },
     },
 //#noname-kit-end skill:shuoye_kuangsha
+//#noname-kit-begin skill:shuoye_hzyr_rongqi
+shuoye_hzyr_rongqi: {
+        // 台词进面板用：容器是 silent 技能，不会自动播，
+        // 所以这里只作为【宿傩】三句台词的显示来源（实际播放由契阔/附魔牌规则手动触发）
+        audio: "ext:朔夜/audio/skill:3",
+        forced: true,
+        silent: true,
+        popup: false,
+        // 附魔牌本身的规则不挂在【容器】上：容器离场（如契阔目标阵亡后失去容器）后，
+        // 宿傩容器手里的 20 张附魔牌仍应受规则约束，所以规则改成独立全局技（见 ensureGlobal）。
+        init(player, skill) {
+            try {
+                lib.shuoyeHzyr.setActive(true);
+                lib.shuoyeHzyr.ensureGlobal();
+            } catch (e) {}
+        },
+        onremove(player, skill) {
+            try {
+                lib.shuoyeHzyr.clearAll();
+            } catch (e) {}
+        },
+        trigger: { player: "drawBegin", source: "damageAfter" },
+        filter(event, player, name) {
+            if (name == "drawBegin") {
+                // 额外摸的那一张不再触发，避免递归
+                if (player.storage.shuoye_hzyr_extra_draw) return false;
+                return Number(event.num) > 0;
+            }
+            if (!event.player || event.player == player) return false;
+            if (!event.player.isAlive || !event.player.isAlive()) return false;
+            if (!event.card) return false;
+            return !lib.shuoyeHzyr.cardIsFumo(event.card);
+        },
+        async content(event, trigger, player) {
+            // 摸牌：额外摸一张附魔牌（trigger 是 draw 事件）
+            if (trigger.name == "draw") {
+                const before = player.getCards("h").slice();
+                game.broadcastAll(function (target) {
+                    if (!target.storage) target.storage = {};
+                    target.storage.shuoye_hzyr_extra_draw = true;
+                }, player);
+                try {
+                    const drawEvent = lib.shuoyeHzyr.drawFumo(player, 1);
+                    if (drawEvent) await drawEvent;
+                } finally {
+                    game.broadcastAll(function (target) {
+                        if (target.storage) delete target.storage.shuoye_hzyr_extra_draw;
+                    }, player);
+                }
+                // 双保险：draw 的 gaintag 参数照常生效，这里再把新摸到的牌补打一次标记
+                const got = player.getCards("h").filter(function (card) {
+                    return !before.includes(card);
+                });
+                if (got.length) lib.shuoyeHzyr.markFumo(got);
+                return;
+            }
+            // 非附魔牌造成伤害：受伤角色手牌上限-1（本局永叠）
+            lib.shuoyeHzyr.addMaxHandcardPenalty(trigger.player, 1);
+            game.log(player, "使用的非附魔牌对", trigger.player, "造成伤害，令其手牌上限-1");
+        },
+    },
+//#noname-kit-end skill:shuoye_hzyr_rongqi
+//#noname-kit-begin skill:shuoye_hzyr_fumo_rule
+shuoye_hzyr_fumo_rule: {
+        charlotte: true,
+        popup: false,
+        silent: true,
+        nopop: true,
+        forced: true,
+        // 附魔牌的规则技：由 lib.shuoyeHzyr.ensureGlobal() 注册成全局技，
+        // 因此不依赖【容器】是否在场，任何角色手上的附魔牌都受约束。
+        // 触发角色按「谁在做这件事」限定（player = 使用者/濒死者，source = 伤害来源），
+        // 保证同一个事件只结算一次，不会因为全局技对每个角色各触发一次而叠成 +N。
+        trigger: {
+            player: ["useCard1", "dying"],
+            source: ["damageBegin1"],
+        },
+        filter(event, player, name) {
+            const z = lib.shuoyeHzyr;
+            if (!z) return false;
+            if (name == "useCard1") return z.cardIsFumo(event.card);
+            if (name == "damageBegin1") return z.cardIsFumo(event.card) && Number(event.num) > 0;
+            if (name == "dying") return !!z.dyingFumoUser(event);
+            return false;
+        },
+        async content(event, trigger, player) {
+            const z = lib.shuoyeHzyr;
+            const name = trigger.name;
+            // 使用附魔牌：记账（每回合一张）+ 不计次数 + 不可被响应
+            if (name == "useCard") {
+                z.markUsed(player);
+                if (trigger.addCount !== false) {
+                    trigger.addCount = false;
+                    try {
+                        const stat = player.getStat("card");
+                        const cardName = get.name(trigger.card);
+                        if (stat && typeof stat[cardName] == "number") stat[cardName]--;
+                    } catch (e) {}
+                }
+                z.noRespond(trigger);
+                game.log(player, "使用的附魔牌不可被响应，且不计入使用次数");
+                // 宿傩语音：被【契阔】变成宿傩的人 → 宿傩2（太美妙了……可以大开杀戒了）；
+                // 其他所有人（含虎杖本人）→ 宿傩1（纯笑声）。只在「使用」时播，打出/响应不播。
+                // 两条传不同的 keyOverride：默认 key 会把末尾数字剥掉，不分开就会被 2 秒去重互相挤掉。
+                if (player.storage && player.storage.shuoye_hzyr_sukuna_body) {
+                    lib.shuoyeNilu.voice("shuoye_hzyr_rongqi2.mp3", 0, 2, null, "shuoye_hzyr_rongqi2");
+                } else {
+                    lib.shuoyeNilu.voice("shuoye_hzyr_rongqi1.mp3", 0, 2, null, "shuoye_hzyr_rongqi1");
+                }
+                return;
+            }
+            // 附魔牌造成的伤害+1
+            if (name == "damage") {
+                trigger.num = (Number(trigger.num) || 0) + 1;
+                game.log(trigger.source || player, "的附魔牌令此伤害+1");
+                return;
+            }
+            // 令角色进入濒死：使用者本局游戏不可再使用同名牌
+            if (name == "dying") {
+                const info = z.dyingFumoUser(trigger);
+                if (info && info.user) z.addBanned(info.user, info.cardName);
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_hzyr_fumo_rule
+//#noname-kit-begin skill:shuoye_hzyr_shouxian_dn
+shuoye_hzyr_shouxian_dn: {
+        charlotte: true,
+        popup: false,
+        silent: true,
+        nopop: true,
+        mark: true,
+        marktext: "限",
+        intro: {
+            content: "手牌上限-X（X为因此减少的手牌上限，本局累计）",
+            markcount(storage, player) {
+                return Number(player.storage.shuoye_hzyr_maxhp_end) || 0;
+            },
+        },
+        mod: {
+            maxHandcard(player, num) {
+                return num - (Number(player.storage.shuoye_hzyr_maxhp_end) || 0);
+            },
+        },
+    },
+//#noname-kit-end skill:shuoye_hzyr_shouxian_dn
+//#noname-kit-begin skill:shuoye_hzyr_qikuo
+shuoye_hzyr_qikuo: {
+        // 不写 audio：第三句「月光…」要 2 倍音量 + 配合 3 秒气泡，必须手动播；
+        // 写了 audio 引擎会在发动时再自动播一遍（主动技无法用 logAudio 拦掉，getAudioInfo 只在带 args 时读它），
+        // 会双重叠音。台词显示改由【容器】的 audio:3 提供。
+        // 【契阔】后续给的衍生技：千幻聆音按 derivation 枚举技能的台词，列在这里它们的台词才会在虎杖页出现
+        derivation: ["shuoye_hzyr_heishan", "shuoye_hzyr_shenminongjiale", "shuoye_hzyr_sihaijiexiongdi", "shuoye_if_fanzhuan", "shuoye_hzyr_zhanji"],
+        enable: "phaseUse",
+        limited: true,
+        skillAnimation: true,
+        animationColor: "fire",
+        filter(event, player) {
+            if (player.storage.shuoye_hzyr_qikuo_done) return false;
+            return game.hasPlayer((target) => target.isAlive());
+        },
+        selectTarget: 1,
+        filterTarget(card, player, target) {
+            return target.isAlive();
+        },
+        async content(event, trigger, player) {
+            const target = event.target || (event.targets && event.targets[0]);
+            if (!target) return;
+            // 【阳间模式】只给 10 张（平时 20 张）。判定读房主 broadcastAll 同步的 _status.shuoyeQumoshi，
+            // 与技能描述（dynamicTranslate 里的替换）用同一个值，联机三端一致。
+            const cardNum = lib.shuoyeIf.qumoshi() ? 10 : 20;
+            player.awakenSkill("shuoye_hzyr_qikuo");
+            // 同时给目标一个「已被变成宿傩」的持久身份标记：
+            // 不能靠 shuoye_hzyr_qikuo_lock 判（那张牌一离手技能就会被移除），也不能靠立绘（只是外观）。
+            // 回调里只用参数，无闭包变量，可安全下发到客机。
+            game.broadcastAll(function (src, tgt) {
+                if (!src.storage) src.storage = {};
+                src.storage.shuoye_hzyr_qikuo_done = true;
+                src.storage.shuoye_hzyr_qikuo_target = tgt.playerid;
+                if (!tgt.storage) tgt.storage = {};
+                tgt.storage.shuoye_hzyr_sukuna_body = true;
+            }, player, target);
+            game.log(player, "发动了", "#g【契阔】", "，令", target, "的手牌替换为随机" + cardNum + "张附魔牌");
+            // 1. 弃置其全部手牌
+            const hs = target.getCards("h");
+            if (hs.length) await target.discard(hs);
+            // 2. 随机摸 cardNum 张附魔牌，并打上「契阔」标记（这些牌离手前其不可获得牌）
+            lib.shuoyeHzyr.setActive(true);
+            const drawEvent = lib.shuoyeHzyr.drawFumo(target, cardNum);
+            if (drawEvent) await drawEvent;
+            const got = target.getCards("h");
+            // 双保险：附魔标记（eternal_ 常驻，见 lib.shuoyeHzyr.TAG）+ 契阔标记都补打一次
+            try {
+                lib.shuoyeHzyr.markFumo(got);
+                target.addGaintag(got, "shuoye_hzyr_qikuo_tag");
+            } catch (e) {}
+            lib.shuoyeHzyr.ensureGlobal();
+            try {
+                if (!target.hasSkill("shuoye_hzyr_qikuo_lock")) target.addSkill("shuoye_hzyr_qikuo_lock");
+            } catch (e) {}
+            // 2.5 其立绘当场换成宿傩（契阔结算时就变，不等死亡）
+            lib.shuoyeHzyr.swapPortrait(target);
+            game.log(target, "成为了宿傩的容器（立绘已替换）");
+            // 【宿傩】第三句：gain 即倍率（voice 内部走 AudioContext 的 GainNode，绕开 volume 上限 1）。
+            // 注意：包内其它所有台词统一用的是 2（= 标准音量），所以这里必须大于 2 才听得出来；
+            // 3 = 比其它台词响 50%；若要字面上的“两倍于其它台词”就填 4，
+            // 但源文件峰值约 -3.5dBTP，×4 会到 +8.5dB 而削波破音，不建议超过 3.5。
+            lib.shuoyeNilu.voice("shuoye_hzyr_rongqi3.mp3", 0, 3);
+            try {
+                lib.shuoyeIf.bubble(target, "月光果然应该亲身感受最带劲啊", 3000);
+            } catch (e) {}
+            // 3. 你获得三个衍生技
+            for (const skill of ["shuoye_hzyr_heishan", "shuoye_hzyr_shenminongjiale", "shuoye_hzyr_sihaijiexiongdi"]) {
+                try {
+                    if (!player.hasSkill(skill)) player.addSkill(skill);
+                } catch (e) {}
+            }
+            // 4. 盯住其死亡
+            try {
+                if (!player.hasSkill("shuoye_hzyr_qikuo_die")) player.addSkill("shuoye_hzyr_qikuo_die");
+            } catch (e) {}
+        },
+        ai: { order: 6, result: { player: 1 } },
+    },
+//#noname-kit-end skill:shuoye_hzyr_qikuo
+//#noname-kit-begin skill:shuoye_hzyr_qikuo_lock
+shuoye_hzyr_qikuo_lock: {
+        charlotte: true,
+        popup: false,
+        silent: true,
+        nopop: true,
+        forced: true,
+        trigger: { player: ["drawBegin", "gainBegin"], global: "loseAfter" },
+        filter(event, player, name) {
+            const hold =
+                player.countCards("h", function (card) {
+                    return card.hasGaintag("shuoye_hzyr_qikuo_tag");
+                }) > 0;
+            if (name == "loseAfter") return !hold;
+            return hold;
+        },
+        async content(event, trigger, player) {
+            const name = trigger.name;
+            if (name == "draw") {
+                trigger.num = 0;
+                game.log(player, "因", "#g【契阔】", "，不可获得牌");
+                return;
+            }
+            if (name == "gain") {
+                trigger.finish();
+                game.log(player, "因", "#g【契阔】", "，不可获得牌");
+                return;
+            }
+            try {
+                player.removeSkill("shuoye_hzyr_qikuo_lock");
+            } catch (e) {}
+            game.log(player, "失去了所有【契阔】附魔牌，不再受限");
+        },
+    },
+//#noname-kit-end skill:shuoye_hzyr_qikuo_lock
+//#noname-kit-begin skill:shuoye_hzyr_qikuo_die
+shuoye_hzyr_qikuo_die: {
+        charlotte: true,
+        popup: false,
+        silent: true,
+        // nopop：纯内部规则技，不上技能栏（十周年UI 用 player.getSkills("invisible") + nopop 过滤技能栏，
+        // 漏写就会把它当成一个普通技能列出来、并直接显示内部 id）
+        nopop: true,
+        forced: true,
+        trigger: { global: "dieAfter" },
+        filter(event, player) {
+            const pid = player.storage.shuoye_hzyr_qikuo_target;
+            return !!(pid && event.player && event.player.playerid == pid);
+        },
+        async content(event, trigger, player) {
+            const target = trigger.player;
+            game.broadcastAll(function (src) {
+                if (src.storage) delete src.storage.shuoye_hzyr_qikuo_target;
+            }, player);
+            try {
+                player.removeSkill("shuoye_hzyr_qikuo_die");
+            } catch (e) {}
+            // 回满体力
+            if (player.isAlive()) await player.recoverTo(player.maxHp);
+            // 失去【容器】，获得【斩击】
+            try {
+                if (player.hasSkill("shuoye_hzyr_rongqi")) player.removeSkill("shuoye_hzyr_rongqi");
+            } catch (e) {}
+            // 获得【反转术式】与【斩击】（顺序按描述：先反转术式，后斩击）
+            try {
+                // 复用【五条悟】的反转术式（同一个技能 id，恢复目标由它自己按持有者算）
+                if (player.isAlive() && !player.hasSkill("shuoye_if_fanzhuan")) player.addSkill("shuoye_if_fanzhuan");
+            } catch (e) {}
+            try {
+                if (player.isAlive() && !player.hasSkill("shuoye_hzyr_zhanji")) player.addSkill("shuoye_hzyr_zhanji");
+            } catch (e) {}
+            // 获得【斩击】之后，自己的立绘换成 68
+            try {
+                if (player.isAlive()) lib.shuoyeHzyr.swapPortrait(player, "ext:朔夜/image/shuoye_hzyr_68.png", "shuoye_hzyr_68");
+            } catch (e) {}
+            // 目标的立绘兜底（【契阔】结算时已换成宿傩；已换过则 changeSkin 自身会跳过，不会重复变化）
+            lib.shuoyeHzyr.swapPortrait(target);
+            game.log(player, "因", "#g【契阔】", "回复至体力上限，失去", "#g【容器】", "并获得", "#g【反转术式】", "#g【斩击】");
+        },
+    },
+//#noname-kit-end skill:shuoye_hzyr_qikuo_die
+//#noname-kit-begin skill:shuoye_hzyr_heishan
+shuoye_hzyr_heishan: {
+        // 台词进面板用；转化技的 logSkill 带 args（content.js:9154），所以 logAudio 能生效，
+        // 梯掉引擎在“发动时”的自动播，实际改在“真的触发黑闪加伤”那一刻手动播
+        audio: "ext:朔夜/audio/skill:1",
+        logAudio: () => false,
+        enable: ["chooseToUse", "chooseToRespond"],
+        filterCard: () => true,
+        position: "h",
+        selectCard: [1, Infinity],
+        viewAs: { name: "sha" },
+        prompt: "将任意张手牌当一张【杀】使用或打出",
+        group: ["shuoye_hzyr_heishan_fx"],
+        filter(event, player) {
+            return player.countCards("h") > 0;
+        },
+        check(card) {
+            return 6 - get.value(card);
+        },
+        ai: {
+            order: 5,
+            result: {
+                target(player, target) {
+                    return get.effect(target, { name: "sha" }, player, player);
+                },
+            },
+            respondSha: true,
+        },
+    },
+//#noname-kit-end skill:shuoye_hzyr_heishan
+//#noname-kit-begin skill:shuoye_hzyr_heishan_fx
+shuoye_hzyr_heishan_fx: {
+        charlotte: true,
+        popup: false,
+        silent: true,
+        nopop: true,
+        forced: true,
+        trigger: { player: ["useCard", "useCardAfter", "respond", "respondAfter"], source: "damageBegin4" },
+        filter(event, player, name) {
+            // 命中：【杀】是黑闪变来的（useCard 时给那张虚拟牌打了标记，damage 拿到的是同一个对象）
+            if (name == "damageBegin4") {
+                return Number(event.num) > 0 && !!(event.card && event.card.shuoye_hzyr_heishan_hit);
+            }
+            // 只看“这张牌是不是黑闪变来的”；具体两个条件在 content 里按当时的牌/目标算
+            return event.skill == "shuoye_hzyr_heishan";
+        },
+        async content(event, trigger, player) {
+            // 判别时机必须用 skill 事件自己的 triggername（= filter 的第 3 个参数）：
+            // useCard 与 useCardAfter 的 _trigger 是同一个 useCard 事件（trigger.name 都是 "useCard"），
+            // respond/respondAfter 同理。用 trigger.name 的话 useCardAfter 会重新落进 useCard 分支
+            // 提前 return，「结算后摸一张牌」永远走不到。
+            const name = event.triggername;
+            // 命中：播放与一中杀【迳庭拳】同款的黑闪特效（打在受伤角色身上）
+            if (name == "damageBegin4") {
+                // 只有真正触发【黑闪】加伤（转化牌数 = 目标手牌花色数）才播特效 + 语音；
+                // 普通命中（只满足“不计次数”或不满足任何条件）不播
+                if (!trigger.card || !trigger.card.shuoye_hzyr_heishan_dmg) return;
+                lib.shuoyeHzyr.heishanHit(trigger.player);
+                lib.shuoyeNilu.voice("shuoye_hzyr_heishan1.mp3", 0, 2);
+                return;
+            }
+            // 使用：伤害+1 / 不计次数 两个条件分开算
+            if (name == "useCard") {
+                const cards = trigger.cards || [];
+                const targets = trigger.targets || [];
+                let bonus = false;
+                let nocount = false;
+                if (cards.length && targets.length) {
+                    bonus = true;
+                    nocount = true;
+                    for (const target of targets) {
+                        const suits = lib.shuoyeHzyr.handSuits(target);
+                        // 条件一：本次转化的牌数 = 目标手牌花色种类数
+                        if (cards.length != suits.length) bonus = false;
+                        // 条件二：本次转化的牌花色均包含在目标手牌花色里
+                        if (!cards.every((card) => suits.includes(get.suit(card)))) nocount = false;
+                    }
+                }
+                trigger.shuoye_hzyr_heishan_used = true;
+                // 给这张牌打标记：damage 事件里的 event.card 就是同一个虚拟牌对象，
+                // 命中时据此认出“这是黑闪的【杀】”（虚拟牌不继承实体牌的 gaintag，只能自己打标）
+                try {
+                    if (trigger.card) trigger.card.shuoye_hzyr_heishan_hit = true;
+                } catch (e) {}
+                if (bonus) {
+                    trigger.shuoye_hzyr_heishan_dmg = true;
+                    // 同时给牌打标：damage 事件拿到的是同一张虚拟牌，
+                    // 命中时据此判定“本次是真黑闪”才播特效/语音
+                    try {
+                        if (trigger.card) trigger.card.shuoye_hzyr_heishan_dmg = true;
+                    } catch (e) {}
+                    trigger.baseDamage = (Number(trigger.baseDamage) || 1) + 1;
+                    game.log(player, "发动", "#g【黑闪】", "：转化牌数与目标手牌花色数相同，伤害+1");
+                }
+                if (nocount) {
+                    // 引擎在触发 useCard 之前已经把次数记上了，这里退回去
+                    if (trigger.addCount !== false) {
+                        trigger.addCount = false;
+                        const stat = player.getStat("card");
+                        const cardName = trigger.card && trigger.card.name;
+                        if (cardName && typeof stat[cardName] === "number") stat[cardName]--;
+                    }
+                    game.log(player, "发动", "#g【黑闪】", "：转化牌花色均在目标手牌花色中，不计入使用次数");
+                }
+                return;
+            }
+            // 打出：无目标，不判上面两个条件，只做标记
+            if (name == "respond") {
+                trigger.shuoye_hzyr_heishan_used = true;
+                return;
+            }
+            // 结算后摸一张牌（useCardAfter / respondAfter 都算）
+            if (!trigger.shuoye_hzyr_heishan_used) return;
+            await player.draw(1);
+            game.log(player, "因", "#g【黑闪】", "结算后摸一张牌");
+        },
+    },
+//#noname-kit-end skill:shuoye_hzyr_heishan_fx
+//#noname-kit-begin skill:shuoye_hzyr_shenminongjiale
+shuoye_hzyr_shenminongjiale: {
+        enable: "phaseUse",
+        // 限定技：每局一次（原来 usable:1 是每回合一次）。成功展开后本术式进入「术式熔断」。
+        limited: true,
+        mark: false,
+        // 同理：领域技的演出由 $fullscreenpop 负责，不播限定技全屏特效
+        skillAnimation: false,
+        filterCard: true,
+        position: "h",
+        selectCard: [1, Infinity],
+        allowChooseAll: true,
+        // 领域对拼：自带隐藏权限（不占技能栅）
+        group: ["shuoye_hzyr_domain_fx", "shuoye_hzyr_domain_pay", "shuoye_domain_duipin", "shuoye_domain_defend"],
+        filter(event, player) {
+            // 对拼没拼过 → 从失败那刻起直到自己下个回合开始前不可发动（shuoye_domain_cd）
+            if (lib.shuoyeIf.domainLocked(player, "shenminongjiale")) return false;
+            if (player.countCards("h") <= 0) return false;
+            // 术式熔断中 → 不可发动（只封这一个 id，不连坐 group 里的领域效果）
+            if (lib.shuoyeIf.isRongduan(player, "shuoye_hzyr_shenminongjiale")) return false;
+            if (lib.shuoyeIf.isDomain() && lib.shuoyeIf.domainOwner() == player) return false;
+            return true;
+        },
+        async content(event, trigger, player) {
+            const cards = (event.cards || []).slice();
+            if (!cards.length) return;
+            // 装了 一中杀：对拼走他们的 yzs_ExpandDomain，领域展开的全屏字/演出由他们的流程统一播，这里不再重复播
+            const native = lib.shuoyeIf.hasNativeClash(player);
+            if (!native) {
+                try {
+                    player.$fullscreenpop("领域展开", "fire");
+                } catch (e) {}
+            }
+            // 展开前先走领域对拼（其他领域角色可弃牌反压，强度高者展开）
+            const clash = await lib.shuoyeIf.expandWithClash(player, cards.length, "shenminongjiale");
+            const count = clash && clash.player == player ? clash.count : 0;
+            if (count > 0) {
+                // 只有真正开出领域才消耗限定次数并熔断；被对拼抵消不消耗
+                lib.shuoyeIf.burnDomain(player, "shuoye_hzyr_shenminongjiale");
+                game.log(player, "展开了领域：", "#g神秘农家乐", "（" + count + "回合）");
+                if (!native) {
+                    setTimeout(function () {
+                        try {
+                            player.$fullscreenpop("神秘农家乐", "fire");
+                        } catch (e) {}
+                    }, 1200);
+                }
+            } else {
+                player.popup("抵消");
+                // 没拼过：限定次数不消耗，但到虎杖下个回合开始前不能再展开（幂等，与对拼结算里的那一次不重复）
+                lib.shuoyeIf.domainCool(player, "shenminongjiale");
+            }
+        },
+        ai: { order: 4.5, result: { player: 1 } },
+    },
+//#noname-kit-end skill:shuoye_hzyr_shenminongjiale
+//#noname-kit-begin skill:shuoye_hzyr_domain_fx
+shuoye_hzyr_domain_fx: {
+        charlotte: true,
+        popup: false,
+        silent: true,
+        nopop: true,
+        forced: true,
+        // 领域期间：所有角色手牌对你可见（引擎层按“已知”处理）
+        ai: {
+            viewHandcard: true,
+            skillTagFilter(player, tag, arg) {
+                if (!arg || !player) return false;
+                if (!lib.shuoyeIf.isDomain() || lib.shuoyeIf.domainOwner() != player) return false;
+                return _status.shuoyeIfDomainType == "shenminongjiale";
+            },
+        },
+        trigger: { player: "useCardToPlayered" },
+        filter(event, player) {
+            if (!lib.shuoyeIf.isDomain() || lib.shuoyeIf.domainOwner() != player) return false;
+            if (_status.shuoyeIfDomainType != "shenminongjiale") return false;
+            const target = event.target;
+            if (!target || target == player) return false;
+            return target.countCards("h") > 0;
+        },
+        async content(event, trigger, player) {
+            const target = trigger.target;
+            if (!target || !target.isAlive()) return;
+            const cards = target.getCards("h");
+            const suits = [];
+            for (const card of cards) {
+                const suit = get.suit(card);
+                if (suit && suit != "none" && !suits.includes(suit)) suits.push(suit);
+            }
+            if (!suits.length) return;
+            // “可获取”：无论几种花色都弹一次选择，取消就是不发动。
+            // 注意：chooseControl 不会自动补「取消」，必须把 "cancel2" 显式放进 controls；
+            // 否则下面的 cancel2 判断永远不成立，玩家会被迫获得。
+            const options = suits.map((one) => get.translation(one));
+            const result = await player
+                .chooseControl(options.concat(["cancel2"]))
+                .set("prompt", "神秘农家乐：获得" + get.translation(target) + "一种花色的所有牌")
+                .set("ai", function () {
+                    return 0;
+                })
+                .forResult();
+            if (!result || !result.control || result.control == "cancel2") return;
+            const index = options.indexOf(result.control);
+            if (index < 0) return;
+            const suit = suits[index];
+            const gain = cards.filter((card) => get.suit(card) == suit);
+            if (!gain.length) return;
+            const num = gain.length;
+            await player.gain(gain, target, "giveAuto");
+            game.log(player, "因", "#g神秘农家乐", "获得了", target, "的" + get.translation(suit) + "牌" + get.cnNumber(num) + "张");
+            // 结算后若其未死亡，你交给其等量张牌（挂到本次的 useCard 事件上，useCardAfter 时结算）
+            const parent = (trigger.getParent && trigger.getParent("useCard")) || null;
+            if (parent) {
+                if (!Array.isArray(parent.shuoye_hzyr_domain_pay)) parent.shuoye_hzyr_domain_pay = [];
+                parent.shuoye_hzyr_domain_pay.push({ pid: target.playerid, num: num });
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_hzyr_domain_fx
+//#noname-kit-begin skill:shuoye_hzyr_domain_pay
+shuoye_hzyr_domain_pay: {
+        charlotte: true,
+        popup: false,
+        silent: true,
+        nopop: true,
+        forced: true,
+        trigger: { player: "useCardAfter" },
+        filter(event, player) {
+            return Array.isArray(event.shuoye_hzyr_domain_pay) && event.shuoye_hzyr_domain_pay.length > 0;
+        },
+        async content(event, trigger, player) {
+            const list = trigger.shuoye_hzyr_domain_pay || [];
+            trigger.shuoye_hzyr_domain_pay = [];
+            for (const item of list) {
+                const target = (game.players || []).concat(game.dead || []).find((one) => one && one.playerid == item.pid);
+                if (!target || !target.isAlive()) continue;
+                const num = Math.min(Number(item.num) || 0, player.countCards("he"));
+                if (num <= 0) continue;
+                const result = await player
+                    .chooseCard("he", [num, num], true, "神秘农家乐：交给" + get.translation(target) + get.cnNumber(num) + "张牌")
+                    .set("ai", function (card) {
+                        return 6 - get.value(card);
+                    })
+                    .forResult();
+                if (result.bool && result.cards && result.cards.length) {
+                    await player.give(result.cards, target);
+                    game.log(player, "因", "#g神秘农家乐", "交给", target, result.cards);
+                }
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_hzyr_domain_pay
+//#noname-kit-begin skill:shuoye_hzyr_sihaijiexiongdi
+shuoye_hzyr_sihaijiexiongdi: {
+        // 台词进面板用；触发技的 logAudio 会在 logSkill 带 args 时生效 → 梯掉自动播，
+        // 实际在「虎杖本人重铸加伤」那一刻手动播
+        audio: "ext:朔夜/audio/skill:1",
+        logAudio: () => false,
+        // 每名角色每轮限一次：受到/造成牌伤害时，其可重铸一张同名牌令此伤害-1/+1
+        trigger: { global: "damageBegin3" },
+        forced: true,
+        filter(event, player) {
+            return lib.shuoyeHzyr.sihaiCandidates(event).length > 0;
+        },
+        async content(event, trigger, player) {
+            const cardName = get.name(trigger.card);
+            for (const who of lib.shuoyeHzyr.sihaiCandidates(trigger)) {
+                // 前一位可能已经改过伤害或改过状态，重新校验一次
+                if (!lib.shuoyeHzyr.sihaiCandidates(trigger).includes(who)) continue;
+                const isTarget = trigger.player == who;
+                const benefit = isTarget
+                    ? get.attitude(who, trigger.source) < 0
+                    : get.attitude(who, trigger.player) < 0;
+                const result = await who
+                    .chooseCard("he", [1, 1], `四海皆兄弟：重铸一张【${get.translation(cardName)}】，令此伤害${isTarget ? "-1" : "+1"}`)
+                    .set("shuoye_hzyr_cardname", cardName)
+                    .set("shuoye_hzyr_benefit", !!benefit)
+                    .set("filterCard", function (card) {
+                        const evt = typeof _status !== "undefined" && _status.event ? _status.event : null;
+                        const need = evt && evt.shuoye_hzyr_cardname;
+                        return !need || get.name(card) == need;
+                    })
+                    .set("ai", function (card) {
+                        const evt = typeof _status !== "undefined" && _status.event ? _status.event : null;
+                        if (!evt || !evt.shuoye_hzyr_benefit) return 0;
+                        return 6 - get.value(card);
+                    })
+                    .forResult();
+                if (!result.bool || !result.cards || !result.cards.length) continue;
+                lib.shuoyeHzyr.markSihaiUsed(who);
+                await who.recast(result.cards);
+                // 伤害-1：减到 0 就直接防止本次伤害（cancel 会同时抬掉后续触发，不会留半截伤害）
+                const left = Math.max(0, (Number(trigger.num) || 0) + (isTarget ? -1 : 1));
+                trigger.num = left;
+                game.log(who, "发动", "#g四海皆兄弟", "：重铸", result.cards, "令此伤害" + (isTarget ? "-1" : "+1"));
+                // 加伤语音：只有虎杖本人重铸并令伤害+1 时播（受伤方重铸减伤、其他人重铸都不播）
+                if (!isTarget && who === player) lib.shuoyeNilu.voice("shuoye_hzyr_sihaijiexiongdi1.mp3", 0, 2);
+                if (left <= 0) {
+                    game.log(who, "重铸的牌令此伤害减为0，本次伤害被防止");
+                    trigger.cancel();
+                    return;
+                }
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_hzyr_sihaijiexiongdi
+//#noname-kit-begin skill:shuoye_hzyr_zhanji
+shuoye_hzyr_zhanji: {
+        // 台词进面板用（主动技：发动时由引擎自动播）
+        audio: "ext:朔夜/audio/skill:1",
+        enable: "phaseUse",
+        position: "he",
+        selectCard: [2, Infinity],
+        selectTarget: 0,
+        filterCard(card, player) {
+            // 必须凑得成「至少两张同名牌」
+            if (!ui.selected.cards.length) {
+                return player.getCards("he").some((one) => one != card && get.name(one) == get.name(card));
+            }
+            const cardName = get.name(ui.selected.cards[0]);
+            return get.name(card) == cardName;
+        },
+        filter(event, player) {
+            if (player.countCards("he") < 2) return false;
+            const names = {};
+            for (const card of player.getCards("he")) {
+                const cardName = get.name(card);
+                if (!cardName) continue;
+                names[cardName] = (names[cardName] || 0) + 1;
+                if (names[cardName] >= 2) return true;
+            }
+            return false;
+        },
+        check(card) {
+            return 6 - get.value(card);
+        },
+        async content(event, trigger, player) {
+            const cards = (event.cards || []).slice();
+            if (cards.length < 2) return;
+            await player.recast(cards);
+            const num = Math.min(cards.length, game.countPlayer((current) => current.isAlive()));
+            if (num <= 0) return;
+            const result = await player
+                .chooseTarget(`斩击：对至多${get.cnNumber(num)}名角色各造成1点伤害`, [1, num], true)
+                .set("filterTarget", function (card, player2, target) {
+                    return !!(target && target.isAlive());
+                })
+                .set("ai", function (target) {
+                    const me = get.player();
+                    return get.damageEffect(target, me, me);
+                })
+                .forResult();
+            if (!result.bool) return;
+            game.log(player, "发动", "#g斩击", "：重铸", cards, "，对", result.targets, "各造成1点伤害");
+            for (const target of result.targets) await target.damage(player);
+        },
+        ai: { order: 6, result: { player: 1 } },
+    },
+//#noname-kit-end skill:shuoye_hzyr_zhanji
+//#noname-kit-begin skill:shuoye_domain_duipin
+shuoye_domain_duipin: {
+        charlotte: true,
+        popup: false,
+        silent: true,
+        nopop: true,
+        // ⚠ 必须显式写 forced: false：finishSkill 见到 silent 会自动补 forced = true（game/index.js:8323），
+        // 而 createTrigger 只要 info.forced 为真就直接 result = { bool: true }、整个 cost 被跳过（content.js:3595）。
+        // 这个技能「是否投入弃牌」完全靠 cost 询问，被跳过就变成从来不弹提示、content 拿到空 cards 直接 return。
+        forced: false,
+        // 参与一中杀的原生对拼：在他们的事件里用 addExpandPlayer 加入，由他们统一裁决与演出
+        trigger: { global: "yzs_ExpandDomainBegin" },
+        filter(event, player) {
+            if (!event || !event.player || event.player == player) return false;
+            // 只在他们的对拼事件里参与（没有 addExpandPlayer 就不是他们的框架）
+            if (typeof event.addExpandPlayer != "function") return false;
+            if (Array.isArray(event.ExpandPlayerList) && event.ExpandPlayerList.includes(player)) return false;
+            // 只处理本包的两个领域；一中杀自己的领域角色由他们自己的 *_fight 子技负责，不要重复问
+            const kind = lib.shuoyeIf.clashKind(player);
+            if (kind != "wuliang" && kind != "shenminongjiale") return false;
+            // 对应领域刚对拼没拼过 → 冷却期内也不允许再拿它去抢别人的领域
+            if (lib.shuoyeIf.domainLocked(player, kind)) return false;
+            return lib.shuoyeIf.canClash(player);
+        },
+        async cost(event, trigger, player) {
+            const num = Number(trigger.num) || 0;
+            const result = await player
+                .chooseToDiscard(
+                    `${get.translation(trigger.player)}展开了${get.cnNumber(num)}回合的领域${trigger.domain ? get.translation(trigger.domain) : ""}，是否弃置任意张手牌进行“领域对拼”？`,
+                    [1, Infinity],
+                    "h"
+                )
+                .set("allowChooseAll", true)
+                .set("shuoye_hzyr_opener", trigger.player)
+                .set("ai", function (card) {
+                    const me = get.player();
+                    const evt = typeof _status !== "undefined" && _status.event ? _status.event : null;
+                    const opener = evt && evt.shuoye_hzyr_opener;
+                    if (me.countCards("h") < 2) return 0;
+                    if (!opener || get.attitude(me, opener) >= 0) return 0;
+                    return 6 - get.value(card);
+                })
+                .forResult();
+            event.result = result.bool && result.cards && result.cards.length ? { bool: true, cards: result.cards } : { bool: false };
+        },
+        async content(event, trigger, player) {
+            const cards = (event.cards || []).slice();
+            if (!cards.length) return;
+            const kind = lib.shuoyeIf.clashKind(player);
+            if (kind != "wuliang" && kind != "shenminongjiale") return;
+            const domainId = lib.shuoyeIf.domainIdOf(kind);
+            // 投入的牌自己弃置（原生参与者的规矩：他们的 *_fight 就是 cost 选牌、content 弃置）
+            await player.discard(cards);
+            game.log(player, "投入了", get.cnNumber(cards.length), "点强度进行领域对拼");
+            // 投入后若与对方刚好持平，他们会进 num<=count 分支；那里引用未定义 node，
+            // ui.domain 为空时会抛错卡死——先放个临时假节点（详见 lib.shuoyeIf.yzsSafeNode）
+            lib.shuoyeIf.yzsSafeNode();
+            // 正统加入方式：强度、领域 id、颜色、animation 全交给他们的事件裁决
+            trigger.addExpandPlayer(player, domainId, lib.shuoyeIf.domainColorOf(kind), cards.length, lib.shuoyeIf.nativeAnimation());
+        },
+    },
+//#noname-kit-end skill:shuoye_domain_duipin
+//#noname-kit-begin skill:shuoye_domain_defend
+shuoye_domain_defend: {
+        charlotte: true,
+        popup: false,
+        silent: true,
+        nopop: true,
+        trigger: { global: "yzs_ExpandDomainBegin" },
+        filter(event, player) {
+            if (!event || !event.player || event.player == player) return false;
+            return lib.shuoyeIf.isDomain() && lib.shuoyeIf.domainOwner() == player;
+        },
+        async content(event, trigger, player) {
+            const ours = lib.shuoyeIf.domainCount();
+            if (!ours) return;
+            // 一中杀 num<=count 分支引用了未定义变量 node，ui.domain 为空时会抛错把事件卡死；
+            // 先放个临时假节点保证他们的分支安全（详见 lib.shuoyeIf.yzsSafeNode）
+            lib.shuoyeIf.yzsSafeNode();
+            const peak = lib.shuoyeIf.yzsPeak(trigger);
+            if (ours >= peak) {
+                // 自己的领域更强：对方这次对拼作废，自己的回合数被扣掉对方强度
+                lib.shuoyeIf.yzsCancel(trigger);
+                lib.shuoyeIf.selfReduce(peak);
+                game.log(player, "的领域压过了", trigger.player, "的领域展开，剩余", lib.shuoyeIf.domainCount(), "回合");
+            } else {
+                lib.shuoyeIf.yzsTrim(trigger, ours);
+                lib.shuoyeIf.endDomain(true);
+                game.log(player, "的领域被", trigger.player, "的领域抵消");
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_domain_defend
+//#noname-kit-begin skill:_shuoye_hzyr_fumo_mod
+_shuoye_hzyr_fumo_mod: {
+        charlotte: true,
+        popup: false,
+        silent: true,
+        nopop: true,
+        // id 以下划线开头：引擎 game.finishSkill 会自动把它挂成全局技，
+        // 所以任何角色得到的【附魔】牌都受这里的 mod 约束（不需要逐个发临时技）。
+        // 注意：这里不再用「容器是否在场」当总闸——附魔是牌本身的属性，
+        // 容器离场后宿傩容器手里的附魔牌仍需遵守规则。
+        mod: {
+            // 附魔牌不计入手牌上限
+            maxHandcardFinal(player, num) {
+                const z = lib.shuoyeHzyr;
+                if (!z) return num;
+                return num + z.countFumoHand(player);
+            },
+            // 附魔牌无次数限制
+            cardUsable(card, player, num) {
+                const z = lib.shuoyeHzyr;
+                if (!z || !z.cardIsFumo(card)) return num;
+                return Infinity;
+            },
+            // 每回合仅能使用一张附魔牌；本局游戏不可使用被封的同名牌。
+            // 「打出 / 响应」不算「使用」，由 isResponding 分辨。
+            cardEnabled(card, player, event) {
+                const z = lib.shuoyeHzyr;
+                if (!z) return;
+                if (z.isResponding(event)) return;
+                if (z.useBlocked(player, card)) return false;
+            },
+            // cardEnabled2 管的是「这张物理牌能不能被选去用」：直接使用、作为技能转化材料都会走它
+            cardEnabled2(card, player, event) {
+                const z = lib.shuoyeHzyr;
+                if (!z) return;
+                if (z.isResponding(event)) return;
+                if (z.useBlocked(player, card)) return false;
+            },
+        },
+    },
+//#noname-kit-end skill:_shuoye_hzyr_fumo_mod
+//#noname-kit-begin skill:_shuoye_domain_yzs_end
+_shuoye_domain_yzs_end: {
+        charlotte: true,
+        popup: false,
+        silent: true,
+        nopop: true,
+        forced: true,
+        // id 以下划线开头 → finishSkill 自动挂成全局技；所有玩家都参与这个「对拼结算完」时机
+        // ⚠ 这个时机每次对拼会来两次：一中杀在 success 分支里手动 event.trigger("yzs_ExpandDomainEnd")，
+        // 引擎的事件跑完 content 后还会自动再触发一次 End。所以两件事都必须用事件上的标记去重，
+        // 否则第二次接管会把刚建好的领域回合数重置成 1。
+        trigger: { global: "yzs_ExpandDomainEnd" },
+        filter(event, player) {
+            if (!event || !player || !player.playerid) return false;
+            const done = event.shuoye_hzyr_yzs_end_done;
+            if (done && done[player.playerid]) return false;
+            // 一、我方领域赢下对拼 → 接管成 本包领域
+            if (event.finalPlayer == player) {
+                const domain = event.domain;
+                if (domain != "shuoye_hzyr_shenminongjiale" && domain != "shuoye_if_wuliang") return false;
+                return !!(player.hasSkill && player.hasSkill(domain));
+            }
+            // 二、参与了但没拼过（含并列抵消、强度不够被扣减两种无胜者情况）→ 对应领域进冷却
+            if (!Array.isArray(event.ExpandPlayerList) || !event.ExpandPlayerList.includes(player)) return false;
+            const loserKind = lib.shuoyeIf.clashKind(player);
+            return loserKind == "shenminongjiale" || loserKind == "wuliang";
+        },
+        async content(event, trigger, player) {
+            if (!trigger.shuoye_hzyr_yzs_end_done) trigger.shuoye_hzyr_yzs_end_done = {};
+            trigger.shuoye_hzyr_yzs_end_done[player.playerid] = true;
+            if (trigger.finalPlayer == player) {
+                const domain = trigger.domain;
+                const kind = domain == "shuoye_hzyr_shenminongjiale" ? "shenminongjiale" : "wuliang";
+                // 本包领域赢下对拼：把 _status._yzsDomain* 与 ui.domain 从一中杀那条链路收回，
+                // 改由本包 createDomain 建立背景 / BGM / 领域效果（他们的背景图与 <领域>_skill 都在他们包内）
+                lib.shuoyeIf.adoptFromYzs(player, kind, Number(_status._yzsDomainCount) || 0);
+                const count = lib.shuoyeIf.isDomain() && lib.shuoyeIf.domainOwner() == player ? lib.shuoyeIf.domainCount() : 0;
+                if (count > 0) game.log(player, "在领域对拼中展开了", "#g" + get.translation(domain), "（" + count + "回合）");
+                return;
+            }
+            // 没拼过：对应领域到下个回合开始前不能再展开/参与，限定次数不消耗
+            const kind = lib.shuoyeIf.clashKind(player);
+            if (kind == "shenminongjiale" || kind == "wuliang") lib.shuoyeIf.domainCool(player, kind);
+        },
+    },
+//#noname-kit-end skill:_shuoye_domain_yzs_end
+//#noname-kit-begin skill:shuoye_domain_cd
+shuoye_domain_cd: {
+        charlotte: true,
+        popup: false,
+        silent: true,
+        nopop: true,
+        // 领域对拼失败冷却（神秘农家乐 / 无量空处 共用）：storage 存被冷却的领域 kind 数组。
+        // 由 lib.shuoyeIf.domainCool 用 addTempSkill(cd, { player: "phaseZhunbeiBegin" }) 挂上，
+        // 到「该角色本人准备阶段开始」时由引擎自动移除（= 下个回合开始时恢复可用）。
+        mark: true,
+        marktext: "冷",
+        intro: {
+            content(storage) {
+                const list = Array.isArray(storage) ? storage : [];
+                const names = list.map(function (kind) {
+                    return kind == "wuliang" ? "无量空处" : "神秘农家乐";
+                });
+                const who = names.length ? "【" + names.join("】【") + "】" : "领域";
+                return `${who}对拼没拼过：下个回合开始时恢复可用`;
+            },
+            markcount: () => 0,
+        },
+    },
+//#noname-kit-end skill:shuoye_domain_cd
+//#noname-kit-begin skill:_shuoye_domain_yzs_guard
+_shuoye_domain_yzs_guard: {
+        charlotte: true,
+        popup: false,
+        silent: true,
+        nopop: true,
+        forced: true,
+        // 兜底：一中杀的扣减分支（func/trigger.js:2847-2854）引用了未定义变量 node，
+        // ui.domain 为空时会把 ReferenceError 抛进他们自己的事件 → 事件永不结束 → 拼领域卡死。
+        // 这里在他们每个「领域展开」事件开始时（不论谁开的）补一个安全占位节点，
+        // 已经有真领域节点时什么都不做。详见 lib.shuoyeIf.yzsSafeNode。
+        trigger: { global: "yzs_ExpandDomainBegin" },
+        async content(event, trigger, player) {
+            lib.shuoyeIf.yzsSafeNode();
+        },
+    },
+//#noname-kit-end skill:_shuoye_domain_yzs_guard
 };
 
 // ===== 【神郭嘉】公共小工具 / 局内表现（蓝色前缀 / 动态立绘） =====
@@ -34857,6 +36582,57 @@ if (!lib.shuoyeHt) {
         changSkills: ["shuoye_ht_liaotian", "shuoye_ht_shihui", "shuoye_ht_shizui"],
         huanSkills: ["shuoye_ht_chaoshen", "shuoye_ht_duwang", "shuoye_ht_ruomeng"],
         full: 12,
+        // ---------- 应变牌（yingbian）----------
+        // 应变标记存在 _status.cardtag[tag] = [cardid] 里（引擎只在 get.cardtag 里读卡牌自己的 cardtags，不主动写）。
+        // 这里统一判断 / 清除，避开“用过、弃掉、洗回牌堆、再被摸到还带应变”的问题。
+        ybTag(tag) {
+            const name = String(tag || "");
+            if (!name) return false;
+            if (name == "yingbian_force") return true;
+            if (name.indexOf("yingbian_") == 0) return true;
+            if (name.indexOf("shuoye_ht_yb_") == 0) return true;
+            return false;
+        },
+        hasYingbian(card) {
+            if (!card) return false;
+            try {
+                if (Array.isArray(card.cardtags) && card.cardtags.some((tag) => lib.shuoyeHt.ybTag(tag))) return true;
+                if (card.cardid && _status.cardtag) {
+                    for (const key in _status.cardtag) {
+                        if (!lib.shuoyeHt.ybTag(key)) continue;
+                        const list = _status.cardtag[key];
+                        if (Array.isArray(list) && list.includes(card.cardid)) return true;
+                    }
+                }
+            } catch (e) {}
+            return false;
+        },
+        // 清掉一张牌上的全部应变标记：走引擎的 card.removeCardtag（内部 broadcastAll，
+        // 同时维护 _status.cardtag 与卡面标记显示，联机三端一致）
+        clearYingbian(cards) {
+            const list = (Array.isArray(cards) ? cards : [cards]).filter((card) => card && typeof card.removeCardtag == "function");
+            if (!list.length) return;
+            const tags = [];
+            const push = function (name) {
+                if (!lib.shuoyeHt.ybTag(name)) return;
+                if (tags.includes(name)) return;
+                tags.push(name);
+            };
+            try {
+                for (const key in _status.cardtag || {}) push(key);
+            } catch (e) {}
+            for (const card of list) {
+                if (Array.isArray(card.cardtags)) card.cardtags.forEach(push);
+            }
+            if (!tags.length) return;
+            for (const card of list) {
+                for (const tag of tags) {
+                    try {
+                        card.removeCardtag(tag);
+                    } catch (e) {}
+                }
+            }
+        },
         // ---------- 形态 ----------
         isHuan(player) {
             return !!(player && player.storage && player.storage.shuoye_ht_huan);
@@ -35413,5 +37189,609 @@ if (!lib.shuoyeHt) {
         },
     };
 }
+
+// ===== 【虎杖悠仁】公共入口：附魔牌 / 契阔锁定 / 神秘农家乐领域 =====
+// 这些函数会被 game.broadcastAll 或联机序列化下发给客机执行，
+// 所以挂在全局 lib.shuoyeHzyr 上，回调里只依赖全局 lib/game/ui/get/_status，不引用模块闭包变量。
+
+// ===== 通用的“不可被响应” =====
+// directHit 只管到「闪/杀/决斗」那一类；无懈是另一条链路（_wuxie 的 filter 看
+// event.getParent().nowuxie，官方写法见 offline.js 的 yyxuezhan：trigger.nowuxie = true）。
+// 所以要把两边都堵上，否则锦囊牌仍然会被无懈（看起来就是“对面还有读条”）。
+if (!lib.shuoyeNoRespond) {
+    lib.shuoyeNoRespond = function (event) {
+        if (!event) return false;
+        try {
+            event.nowuxie = true;
+        } catch (e) {}
+        try {
+            if (!Array.isArray(event.directHit)) event.directHit = [];
+            event.directHit.addArray(game.players);
+        } catch (e) {}
+        try {
+            if (event.customArgs) {
+                if (!event.customArgs.default) event.customArgs.default = {};
+                event.customArgs.default.directHit2 = true;
+            }
+        } catch (e) {}
+        return true;
+    };
+}
+
+// ===== 通用的“这张牌（含转化牌底牌）上有某个标记” =====
+// 引擎在 cardUsable / cardEnabled 等 mod 里传的是 get.autoViewAs() 包出来的 VCard，
+// 而 VCard 只复制 name/suit/number/nature/storage，**不继承物理牌的 gaintag**。
+// 所以凡是要看标记的地方都必须“看自己 + 看底牌”，否则转化牌/被包装过的牌会漏判。
+if (!lib.shuoyeHasGaintag) {
+    lib.shuoyeHasGaintag = function (card, tag) {
+        if (!card || !tag) return false;
+        try {
+            if (typeof card.hasGaintag == "function" && card.hasGaintag(tag)) return true;
+            for (const one of card.cards || []) {
+                if (one && typeof one.hasGaintag == "function" && one.hasGaintag(tag)) return true;
+            }
+        } catch (e) {}
+        return false;
+    };
+}
+
+if (!lib.shuoyeHzyr) {
+    lib.shuoyeHzyr = {
+        // 显示/翻译用的标记名（translate.js 的 shuoye_hzyr_fumo → 「附魔」）
+        FUMO: "shuoye_hzyr_fumo",
+        // 真正打在牌上的标记。必须带 eternal_ 前缀：引擎 lose content 在牌离手时
+        // 会把所有「不带 eternal_」的 gaintag 全部 removeGaintag（见 content.js 的 lose content），
+        // 所以普通标记在「使用/打出」的瞬间就被摘掉了，之后任何时机都认不出这张是附魔牌。
+        // eternal_ 标记引擎不摘，addGaintag 显示时会自动去掉前缀翻成「附魔」。
+        TAG: "eternal_shuoye_hzyr_fumo",
+        LOCK: "shuoye_hzyr_qikuo_tag",
+        // ---------------- 附魔牌基础判定 ----------------
+        isFumo(card) {
+            if (!card) return false;
+            try {
+                if (typeof card.hasGaintag == "function" && (card.hasGaintag(lib.shuoyeHzyr.TAG) || card.hasGaintag(lib.shuoyeHzyr.FUMO))) return true;
+                // 兜底：card.storage 会被 get.autoViewAs 复制进 VCard，牌换层后依然认得出
+                if (card.storage && card.storage.shuoyeHzyrFumo) return true;
+            } catch (e) {}
+            return false;
+        },
+        // 给实体牌打附魔标记（标记 + storage 双保险），内部走 broadcastAll，联机安全
+        markFumo(cards) {
+            const z = lib.shuoyeHzyr;
+            if (!cards) return;
+            const list = Array.isArray(cards) ? cards : [cards];
+            if (!list.length) return;
+            game.broadcastAll(function (target, tag) {
+                for (const card of target) {
+                    if (!card) continue;
+                    try {
+                        if (!card.storage) card.storage = {};
+                        card.storage.shuoyeHzyrFumo = true;
+                        if (typeof card.addGaintag == "function") card.addGaintag(tag);
+                    } catch (e) {}
+                }
+            }, list, z.TAG);
+        },
+        // 这张“使用的牌”（可能是转化牌）里是否含附魔牌
+        cardIsFumo(card) {
+            if (!card) return false;
+            try {
+                if (lib.shuoyeHzyr.isFumo(card)) return true;
+                for (const one of card.cards || []) {
+                    if (lib.shuoyeHzyr.isFumo(one)) return true;
+                }
+            } catch (e) {}
+            return false;
+        },
+        fumoHand(player) {
+            if (!player) return [];
+            return player.getCards("h").filter(function (card) {
+                return lib.shuoyeHzyr.isFumo(card);
+            });
+        },
+        countFumoHand(player) {
+            return lib.shuoyeHzyr.fumoHand(player).length;
+        },
+        // 手牌里出现过的花色（去重后的数组，无花色的牌不计）
+        handSuits(player) {
+            const suits = [];
+            if (!player || !player.getCards) return suits;
+            for (const card of player.getCards("h")) {
+                const suit = get.suit(card);
+                if (suit && suit != "none" && !suits.includes(suit)) suits.push(suit);
+            }
+            return suits;
+        },
+        handSuitCount(player) {
+            return lib.shuoyeHzyr.handSuits(player).length;
+        },
+        // ---------------- 【容器】是否在场 ----------------
+        // 不单靠 init 的标记：角色技能不一定走 addSkill 的 init，这里直接看场上有没有人挂着【容器】。
+        // 兵底扫描按「回合」缓存，避免 mod 在 UI 刷新里反复铺开销。
+        active() {
+            if (_status.shuoyeHzyrFumo) return true;
+            const key = String(game.roundNumber || 0) + "_" + String(game.phaseNumber || 0);
+            const cache = _status.shuoyeHzyrFumoCache;
+            if (cache && cache.key === key) return cache.value;
+            let value = false;
+            try {
+                for (const player of (game.players || []).concat(game.dead || [])) {
+                    if (player && player.hasSkill && player.hasSkill("shuoye_hzyr_rongqi")) {
+                        value = true;
+                        break;
+                    }
+                }
+            } catch (e) {}
+            _status.shuoyeHzyrFumoCache = { key: key, value: value };
+            if (value) _status.shuoyeHzyrFumo = true;
+            return value;
+        },
+        setActive(value) {
+            game.broadcastAll(function (v) {
+                _status.shuoyeHzyrFumo = !!v;
+            }, value);
+        },
+        // ---------------- 每回合限用一张 / 使用封锁 / 不可被响应 ----------------
+        // player.phaseNumber 是引擎自己的「回合」计数：每进入该角色自己的一个回合 +1（在
+        // content.js 的 turn content 里自增并 broadcastAll 同步到各端），所以拿它当回合键，
+        // 天然就是「每名角色每个回合各限一张」；用 game.phaseNumber 会把「回合」误当成「阶段」。
+        turnKey(player) {
+            return String((player && player.phaseNumber) || 0);
+        },
+        usedThisTurn(player) {
+            const rec = player && player.storage && player.storage.shuoye_hzyr_fumo_used;
+            if (!rec) return false;
+            return String(rec.turn) == lib.shuoyeHzyr.turnKey(player);
+        },
+        markUsed(player) {
+            if (!player) return;
+            const key = lib.shuoyeHzyr.turnKey(player);
+            game.broadcastAll(function (target, turn) {
+                if (!target.storage) target.storage = {};
+                target.storage.shuoye_hzyr_fumo_used = { turn: turn };
+            }, player, key);
+        },
+        // 当前是否处于「打出 / 响应」流程：这种时候不套用「使用」的限制
+        isResponding(event) {
+            const check = function (evt) {
+                if (!evt) return false;
+                const name = typeof evt == "string" ? evt : evt.name;
+                if (typeof name != "string") return false;
+                if (name == "respond") return true;
+                return name.startsWith("chooseToRespond") || name.startsWith("cardRespondable");
+            };
+            if (check(event)) return true;
+            let evt = null;
+            try {
+                if (get.event) evt = get.event();
+            } catch (e) {}
+            for (let i = 0; i < 30 && evt; i++) {
+                if (check(evt)) return true;
+                evt = evt.parent;
+            }
+            return false;
+        },
+        // 这张牌现在能不能「使用」：本局被封的同名牌 / 本回合已经用过一张附魔牌
+        useBlocked(player, card) {
+            const z = lib.shuoyeHzyr;
+            if (!player || !card) return false;
+            try {
+                const name = get.name(card);
+                if (name && z.banned(player).includes(name)) return true;
+            } catch (e) {}
+            if (z.cardIsFumo(card) && z.usedThisTurn(player)) return true;
+            return false;
+        },
+        // 通用的「不可被响应」：directHit 堵【闪】一类响应，nowuxie 堵【无懈】
+        // （官方写法见神化再临 dcwanglie：trigger.nowuxie = true; trigger.directHit.addArray(...)）
+        noRespond(event) {
+            if (!event) return false;
+            try {
+                event.nowuxie = true;
+            } catch (e) {}
+            try {
+                if (!Array.isArray(event.directHit)) event.directHit = [];
+                event.directHit.addArray(game.players);
+                event.directHit.addArray(game.dead);
+            } catch (e) {}
+            return true;
+        },
+        // ---------------- 令角色进入濒死后封同名 ----------------
+        banned(player) {
+            const list = player && player.storage && player.storage.shuoye_hzyr_banned;
+            return Array.isArray(list) ? list.slice(0) : [];
+        },
+        addBanned(player, name) {
+            if (!player || !name) return;
+            game.broadcastAll(function (target, cardName) {
+                if (!target.storage) target.storage = {};
+                if (!Array.isArray(target.storage.shuoye_hzyr_banned)) target.storage.shuoye_hzyr_banned = [];
+                if (!target.storage.shuoye_hzyr_banned.includes(cardName)) target.storage.shuoye_hzyr_banned.push(cardName);
+            }, player, name);
+            game.log(player, "的附魔牌令角色进入濒死，本局游戏不可再使用", "#r【" + get.translation(name) + "】");
+            lib.shuoyeHzyr.ensureGlobal();
+        },
+        // 濒死事件里找出“用附魔牌打出伤害的人”和牌名
+        dyingFumoUser(event) {
+            let reason = event && (event.reason || event.parent);
+            for (let i = 0; i < 8 && reason; i++) {
+                try {
+                    if (reason.name == "damage" && reason.card && reason.source && lib.shuoyeHzyr.cardIsFumo(reason.card)) {
+                        return { user: reason.source, cardName: get.name(reason.card) };
+                    }
+                } catch (e) {}
+                reason = reason.reason || reason.parent;
+            }
+            return null;
+        },
+        // ---------------- 附魔牌规则的全局技（幂等补挂） ----------------
+        // 触发规则在 shuoye_hzyr_fumo_rule，mod 在 _shuoye_hzyr_fumo_mod。
+        // 后者名字带下划线，finishSkill 会自动全局化；前者自带下划线以外的名字，
+        // 所以在这里显式 addGlobalSkill（幂等，可反复调用）。两个都必须是全局技：
+        // 附魔是牌本身的属性，不能只对【容器】的持有者生效。
+        ensureGlobal() {
+            try {
+                if (!lib.skill || !lib.skill.global) return;
+                for (const skill of ["shuoye_hzyr_fumo_rule", "_shuoye_hzyr_fumo_mod"]) {
+                    if (!lib.skill[skill]) continue;
+                    if (lib.skill.global.includes(skill)) continue;
+                    game.addGlobalSkill(skill);
+                }
+            } catch (e) {}
+        },
+        syncHolders() {
+            lib.shuoyeHzyr.ensureGlobal();
+        },
+        refreshHolder(player) {
+            lib.shuoyeHzyr.ensureGlobal();
+        },
+        // 【容器】离场时只清「容器是否在场」的缓存。附魔牌上的规则、以及「令角色进入滨死 →
+        // 使用者本局不可使用同名牌」的记录属于牌与使用者本身，不能因为容器离开就全部作废，
+        // 否则【契阔】目标阵亡后（源头失去【容器】），宿傩容器手里的 20 张附魔牌会当场失去所有规则。
+        clearAll() {
+            game.broadcastAll(function () {
+                _status.shuoyeHzyrFumo = false;
+                delete _status.shuoyeHzyrFumoCache;
+                // 附魔相关的记录（fumo_used / banned）刻意不在这里清：
+                // 「每回合一张」与「本局不可使用同名牌」是牌与使用者自己的状态。
+                for (const player of (game.players || []).concat(game.dead || [])) {
+                    if (!player || !player.storage) continue;
+                    delete player.storage.shuoye_hzyr_qikuo_target;
+                    delete player.storage.shuoye_hzyr_clash_num;
+                }
+            });
+        },
+        // ---------------- 摸牌获得附魔牌 ----------------
+        // 必须用 z.TAG（eternal_ 常驻标记）：普通 gaintag 会在牌离手的瞬间被引擎抹掉，
+        // 用普通标记的话使用者一使用这张牌就再也认不出它是附魔牌了。
+        drawFumo(player, num) {
+            const z = lib.shuoyeHzyr;
+            const count = Math.max(0, Number(num) || 0);
+            if (!count || !player) return null;
+            z.ensureGlobal();
+            // 单人的 draw 事件：gaintag 是「标记名数组」，最终由 gain 的 content 打到每张牌上
+            return player.draw({ num: count, gaintag: [z.TAG] });
+        },
+        // ---------------- 【黑闪】命中特效（与一中杀【迳庭拳】同款） ----------------
+        // 红色闪电 + 暗色核心闪光 + 红色冲击环 + 受击抖动。
+        // 注意：必须写成 function 表达式（不能写成对象方法的简写），
+        // 否则 get.funcInfoOL 序列化时拿不到合法的函数串，客机上会被换成空函数（变成只在主机播）。
+        heishanEffect: function (player) {
+            if (!player) return;
+
+            /* ---------- 工具 ---------- */
+            const toEl = (v) => {
+                if (!v) return null;
+                if (v.nodeType === 1) return v;
+                if (v.jquery && v[0]) return v[0];
+                if (v.element) return toEl(v.element);
+                if (v.$element) return toEl(v.$element);
+                return null;
+            };
+            const pEl = toEl(player);
+            if (!pEl) return;
+
+            const rect = pEl.getBoundingClientRect();
+            if (!rect.width && !rect.height) return;
+
+            const cx = rect.left + rect.width / 2;
+            const cy = rect.top + rect.height / 2;
+            const baseLen = Math.max(rect.width, rect.height) / 2 + 26;
+            const rand = (a, b) => a + Math.random() * (b - a);
+            const NS = 'http://www.w3.org/2000/svg';
+
+            /* ---------- 容器 ---------- */
+            const wrap = document.createElement('div');
+            wrap.style.cssText =
+                'position:fixed;left:0;top:0;width:100%;height:100%;' +
+                'pointer-events:none;overflow:visible;z-index:999999;';
+            document.body.appendChild(wrap);
+
+            /* ---------- SVG 画布 ---------- */
+            const svg = document.createElementNS(NS, 'svg');
+            svg.setAttribute('width', '100%');
+            svg.setAttribute('height', '100%');
+            svg.style.cssText = 'position:absolute;left:0;top:0;overflow:visible;';
+            wrap.appendChild(svg);
+
+            /* 红色辉光滤镜 */
+            const fid = 'bf' + Math.random().toString(36).slice(2, 8);
+            const defs = document.createElementNS(NS, 'defs');
+            const filter = document.createElementNS(NS, 'filter');
+            filter.setAttribute('id', fid);
+            filter.setAttribute('x', '-150%');
+            filter.setAttribute('y', '-150%');
+            filter.setAttribute('width', '400%');
+            filter.setAttribute('height', '400%');
+
+            const blur = document.createElementNS(NS, 'feGaussianBlur');
+            blur.setAttribute('stdDeviation', '5');
+            blur.setAttribute('result', 'glow');
+
+            const merge = document.createElementNS(NS, 'feMerge');
+            ['glow', 'glow', 'SourceGraphic'].forEach((name) => {
+                const node = document.createElementNS(NS, 'feMergeNode');
+                node.setAttribute('in', name);
+                merge.appendChild(node);
+            });
+
+            filter.appendChild(blur);
+            filter.appendChild(merge);
+            defs.appendChild(filter);
+            svg.appendChild(defs);
+
+            /* ---------- 生成中心线（相对中心 0,0） ---------- */
+            const genCenterLine = (angle, len) => {
+                const SEG = 6;
+                const pts = [];
+                for (let i = 0; i <= SEG; i++) {
+                    const t = i / SEG;
+                    const r = len * t;
+                    const env = 0.3 + 0.7 * Math.sin(Math.PI * t);   // 中段抖动大，两端收敛
+                    const off = i === 0 ? 0 : (Math.random() - 0.5) * len * 0.45 * env;
+                    const x = Math.cos(angle) * r - Math.sin(angle) * off;
+                    const y = Math.sin(angle) * r + Math.cos(angle) * off;
+                    pts.push([x, y]);
+                }
+                return pts;
+            };
+
+            /* ---------- 按渐宽把中心线展开为填充多边形
+               baseW：根部宽度；tipW：末端宽度（越大越粗） */
+            const taperPath = (pts, baseW, tipW) => {
+                const N = pts.length;
+                const left = [], right = [];
+                for (let i = 0; i < N; i++) {
+                    const t = i / (N - 1);
+                    const w = baseW + (tipW - baseW) * t;      // 宽度随距离线性增长
+                    const prev = pts[Math.max(0, i - 1)];
+                    const next = pts[Math.min(N - 1, i + 1)];
+                    let dxs = next[0] - prev[0];
+                    let dys = next[1] - prev[1];
+                    const dl = Math.hypot(dxs, dys) || 1;
+                    dxs /= dl; dys /= dl;
+                    const nx = -dys, ny = dxs;                 // 中心线的法线方向
+                    left.push([pts[i][0] + nx * w / 2, pts[i][1] + ny * w / 2]);
+                    right.push([pts[i][0] - nx * w / 2, pts[i][1] - ny * w / 2]);
+                }
+                let d = 'M ' + left[0][0].toFixed(1) + ' ' + left[0][1].toFixed(1);
+                for (let i = 1; i < N; i++) {
+                    d += ' L ' + left[i][0].toFixed(1) + ' ' + left[i][1].toFixed(1);
+                }
+                for (let i = N - 1; i >= 0; i--) {
+                    d += ' L ' + right[i][0].toFixed(1) + ' ' + right[i][1].toFixed(1);
+                }
+                return d + ' Z';
+            };
+
+            /* ---------- 生成并播放一条闪电 ---------- */
+            const spawnBolt = (angle, len) => {
+                const pts = genCenterLine(angle, len);
+
+                // 每道闪电整体粗细再随机浮动一下，避免千篇一律
+                const R = rand(0.85, 1.2);
+
+                // 三层各自的渐宽：辉光最宽 → 红轮廓 → 黑芯最窄
+                const glowD = taperPath(pts, 9 * R, 30 * R);   // 根部 ~9px  末端 ~30px
+                const edgeD = taperPath(pts, 5.5 * R, 21 * R);  // 根部 ~5.5px 末端 ~21px
+                const coreD = taperPath(pts, 3.2 * R, 15 * R);  // 根部 ~3.2px 末端 ~15px
+
+                const g = document.createElementNS(NS, 'g');
+
+                // 1) 外层红色辉光（模糊）
+                const halo = document.createElementNS(NS, 'path');
+                halo.setAttribute('d', glowD);
+                halo.setAttribute('fill', '#ff1414');
+                halo.setAttribute('opacity', '0.85');
+                halo.setAttribute('filter', 'url(#' + fid + ')');
+                halo.setAttribute('stroke-linejoin', 'miter');
+
+                // 2) 红色外轮廓
+                const edge = document.createElementNS(NS, 'path');
+                edge.setAttribute('d', edgeD);
+                edge.setAttribute('fill', '#ff3a3a');
+                edge.setAttribute('stroke-linejoin', 'miter');
+
+                // 3) 黑色闪电主体
+                const core = document.createElementNS(NS, 'path');
+                core.setAttribute('d', coreD);
+                core.setAttribute('fill', '#08080b');
+                core.setAttribute('stroke-linejoin', 'miter');
+
+                g.appendChild(halo);
+                g.appendChild(edge);
+                g.appendChild(core);
+                svg.appendChild(g);
+
+                const LIFE = 320;
+
+                // 从中心向外“窜”出 + 闪烁淡出
+                g.style.willChange = 'transform, opacity';
+                g.animate([
+                    { transform: `translate(${cx}px, ${cy}px) scale(0.02)`, opacity: 0 },
+                    { transform: `translate(${cx}px, ${cy}px) scale(1.08)`, opacity: 1, offset: 0.22 },
+                    { transform: `translate(${cx}px, ${cy}px) scale(1)`, opacity: 1, offset: 0.48 },
+                    { transform: `translate(${cx}px, ${cy}px) scale(1)`, opacity: 0.35, offset: 0.68 },
+                    { transform: `translate(${cx}px, ${cy}px) scale(1)`, opacity: 0 }
+                ], { duration: LIFE, easing: 'ease-out', fill: 'forwards' });
+
+                setTimeout(() => g.remove(), LIFE + 60);
+            };
+
+            /* ---------- 三波放射状闪电（0 / 150 / 300ms） ---------- */
+            [
+                { delay: 0, count: 5 },
+                { delay: 150, count: 4 },
+                { delay: 300, count: 4 }
+            ].forEach((wave) => {
+                const base = Math.random() * Math.PI * 2;
+                for (let i = 0; i < wave.count; i++) {
+                    const angle = base + (i / wave.count) * Math.PI * 2 + rand(-0.35, 0.35);
+                    const len = baseLen + rand(8, 76);
+                    setTimeout(() => spawnBolt(angle, len), wave.delay + rand(0, 70));
+                }
+            });
+
+            /* ---------- 暗色核心闪光 ---------- */
+            const dark = document.createElement('div');
+            dark.style.cssText =
+                `position:absolute;left:${cx}px;top:${cy}px;` +
+                'width:100px;height:100px;margin:-50px 0 0 -50px;border-radius:50%;' +
+                'pointer-events:none;opacity:0;' +
+                'background:radial-gradient(circle,' +
+                'rgba(0,0,0,.98) 0%,' +
+                'rgba(14,0,0,.85) 38%,' +
+                'rgba(255,30,30,.4) 66%,' +
+                'rgba(255,30,30,0) 100%);';
+            wrap.appendChild(dark);
+            dark.animate([
+                { transform: 'scale(.35)', opacity: 0 },
+                { transform: 'scale(1.15)', opacity: 1, offset: .35 },
+                { transform: 'scale(1.7)', opacity: 0 }
+            ], { duration: 620, easing: 'ease-out', fill: 'forwards' });
+
+            /* ---------- 红色冲击环 ---------- */
+            const ring = document.createElement('div');
+            ring.style.cssText =
+                `position:absolute;left:${cx}px;top:${cy}px;` +
+                'width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:50%;' +
+                'border:3px solid rgba(255,45,45,.95);pointer-events:none;opacity:0;' +
+                'box-shadow:0 0 26px rgba(255,40,40,.95), inset 0 0 26px rgba(255,40,40,.7);';
+            wrap.appendChild(ring);
+            ring.animate([
+                { transform: 'scale(.25)', opacity: 1, borderWidth: '6px' },
+                { transform: 'scale(1.9)', opacity: 0, borderWidth: '1px' }
+            ], { duration: 480, easing: 'cubic-bezier(.15,.8,.3,1)', fill: 'forwards' });
+
+            /* ---------- 角色受击抖动 ---------- */
+            if (pEl.animate) {
+                pEl.animate([
+                    { transform: 'translate(0px, 0px)' },
+                    { transform: 'translate(2px, -2px)' },
+                    { transform: 'translate(-3px, 1px)' },
+                    { transform: 'translate(2px, 2px)' },
+                    { transform: 'translate(-1px, -1px)' },
+                    { transform: 'translate(0px, 0px)' }
+                ], { duration: 240, easing: 'linear' });
+            }
+
+            /* ---------- 清理 ---------- */
+            setTimeout(() => wrap.remove(), 820);
+        },
+        // 在目标角色身上播黑闪特效：broadcastAll 让主机 + 客机各播一次
+        // （各端用自己页面的坐标算位置，所以不能只在本机播）
+        heishanHit(target) {
+            const z = lib.shuoyeHzyr;
+            if (!target || !z.heishanEffect) return;
+            try {
+                game.broadcastAll(function (func, pl) {
+                    try {
+                        func(pl);
+                    } catch (e) {}
+                }, z.heishanEffect, target);
+            } catch (e) {}
+        },
+        // ---------------- 立绘替换成宿傩 ----------------
+        // 立绘替换：默认换成宿傩；也可以传别的图（如获得【斩击】后换成 68）
+        swapPortrait(target, imgPath, skinKey) {
+            if (!target) return;
+            try {
+                const charName = target.name;
+                if (!charName) return;
+                const img = imgPath || "ext:朔夜/image/shuoye_hzyr_sukuna.jpg";
+                const skinId = (skinKey || "shuoye_hzyr_sukuna") + "_" + charName;
+                game.broadcastAll(function (name, id, path) {
+                    try {
+                        if (!lib.characterSubstitute[name]) lib.characterSubstitute[name] = [];
+                        if (!lib.characterSubstitute[name].some(function (item) {
+                            return item[0] == id;
+                        })) {
+                            lib.characterSubstitute[name].push([id, [path]]);
+                        }
+                    } catch (e) {}
+                }, charName, skinId, img);
+                target.changeSkin({ characterName: charName }, skinId);
+            } catch (e) {}
+        },
+        // ---------------- 四海皆兄弟：每名角色每轮限一次 ----------------
+        roundKey() {
+            return String(game.roundNumber || 0);
+        },
+        sihaiUsed(player) {
+            const rec = player && player.storage && player.storage.shuoye_hzyr_sihai_used;
+            return !!(rec && rec.round == lib.shuoyeHzyr.roundKey());
+        },
+        markSihaiUsed(player) {
+            game.broadcastAll(function (target, key) {
+                if (!target.storage) target.storage = {};
+                target.storage.shuoye_hzyr_sihai_used = { round: key };
+            }, player, lib.shuoyeHzyr.roundKey());
+        },
+        // 【四海皆兄弟】这一下能重铸的角色：受伤者（-1）与来源（+1），各自每轮限一次
+        sihaiCandidates(event) {
+            const list = [];
+            const cardName = event && event.card ? get.name(event.card) : null;
+            if (!cardName || !(Number(event.num) > 0)) return list;
+            const add = function (who) {
+                if (!who || !who.isAlive || !who.isAlive()) return;
+                if (list.includes(who)) return;
+                if (lib.shuoyeHzyr.sihaiUsed(who)) return;
+                if (who.countCards("he", function (card) { return get.name(card) == cardName; }) <= 0) return;
+                list.push(who);
+            };
+            add(event.player);
+            add(event.source);
+            return list;
+        },
+        // ---------------- 使用非附魔牌造成伤害：手牌上限-1（本局永叠） ----------------
+        addMaxHandcardPenalty(target, num) {
+            if (!target) return;
+            const value = Number(num) || 1;
+            game.broadcastAll(function (p, n) {
+                if (!p.storage) p.storage = {};
+                p.storage.shuoye_hzyr_maxhp_end = (Number(p.storage.shuoye_hzyr_maxhp_end) || 0) + n;
+            }, target, value);
+            try {
+                if (!target.hasSkill("shuoye_hzyr_shouxian_dn")) target.addSkill("shuoye_hzyr_shouxian_dn");
+            } catch (e) {}
+        },
+    };
+}
+
+// 【领域对拼 / 防御】两个入口技统一挂成全局技：
+// 它们原本只写在领域技的 group 里，展开注册依赖「获得领域技的那一刻」；
+// 挂全局后由 filter 里的 clashKind(player) 自行判定资格，不会因为注册时序/热重载漏掉，
+// 避免「已经有领域技却弹不出对拼选项」这类问题。
+try {
+    if (lib.arenaReady) {
+        lib.arenaReady.push(function () {
+            for (const skill of ["shuoye_domain_duipin", "shuoye_domain_defend"]) {
+                if (!lib.skill || !lib.skill[skill] || !lib.skill.global) continue;
+                if (lib.skill.global.includes(skill)) continue;
+                game.addGlobalSkill(skill);
+            }
+        });
+    }
+} catch (e) {}
 
 export default skills;

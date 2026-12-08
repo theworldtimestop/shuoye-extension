@@ -1,4 +1,6 @@
 const characterIntro = {
+	// 【虎杖悠仁】
+	shuoye_huzhangyuren: "传奇黑闪王",
 	shuoye_cuige: "严肃力量型鲁迅，愤怒肉装周树人",
 	shuoye_cuige_boss: "严肃力量型鲁迅，愤怒肉装周树人",
 	shuoye_lixin: "一念神魔，光暗同源。问心一剑，行于江湖。<br>三形态同源同宗：以【一念】蓄阴聚阳，或升为光明神，或堕为弑杀神，调和之际两态归一。",

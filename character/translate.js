@@ -327,7 +327,7 @@ const translates = {
 //#noname-kit-end translate:shuoye_if_wuliang
 //#noname-kit-begin translate:shuoye_if_fanzhuan
     shuoye_if_fanzhuan: `<span class="shs-gold" style="color:#8A1226;-webkit-text-stroke:0.25px #FFC9B0;text-shadow:0 0 3px rgba(255,120,90,.8),0 0 9px rgba(180,20,20,.55);font-weight:700;">反转术式</span>`,
-    shuoye_if_fanzhuan_info: "你使用【桃】后可摸一张牌，或弃置一张不同花色牌并重置一个技能。",
+    shuoye_if_fanzhuan_info: "你使用【桃】后可摸一张牌，或弃置一张与这张桃同花色的牌，恢复一个技能。",
 //#noname-kit-end translate:shuoye_if_fanzhuan
 //#noname-kit-begin translate:shuoye_if_xiangbei
     shuoye_if_xiangbei: "向北",
@@ -344,8 +344,12 @@ const translates = {
     // 【领域展开】词条：照一中杀的同款做法，用原生 poptip 链接；静态翻译即可，不依赖 lib.poptip.add
 //#noname-kit-begin translate:shuoye_if_domain_rule
     shuoye_if_domain_rule: "领域展开",
-    shuoye_if_domain_rule_info: "拥有此词条的技能为领域技。领域技可于出牌阶段弃置任意张手牌发动，展开持续X个回合的领域（X为弃置的牌数）。若展开前处于其他角色的领域内，弃置的牌数优先抵消其剩余回合数，抵消完后剩余部分才展开自己的领域。处于自己的领域内时不能再次展开。领域持续结束、领域中角色用牌数达到其体力上限或领域主人死亡时，领域解除。",
+    shuoye_if_domain_rule_info: "拥有此词条的技能为领域技（限定技，每局仅能成功展开一次）。<br>领域技可于出牌阶段，弃置任意张手牌发动，展开持续X个回合的领域（X为弃牌数）。<br>若展开前处于其他领域，则弃置的牌数优先抵消其他领域的剩余回合数，只有其他领域剩余回合数抵消完后，剩余的部分才能展开自己的领域。<br>也可于其他角色展开领域时发动，多名角色同时展开领域，以弃牌最多的角色的弃牌数同时抵消当前领域的剩余回合数，和其他角色的弃牌数，剩余的部分展开自己的领域。<br>处于自己的领域内时，不可展开领域。<br>成功展开领域后，该术式进入“术式熔断”：本局不可再次发动，需反转术式一类效果才能恢复；展开被对拼抵消或对拼没拼过时不算发动，不消耗次数也不熔断，但该领域技要到自己的下个回合开始时才能再次使用。<br>领域持续结束、领域中角色用牌数达到其体力上限或领域主人死亡时，领域解除。",
 //#noname-kit-end translate:shuoye_if_domain_rule
+//#noname-kit-begin translate:shuoye_shushi_rongduan
+    shuoye_shushi_rongduan: "术式熔断",
+    shuoye_shushi_rongduan_info: "成功展开领域后，该领域技进入术式熔断：本局无法再次发动，需反转术式一类效果才能恢复；被领域对拼抵消则不算发动。",
+//#noname-kit-end translate:shuoye_shushi_rongduan
     // 【iF五条悟】技能短名（_ab）：引擎 get.translation(skill, "skill") / get.rawName 以及很多技能面板都会优先读它
     //（没有 _ab 时引擎会退化成「全名前 2 个字」，见 get/index.js:3933-3940）
     // 短名通道用「全名的纯文字版」：上面主翻译里包了 span，凡是读 _ab 的界面（引擎 get.translation(skill,"skill")、
@@ -1831,5 +1835,54 @@ shuoye_kuanggu: "狂骨",
     shuoye_kuangsha: "狂鲨",
     shuoye_kuangsha_info: "你非因此法受到/造成伤害后可使用一张[水]。若使用前[水]为8，可执行一次[上善]。",
 //#noname-kit-end translate:shuoye_kuangsha
+//#noname-kit-begin translate:shuoye_hzyr_zhanji
+    shuoye_hzyr_zhanji: "斩击",
+    shuoye_hzyr_zhanji_info: "出牌阶段，你可重铸至少两张同名牌对至多等量角色造成一点伤害。",
+//#noname-kit-end translate:shuoye_hzyr_zhanji
+//#noname-kit-begin translate:shuoye_hzyr_rongqi
+    shuoye_hzyr_rongqi: "容器",
+    shuoye_hzyr_rongqi_info: `你摸牌时额外获得一张${get.poptip("shuoye_hzyr_fumopai")}，你使用非附魔牌造成伤害时令其手牌上限-1。`,
+//#noname-kit-end translate:shuoye_hzyr_rongqi
+//#noname-kit-begin translate:shuoye_hzyr_qikuo
+    shuoye_hzyr_qikuo: "契阔",
+    shuoye_hzyr_qikuo_info: `限定技，出牌阶段你可令一名角色将手牌替换成随机20张[${get.poptip("shuoye_hzyr_fumopai")}]，其失去这些牌前不可再获得牌。你获得[${get.poptip("shuoye_hzyr_plk_heishan")}]【${get.poptip("shuoye_hzyr_plk_shenminongjiale")}】【${get.poptip("shuoye_hzyr_plk_sihaijiexiongdi")}】。其死亡时你回满体力，失去【${get.poptip("shuoye_hzyr_plk_rongqi")}】获得【${get.poptip("shuoye_hzyr_plk_fanzhuan")}】[${get.poptip("shuoye_hzyr_plk_zhanji")}]。`,
+//#noname-kit-end translate:shuoye_hzyr_qikuo
+//#noname-kit-begin translate:shuoye_hzyr_heishan
+    shuoye_hzyr_heishan: "黑闪",
+    shuoye_hzyr_heishan_info: "出牌阶段，你可将任意张手牌当做一张[杀]使用或打出，若与目标手牌花色数相同则伤害+1，花色相同则不计入次数，结算后摸一张牌。",
+//#noname-kit-end translate:shuoye_hzyr_heishan
+//#noname-kit-begin translate:shuoye_hzyr_shenminongjiale
+    shuoye_hzyr_shenminongjiale: `<span class='shs-gold' style='color:#2B1B4E;-webkit-text-stroke:0.3px #E6D9FF;text-shadow:0 0 3px rgba(170,120,255,.85),0 0 9px rgba(70,20,140,.55);font-weight:700;'>神秘农家乐</span>`,
+    shuoye_hzyr_shenminongjiale_info: `${get.poptip("shuoye_if_domain_rule")}，所有角色手牌对你可见，你对一名角色使用牌时可获取其一种花色所有牌，若其结算后未死亡你交给其等量牌。`,
+//#noname-kit-end translate:shuoye_hzyr_shenminongjiale
+//#noname-kit-begin translate:shuoye_hzyr_sihaijiexiongdi
+    shuoye_hzyr_sihaijiexiongdi: `<span class='shs-gold' style='color:#123B2E;-webkit-text-stroke:0.3px #CFF0E2;text-shadow:0 0 3px rgba(90,220,160,.85),0 0 9px rgba(10,90,60,.55);font-weight:700;'>四海皆兄弟</span>`,
+    shuoye_hzyr_sihaijiexiongdi_info: "每名角色每轮限一次，受到/造成牌伤害时其可重铸一张同名牌令此伤害-1/+1",
+//#noname-kit-end translate:shuoye_hzyr_sihaijiexiongdi
+    // ===== 【虎杖悠仁】（咒术回战 · 黑闪王）=====
+    shuoye_huzhangyuren: "虎杖悠仁",
+    // 多字技能名不带【】：_ab 给纯文字全名，避免引擎退化成「全名前 2 字」
+    shuoye_hzyr_shenminongjiale_ab: "神秘农家乐",
+    shuoye_hzyr_sihaijiexiongdi_ab: "四海皆兄弟",
+    // 附魔牌：卡片上的标记名 + 描述词条（容器/契阔里的超链接都指向它）
+    shuoye_hzyr_fumo: "附魔",
+    shuoye_hzyr_fumopai: "附魔牌",
+    shuoye_hzyr_fumopai_info: "每回合仅能使用一张，不计入手牌上限，无次数限制不可被响应且造成的伤害+1，若令一名角色进入濒死使用者本局游戏不可使用同名牌。",
+    // 契阔的锁定标记：只在代码里做判定，卡片上不显示文字
+    shuoye_hzyr_qikuo_tag: "invisible",
+    // 标记技 / 隐藏状态技的中文名：不加的话点开标记会直接显示内部 id（如 shuoye_hzyr_shouxian_dn）
+    // shouxian_dn = 容器「使用非附魔牌造成伤害→其手牌上限-1」挂的状态；
+    // domain_cd = 领域对拼失败的冷却（神秘农家乐 / 无量空处 共用）
+    shuoye_hzyr_shouxian_dn: "手牌上限-X",
+    shuoye_domain_cd: "领域·冷却",
 };
+// 【虎杖悠仁】描述里的技能名超链接：用独立的词条 id（skill 类词条会被引擎自动加上〖〗，
+// 与原文的【】写法不一致），名字与解释直接复用技能自身的 translate，不重复维护文案。
+for (const key of ["rongqi", "qikuo", "heishan", "shenminongjiale", "sihaijiexiongdi", "zhanji"]) {
+    translates[`shuoye_hzyr_plk_${key}`] = translates[`shuoye_hzyr_${key}`];
+    translates[`shuoye_hzyr_plk_${key}_info`] = translates[`shuoye_hzyr_${key}_info`];
+}
+// 【反转术式】与五条悟共用同一个技能，词条直接指向它（不另建一份文案）
+translates["shuoye_hzyr_plk_fanzhuan"] = translates["shuoye_if_fanzhuan"];
+translates["shuoye_hzyr_plk_fanzhuan_info"] = translates["shuoye_if_fanzhuan_info"];
 export default translates;

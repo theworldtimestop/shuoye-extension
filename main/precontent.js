@@ -1,5 +1,45 @@
 import { lib, game, ui, get, ai, _status } from "noname";
 
+// ===== 【虎杖悠仁】附魔牌：卡面红色特效 =====
+// 引擎只会把 gaintag 的文字写进 card.node.gaintag，没法直接给卡面上色。
+// 这里补一条 addGaintag 钩子：带「附魔」标记的牌自动挂 CSS 类，样式做红光描边＋内发光，
+// 标记变更时同步增删类名；类名跟着卡节点走，牌在牌堆/手牌/弃牌堆间移动都不丢。
+// 钩子里只做 DOM 类名同步，不改变 addGaintag 原本的返回值与行为。
+function shuoyeInstallFumoStyle() {
+    try {
+        if (typeof document !== "undefined" && document.head && !document.getElementById("shuoye-hzyr-fumo-style")) {
+            const style = document.createElement("style");
+            style.id = "shuoye-hzyr-fumo-style";
+            style.innerHTML = [
+                ".card.shuoye-hzyr-fumo{box-shadow:0 0 0 2px rgba(255,58,58,.92),0 0 12px 3px rgba(255,40,40,.62);border-radius:6px;}",
+                ".card.shuoye-hzyr-fumo .image{box-shadow:inset 0 0 22px 6px rgba(255,40,40,.45);}",
+                ".card.shuoye-hzyr-fumo .gaintag{color:#ff3b30;font-weight:700;text-shadow:0 0 6px rgba(255,60,60,.95);}",
+            ].join("");
+            document.head.appendChild(style);
+        }
+    } catch (e) {}
+    try {
+        // lib.element.Card 是卡牌类；lib.element.card 是遗留 getter（直接返回 Card.prototype），这里两种都兼容
+        const cardProto = (lib.element && lib.element.Card && lib.element.Card.prototype) || (lib.element && lib.element.card) || null;
+        if (!cardProto || cardProto._shuoyeHzyrFumo) return;
+        const rawAddGaintag = cardProto.addGaintag;
+        if (typeof rawAddGaintag != "function") return;
+        cardProto.addGaintag = function () {
+            const result = rawAddGaintag.apply(this, arguments);
+            try {
+                if (this && this.classList) {
+                    // 附魔标记是 eternal_ 前缀的常驻标记（见 character/skill.js 的 TAG），两种都认
+                    const on = !!(this.hasGaintag && (this.hasGaintag("eternal_shuoye_hzyr_fumo") || this.hasGaintag("shuoye_hzyr_fumo")));
+                    if (on) this.classList.add("shuoye-hzyr-fumo");
+                    else this.classList.remove("shuoye-hzyr-fumo");
+                }
+            } catch (e) {}
+            return result;
+        };
+        cardProto._shuoyeHzyrFumo = true;
+    } catch (e) {}
+}
+
 // 【朔夜表情】引擎原生聊天表情面板（ui.click.chat）与联机发送都固定读取
 // image/emotion/<包名>/ 下的图片，所以启动时把扩展内图片复制到该目录，
 // 再补登记 _status.emotion_cache，让面板和联机发送立刻可用。
@@ -1512,6 +1552,13 @@ export async function precontent() {
             }
         }
     });
+
+    // 【虎杖悠仁】附魔牌的红色特效（卡面红光 + 标记配色）
+    try {
+        shuoyeInstallFumoStyle();
+    } catch (e) {
+        console.error("[朔夜] 附魔牌特效初始化失败", e);
+    }
 
     
 }

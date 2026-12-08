@@ -768,6 +768,18 @@ shuoye_weiyan: {
         trashBin: [],
     },
 //#noname-kit-end character:shuoye_shi_nutaocanglan
+//#noname-kit-begin character:shuoye_huzhangyuren
+    // 【虎杖悠仁】咒术回战 · 称号「黑闪王」 · 评级 SS（朔夜没有评级字段，这里只做设计记录）
+    // 势力：蜀；体力 4/4；初始护甲 0（不写 hujia）
+    shuoye_huzhangyuren: {
+        sex: "male",
+        hp: 4,
+        group: "shu",
+        skills: ["shuoye_hzyr_rongqi", "shuoye_hzyr_qikuo"],
+        img: "extension/朔夜/image/shuoye_hzyr.jpg",
+        trashBin: [],
+    },
+//#noname-kit-end character:shuoye_huzhangyuren
 };
 for (let i in characters) {
     characters[i].img = characters[i].img || `extension/朔夜/image/character/${i}.jpg`;
