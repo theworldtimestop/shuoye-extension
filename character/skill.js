@@ -35944,9 +35944,13 @@ shuoye_hzyr_sihaijiexiongdi: {
         },
         async content(event, trigger, player) {
             const cardName = get.name(trigger.card);
-            for (const who of lib.shuoyeHzyr.sihaiCandidates(trigger)) {
-                // 前一位可能已经改过伤害或改过状态，重新校验一次
-                if (!lib.shuoyeHzyr.sihaiCandidates(trigger).includes(who)) continue;
+            // 候选只算一次（原写法每轮循环都重算一遍列表再做 includes，O(n²) 且每次都要扫手牌）
+            const list = lib.shuoyeHzyr.sihaiCandidates(trigger);
+            for (const who of list) {
+                // 前一位可能已经把伤害改没（num 归 0）或自己已经用过/不在场，这里只做 O(1) 的廉价复核
+                if (!(Number(trigger.num) > 0)) return;
+                if (!who || !who.isAlive || !who.isAlive()) continue;
+                if (lib.shuoyeHzyr.sihaiUsed(who)) continue;
                 const isTarget = trigger.player == who;
                 const benefit = isTarget
                     ? get.attitude(who, trigger.source) < 0
@@ -36154,19 +36158,17 @@ _shuoye_hzyr_fumo_mod: {
                 return Infinity;
             },
             // 每回合仅能使用一张附魔牌；本局游戏不可使用被封的同名牌。
-            // 「打出 / 响应」不算「使用」，由 isResponding 分辨。
+            // 「打出 / 响应」不算「使用」，由 useBlocked 内部的 isResponding 分辨。
             cardEnabled(card, player, event) {
                 const z = lib.shuoyeHzyr;
                 if (!z) return;
-                if (z.isResponding(event)) return;
-                if (z.useBlocked(player, card)) return false;
+                if (z.useBlocked(player, card, event)) return false;
             },
             // cardEnabled2 管的是「这张物理牌能不能被选去用」：直接使用、作为技能转化材料都会走它
             cardEnabled2(card, player, event) {
                 const z = lib.shuoyeHzyr;
                 if (!z) return;
-                if (z.isResponding(event)) return;
-                if (z.useBlocked(player, card)) return false;
+                if (z.useBlocked(player, card, event)) return false;
             },
         },
     },
@@ -36253,6 +36255,11 @@ _shuoye_domain_yzs_guard: {
         // 这里在他们每个「领域展开」事件开始时（不论谁开的）补一个安全占位节点，
         // 已经有真领域节点时什么都不做。详见 lib.shuoyeIf.yzsSafeNode。
         trigger: { global: "yzs_ExpandDomainBegin" },
+        filter(event, player) {
+            // 全局技会被加进每个玩家的触发列表，这里只让「开领域的那一位」跑一次，
+            // 避免一次展开触发 N 遍（每遍都会 broadcastAll）
+            return !!event && event.player === player;
+        },
         async content(event, trigger, player) {
             lib.shuoyeIf.yzsSafeNode();
         },
@@ -37289,8 +37296,23 @@ if (!lib.shuoyeHzyr) {
                 return lib.shuoyeHzyr.isFumo(card);
             });
         },
+        // 手牌里附魔牌的张数（maxHandcardFinal 会高频调用，这里单趟计数、不分配中间数组）
         countFumoHand(player) {
-            return lib.shuoyeHzyr.fumoHand(player).length;
+            const z = lib.shuoyeHzyr;
+            if (!player || typeof player.getCards != "function") return 0;
+            const hs = player.getCards("h");
+            let count = 0;
+            for (let i = 0; i < hs.length; i++) {
+                const card = hs[i];
+                if (!card) continue;
+                const tag = card.gaintag;
+                if (tag && tag.length && tag.includes(z.TAG)) {
+                    count++;
+                    continue;
+                }
+                if (z.isFumo(card)) count++;
+            }
+            return count;
         },
         // 手牌里出现过的花色（去重后的数组，无花色的牌不计）
         handSuits(player) {
@@ -37332,16 +37354,19 @@ if (!lib.shuoyeHzyr) {
             }, value);
         },
         // ---------------- 每回合限用一张 / 使用封锁 / 不可被响应 ----------------
-        // player.phaseNumber 是引擎自己的「回合」计数：每进入该角色自己的一个回合 +1（在
-        // content.js 的 turn content 里自增并 broadcastAll 同步到各端），所以拿它当回合键，
-        // 天然就是「每名角色每个回合各限一张」；用 game.phaseNumber 会把「回合」误当成「阶段」。
+        // 回合键用 game.phaseNumber：它在 phasing（回合开始，content.js:2910）里每进入「一个回合」+1，
+        // 并由 game.syncState 同步到各端 → 不管是谁的回合，都是一个新回合，符合「每回合仅能使用一张」。
+        // 旧版用的是 player.phaseNumber：那个只在「该角色自己的回合」开始时 +1（content.js:2911），
+        // 于是自己回合里用掉一张后，同一轮里别人回合中再想使用会一直被挡住，表现成「每轮一张」。
         turnKey(player) {
-            return String((player && player.phaseNumber) || 0);
+            // 返回数字：这个函数在两个 mod 的热路径上，避免每次拼字符串
+            return Number(game.phaseNumber) || 0;
         },
         usedThisTurn(player) {
             const rec = player && player.storage && player.storage.shuoye_hzyr_fumo_used;
             if (!rec) return false;
-            return String(rec.turn) == lib.shuoyeHzyr.turnKey(player);
+            // Number() 兼容早期记录里存成字符串的 turn
+            return Number(rec.turn) === lib.shuoyeHzyr.turnKey(player);
         },
         markUsed(player) {
             if (!player) return;
@@ -37372,14 +37397,26 @@ if (!lib.shuoyeHzyr) {
             return false;
         },
         // 这张牌现在能不能「使用」：本局被封的同名牌 / 本回合已经用过一张附魔牌
-        useBlocked(player, card) {
+        // 这张牌现在能不能「使用」（被打出/响应的流程不算）。
+        // ⚠ 这里在每张手牌、每次 UI 刷新都会被调用，所以开头的快路径必须保持 O(1)：
+        //   - 本回合还没用过附魔牌、也没有被封的同名牌 → 直接放行，不做 get.name / 父事件链遍历。
+        useBlocked(player, card, event) {
             const z = lib.shuoyeHzyr;
             if (!player || !card) return false;
-            try {
-                const name = get.name(card);
-                if (name && z.banned(player).includes(name)) return true;
-            } catch (e) {}
-            if (z.cardIsFumo(card) && z.usedThisTurn(player)) return true;
+            const banned = player.storage && player.storage.shuoye_hzyr_banned;
+            const hasBanned = Array.isArray(banned) && banned.length > 0;
+            const used = z.usedThisTurn(player);
+            if (!hasBanned && !used) return false;
+            // 「打出 / 响应」不受使用限制
+            if (z.isResponding(event)) return false;
+            if (hasBanned) {
+                let name = null;
+                try {
+                    name = get.name(card);
+                } catch (e) {}
+                if (name && banned.includes(name)) return true;
+            }
+            if (used && z.cardIsFumo(card)) return true;
             return false;
         },
         // 通用的「不可被响应」：directHit 堵【闪】一类响应，nowuxie 堵【无懈】
