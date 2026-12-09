@@ -1,6 +1,6 @@
 {
   "version": "0.1.62",
-  "update": "新增神柑柠，祖国人增强",
+  "update": "新增神柑柠，增强祖国人，乙骨忧太阳间模式不再削弱",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -398,7 +398,7 @@
     "character/index.js": "2f7632cc6b46d1a4e6bdc154392ee3796ee3f35c",
     "character/intro.js": "c6ffa2f9888ca96d928c8cf2e634c05f0100f081",
     "character/pinyin.js": "10dd31f0d1ce38d0c83ee448cd7fd890d0b389f5",
-    "character/skill.js": "6d0c8b9ea57eb863b387bece472e2a5fe435866d",
+    "character/skill.js": "3a9503a870f9902153bf02a9c56efbae85db0d7c",
     "character/skill.js.bak-nilu-anim": "0ca573b31e2359403c692043b2a9d7cf996476cb",
     "character/skill.js.bak-nilu-anim2": "67cabbd602699bc5dd1f19dc9f2c4e5f9313343d",
     "character/skillPatch.js": "f6b50867d3c162a8f824ef1f4b2fbed067574be2",
@@ -588,7 +588,7 @@
     "image/shuoye_zhuangshi.jpg": "87d7a46759d454080b44dfac4cbffa3d7668cd4b",
     "info.json": "14e6930500a2039638a607185d3237f123187a63",
     "LICENSE": "7713a1753ce88f2c7e6b054ecc8e4c786df76300",
-    "main/config.js": "852ecfe5ea090dc944768ea099b0b2c72094f783",
+    "main/config.js": "020347955809900674df96772bbcd22b433b14c4",
     "main/content.js": "90f317da7d0023e950a07ffbe1e812739f85f907",
     "main/lixinfx.js": "4dd0a970b4c8482143198582a034d63635e61913",
     "main/package.js": "507519d13fd04ac018ca427d7b9f6fea7f14126f",

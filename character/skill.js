@@ -15743,7 +15743,7 @@ shuoye_weituan: {
                 if (typeof lib.shuoyeInstallDieAfterTrap === "function") lib.shuoyeInstallDieAfterTrap();
             } catch (e) {}
             game.broadcastAll(
-                (lx, master, weaken) => {
+                (lx, master) => {
                     lx.storage.shuoye_master_pid = master.playerid;
                     master.storage.shuoye_liixiang_pid = lx.playerid;
                     lx.storage.shuoye_summon = true;
@@ -15789,11 +15789,7 @@ shuoye_weituan: {
                     try {
                         if (typeof lx.maxHp !== "number") lx.maxHp = 3;
                         if (typeof lx.hp !== "number") lx.hp = lx.maxHp;
-                        // 削弱武将：召唤时里香初始 2/2
-                        if (weaken) {
-                            lx.maxHp = 2;
-                            lx.hp = 2;
-                        }
+                        // 阳间模式不再削弱：召唤时里香就是本体 3/3
                         for (const skill of ["shuoye_liixiang_chunai", "shuoye_lingzhou", "shuoye_chengfo", "shuoye_liixiang_ai"]) {
                             if (!lx.hasSkill(skill)) lx.addSkill(skill);
                         }
@@ -15862,8 +15858,7 @@ shuoye_weituan: {
                     };
                 },
                 liixiang,
-                player,
-                !!lib.config.extension_朔夜_qumoshi
+                player
             );
             await liixiang.draw(4);
             game.log(player, "召唤了", liixiang);
@@ -16835,7 +16830,8 @@ shuoye_weituan: {
                         p.revive(num);
                     },
                     lx,
-                    lib.config.extension_朔夜_qumoshi ? 2 : 3
+                    // 阳间模式不再削弱：里香复活固定回本体 3 血
+                    3
                 );
                 game.log(lx, "复活了");
                 return;
@@ -17040,7 +17036,8 @@ shuoye_weituan: {
                     p.revive(num);
                 },
                 lx,
-                lib.config.extension_朔夜_qumoshi ? 3 : 6
+                // 阳间模式不再削弱：复活固定 6 血
+                6
             );
             lx.changeSkin({ characterName: "shuoye_liixiang" }, "shuoye_liixiang_fo");
             const records = lib.skill.shuoye_lingzhou.getRecords(lx);
