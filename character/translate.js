@@ -431,7 +431,7 @@ const translates = {
 //#noname-kit-end translate:shuoyechaoneng
 //#noname-kit-begin translate:shuoyeqiuxin
     shuoyeqiuxin: "求心",
-    shuoyeqiuxin_info: "锁定技，你使用牌被响应后本回合非锁定技失效。此牌结算后其他角色可依次对你使用一张牌。",
+    shuoyeqiuxin_info: "锁定技，你使用牌被响应后本回合非锁定技失效。此牌结算后其他角色可依次对你使用一张牌。每轮结束时，若你本轮未受到伤害，你摸一张牌。",
 //#noname-kit-end translate:shuoyeqiuxin
 //#noname-kit-begin translate:shuoyedengshen
     shuoyedengshen: "登神",

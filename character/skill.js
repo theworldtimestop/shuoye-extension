@@ -7320,6 +7320,7 @@ const skills = {
             global: ["useCard", "respond"],
         },
         forced: true,
+        group: ["shuoyeqiuxin_round"],
         filter(event, player) {
             if (!event.respondTo || !Array.isArray(event.respondTo)) {
                 return false;
@@ -7354,6 +7355,29 @@ const skills = {
         },
     },
 //#noname-kit-end skill:shuoyeqiuxin
+//#noname-kit-begin skill:shuoyeqiuxin_round
+    // 【求心】新增：每轮结束时，若本轮未受到伤害，摸一张牌。
+    // 用“轮历史”而不是“回合历史”：player.getHistory 只盖当前回合，而一轮跨多个角色的回合，
+    // 本轮数据在 player.hasRoundHistory / iterRoundHistory 里。
+    shuoyeqiuxin_round: {
+        charlotte: true,
+        forced: true,
+        silent: true,
+        popup: false,
+        trigger: {
+            global: "roundEnd",
+        },
+        filter(event, player) {
+            return !player.hasRoundHistory("damage", function (evt) {
+                return evt.num > 0;
+            });
+        },
+        async content(event, trigger, player) {
+            await player.draw();
+            game.log(player, "因", "#g【求心】", "本轮未受到伤害，摸一张牌");
+        },
+    },
+//#noname-kit-end skill:shuoyeqiuxin_round
 //#noname-kit-begin skill:shuoyedengshen
     shuoyedengshen: {
         init(player, skill) {
