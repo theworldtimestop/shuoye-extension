@@ -714,7 +714,7 @@ const translates = {
 //#noname-kit-end translate:shuoye_poxi
 //#noname-kit-begin translate:shuoye_jieying
     shuoye_jieying: "劫营",
-    shuoye_jieying_info: "你的回合开始/结束时，可令一名角色于其回合对应时机摸1张牌选择一项①令你观看并任意使用其手牌②令你可获得其一种类型所有牌。",
+    shuoye_jieying_info: "你的回合开始/结束时，可令一名角色于其回合对应时机摸1张牌选择一项①令你观看并任意使用其手牌②令你可获得其区域内一种类型所有牌。",
 //#noname-kit-begin translate:shuoye_jieying_mark
     shuoye_jieying_mark: "营",
     shuoye_jieying_mark_bg: "营",
