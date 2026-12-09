@@ -10180,15 +10180,38 @@ shuoye_weituan: {
                 // 你弃置数不小于其：摸差值数牌
                 if (mine > theirs) await player.draw(mine - theirs);
                 // 并可视为使用一张只能指定单个目标的基本牌或普通锦囊牌
-                const list = get.inpileVCardList(function (info) {
-                    const name = info[2];
+                // 「只能指定单个目标」的判定：
+                // 1) 桃 / 酒 / 无中生有在牌定义里都写的 selectTarget: -1（+ 只能自己），
+                //    所以不能拿「必须等于 1」去判——要先识别 -1=
+                //    不限张数/全选，改成数当前实际合法目标，最多只有一个人才能算单目标；
+                // 2) 名义上是 1 的（杀、决斗、火攻、过河拆桥、顺手牵羊…）直接收；
+                // 3) 多目标 / 无目标 / 复合目标（【借刀杀人】要选两个人）一律不要。
+                const shuoyeIsSingleTargetCard = function (name, nature) {
                     const type = get.type(name);
                     if (type != "basic" && type != "trick") return false;
                     const infox = get.info({ name: name });
-                    // 只收「只能指定单个目标」的：多目标、无目标、复合目标（如【借刀杀人】要选两个人）都不要
                     if (!infox || infox.global || infox.notarget || infox.multitarget || infox.complexTarget) return false;
                     const select = get.select(infox.selectTarget);
-                    return select[0] == 1 && select[1] == 1;
+                    if (select[0] === -1 || select[1] === -1) {
+                        const cardx = { name: name, nature: nature, isCard: true };
+                        let count = 0;
+                        for (const current of game.players.concat(game.dead || [])) {
+                            if (!current) continue;
+                            if (lib.filter.targetEnabled(cardx, player, current)) {
+                                count++;
+                                if (count > 1) return false;
+                            }
+                        }
+                        return count <= 1;
+                    }
+                    if (select[0] < 1) return false;
+                    return select[1] === 1;
+                };
+                const list = get.inpileVCardList(function (info) {
+                    if (!shuoyeIsSingleTargetCard(info[2], info[3])) return false;
+                    // 只列「现在真能用」的：桃要自己受伤、杀要有距离内目标、无中随时可用……
+                    // 否则列表里一堆发灰的牌，看着像没生效
+                    return player.hasUseTarget({ name: info[2], nature: info[3] }, null, false);
                 });
                 if (list.length) {
                     const next2 = player.chooseButton(["魄袭：可视为使用一张牌（取消则不使用）", [list, "vcard"]]);
