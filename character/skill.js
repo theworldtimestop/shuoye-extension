@@ -7629,7 +7629,7 @@ const skills = {
         filterTarget: function (card, player, target) {
             return player != target;
         },
-        prompt2: "令一名其他角色失去X点体力并增加X点护甲（X为此技能已发动次数，首次为1，之后递增，至多为目标体力值）；若其未因此死亡，则你的下个回合开始时刷新此技能",
+        prompt2: "令一名其他角色失去X点体力并增加X点护甲（X为此技能已发动次数，首次为1，之后递增，至多为目标体力值），然后你摸X张牌；若其未因此死亡，则你的下个回合开始时刷新此技能",
         async content(event, trigger, player) {
             const target = event.target;
             player.awakenSkill("shuoye_qiyuan");
@@ -7642,6 +7642,8 @@ const skills = {
                 await target.loseHp(num);
                 await target.changeHujia(num, null, true);
             }
+            // 新增：然后你摸 X 张牌（X 与上面的数值相同，即“已发动次数且不超过目标体力值”）
+            if (num > 0) await player.draw(num);
             if (!target.isAlive()) return;
             player.storage.shuoye_qiyuan_refresh = true;
             player.addSkill("shuoye_qiyuan_revive");

@@ -938,7 +938,7 @@ const translates = {
 //#noname-kit-end translate:shuoye_wanxiang
 //#noname-kit-begin translate:shuoye_qiyuan
     shuoye_qiyuan:'祈愿',
-    shuoye_qiyuan_info:'限定技，出牌阶段，你令一名其他角色失去X点体力并增加X点护甲（X为此技能已发动次数，首次为1，之后递增，至多为目标体力值）；若其未因此死亡，则你的下个回合开始时刷新此技能。',
+    shuoye_qiyuan_info:'限定技，出牌阶段，你令一名其他角色失去X点体力并增加X点护甲（X为此技能已发动次数，首次为1，之后递增，至多为目标体力值），然后你摸X张牌；若其未因此死亡，则你的下个回合开始时刷新此技能。',
 //#noname-kit-end translate:shuoye_qiyuan
 //#noname-kit-begin translate:shuoye_chudan
     shuoye_chudan:"初诞",
