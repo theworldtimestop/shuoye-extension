@@ -10080,8 +10080,331 @@ shuoye_weituan: {
     },
 //#noname-kit-end skill:shuoye_lichang
 
+//#noname-kit-begin skill:shuoye_poxi
+    shuoye_poxi: {
+        audio: "ext:朔夜/audio/skill:3",
+        enable: "phaseUse",
+        usable: 1,
+        // 观看其手牌并与其弃置共四张牌：目标必须是其他角色；双方合计至少有一张可弃置的手牌
+        filterTarget(card, player, target) {
+            if (target == player || target.countCards("h") == 0) return false;
+            return (
+                target.getCards("h").some(function (i) {
+                    return lib.filter.canBeDiscarded(i, target, player);
+                }) ||
+                player.getCards("h").some(function (i) {
+                    return lib.filter.canBeDiscarded(i, player, player);
+                })
+            );
+        },
+        async content(event, trigger, player) {
+            const target = event.target;
+            // 能弃置的牌：你与其手牌里「能被你弃置」的那些
+            const playerCards = player.getCards("h").filter(function (i) {
+                return lib.filter.canBeDiscarded(i, player, player);
+            });
+            const targetCards = target.getCards("h").filter(function (i) {
+                return lib.filter.canBeDiscarded(i, target, player);
+            });
+            // 任意张（1~4）花色不同的牌：双方手牌里至少得有一张能弃置的牌才能选
+            if (!playerCards.length && !targetCards.length) return;
+            const playerDiscarding = [];
+            const targetDiscarding = [];
+            // 观看其手牌 + 选牌：同时列出双方手牌（与官方【魄袭】一致，选牌即等同观看）
+            let next;
+            if (playerCards.length) {
+                next = player.chooseButton([1, 4], ["你的手牌", playerCards, get.translation(target) + "的手牌", targetCards], true);
+            } else {
+                next = player.chooseButton([1, 4], [get.translation(target) + "的手牌", targetCards], true);
+            }
+            next.set("target", target);
+            next.set("filterButton", function (button) {
+                const playerx = get.player();
+                const owner = get.owner(button.link);
+                if (owner && !lib.filter.canBeDiscarded(button.link, owner, playerx)) return false;
+                // 花色必须互不相同（同一花色只能选一张，与官方【魄袭】一致，但不要求凑满四种）
+                const suit = get.suit(button.link);
+                return ui.selected.buttons.every(function (other) {
+                    return get.suit(other.link) != suit;
+                });
+            });
+            next.set("ai", function (button) {
+                const evt = _status.event;
+                const targetx = evt.target;
+                const playerx = get.player();
+                const card = button.link;
+                const suit = get.suit(card);
+                const chosen = ui.selected.buttons.map(function (b) {
+                    return b.link;
+                });
+                if (
+                    chosen.some(function (i) {
+                        return get.suit(i) == suit;
+                    })
+                )
+                    return 0;
+                const value = get.value(card) || 1;
+                const targetHand = targetx && targetx.getCards ? targetx.getCards("h") : [];
+                const ownCount = playerx && typeof playerx.countCards == "function" ? playerx.countCards("h") : 0;
+                if (targetHand.includes(card)) {
+                    const fromTarget = chosen.filter(function (i) {
+                        return targetHand.includes(i);
+                    }).length;
+                    // 弃对方的牌是纯收益，但最多两张，且得留得下同样多的自己的牌来配平
+                    // （你弃置数 < 其就要扣体力上限）
+                    const cap = Math.min(2, ownCount);
+                    if (fromTarget >= cap) return 0;
+                    return 3 + value / 100;
+                }
+                // 自己的牌：越便宜越想丢
+                return 10 - value;
+            });
+            const result = await next.forResult();
+            if (!result.bool || !result.links || !result.links.length) return;
+            for (const card of result.links) {
+                if (get.owner(card) === player) playerDiscarding.push(card);
+                else targetDiscarding.push(card);
+            }
+            // 同时弃置两方手牌：一次 loseAsync + discardMultiple，避免两次 discard 在联机里状态不同步
+            const lose_list = [];
+            if (playerDiscarding.length) lose_list.push([player, playerDiscarding]);
+            if (targetDiscarding.length) lose_list.push([target, targetDiscarding]);
+            if (lose_list.length > 1) {
+                await game.loseAsync({ lose_list: lose_list, discarder: player }).setContent("discardMultiple");
+            } else if (lose_list.length == 1) {
+                await lose_list[0][0].discard(lose_list[0][1]);
+            }
+            const mine = playerDiscarding.length;
+            const theirs = targetDiscarding.length;
+            if (mine >= theirs) {
+                // 你弃置数不小于其：摸差值数牌
+                if (mine > theirs) await player.draw(mine - theirs);
+                // 并可视为使用一张只能指定单个目标的基本牌或普通锦囊牌
+                const list = get.inpileVCardList(function (info) {
+                    const name = info[2];
+                    const type = get.type(name);
+                    if (type != "basic" && type != "trick") return false;
+                    const infox = get.info({ name: name });
+                    // 只收「只能指定单个目标」的：多目标、无目标、复合目标（如【借刀杀人】要选两个人）都不要
+                    if (!infox || infox.global || infox.notarget || infox.multitarget || infox.complexTarget) return false;
+                    const select = get.select(infox.selectTarget);
+                    return select[0] == 1 && select[1] == 1;
+                });
+                if (list.length) {
+                    const next2 = player.chooseButton(["魄袭：可视为使用一张牌（取消则不使用）", [list, "vcard"]]);
+                    next2.set("filterButton", function (button) {
+                        const playerx = get.player();
+                        // 第三参 false = 不计入次数限制，与下面 chooseUseTarget 的 addCount=false 保持一致
+                        return playerx.hasUseTarget({ name: button.link[2], nature: button.link[3] }, null, false);
+                    });
+                    next2.set("ai", function (button) {
+                        const playerx = get.player();
+                        return playerx.getUseValue({ name: button.link[2], nature: button.link[3] });
+                    });
+                    const result2 = await next2.forResult();
+                    if (result2.bool && result2.links && result2.links.length) {
+                        // 最后那个 false = addCount=false：不计入使用次数，且跳过次数上限校验（无次数限制）
+                        await player.chooseUseTarget({ name: result2.links[0][2], nature: result2.links[0][3], isCard: true }, [], true, false);
+                    }
+                }
+            } else {
+                // 你弃置数小于其：体力上限-1，摸你弃置数张牌
+                await player.loseMaxHp();
+                if (mine > 0) await player.draw(mine);
+            }
+        },
+        ai: {
+            order: 6,
+            result: {
+                target(target, player) {
+                    const mine = player.countCards("h");
+                    const theirs = target.countCards("h");
+                    if (!mine && !theirs) return 0;
+                    // 对友方：弃友方的牌是亏的，只有在没有敌方目标时才考虑
+                    if (get.attitude(player, target) > 0) return -1;
+                    // 任意张：自己手牌里只要有一张能弃，就能只弃自己的牌走进摸牌分支；
+                    // 自己一张牌都没有时只能全弃对方的，就要扣体力上限了
+                    return mine > 0 ? 1 : -2;
+                },
+            },
+        },
+    },
+//#noname-kit-end skill:shuoye_poxi
+//#noname-kit-begin skill:shuoye_jieying
+    shuoye_jieying: {
+        audio: "ext:朔夜/audio/skill:3",
+        trigger: {
+            player: ["phaseBegin", "phaseEnd"],
+        },
+        filter(event, player) {
+            return game.hasPlayer(function (current) {
+                return current.isIn();
+            });
+        },
+        async cost(event, trigger, player) {
+            // 选一名角色（任意角色，含自己）；取消选择即不发动
+            const next = player.chooseTarget(get.prompt2("shuoye_jieying"), [1, 1], function (card, playerx, target) {
+                return target.isIn();
+            });
+            next.set("ai", function (target) {
+                const playerx = get.player();
+                // 只挑敌方：其要摸一张牌再付出手牌代价
+                return -get.attitude(playerx, target);
+            });
+            const result = await next.forResult();
+            if (result.bool && result.targets && result.targets.length) {
+                event.result = { bool: true, targets: result.targets };
+            } else {
+                event.result = { bool: false };
+            }
+        },
+        async content(event, trigger, player) {
+            const target = event.targets[0];
+            // 1. 其摸一张牌
+            await target.draw();
+            // 2. 由其选择一项：SP 怒涛·沧岚 同款 dialogcontrol 弹窗，只能点选项、没有取消
+            const controls = ["①令" + get.translation(player) + "观看并任意使用你的手牌", "②令" + get.translation(player) + "获得你一种类型的所有牌"];
+            const next = target.chooseControl(controls).set("dialogcontrol", true).set("prompt", "劫营：选择一项（不可取消）");
+            next.set("shuoyeOwner", player);
+            next.set("ai", function () {
+                const targetx = get.player();
+                const owner = _status.event.shuoyeOwner;
+                const hand = targetx.getCards("h");
+                if (!hand.length || !owner) return 0;
+                // 友方：选②让其把一整类牌拿到手里；敌方：选损失小的一项
+                if (get.attitude(targetx, owner) > 0) return 1;
+                const count = {};
+                for (const card of hand) {
+                    const type = get.type2(card, targetx);
+                    count[type] = (count[type] || 0) + 1;
+                }
+                let max = 0;
+                for (const type in count) {
+                    max = Math.max(max, count[type]);
+                }
+                return max <= Math.ceil(hand.length / 2) ? 1 : 0;
+            });
+            const result = await next.forResult();
+            const control = result.control || (typeof result.bool == "string" ? result.bool : controls[0]);
+            if (control == controls[0]) {
+                // ①观看其手牌，并逐张以你的身份使用（遵守距离/次数/目标限制，随时可停）
+                await player.viewHandcards(target);
+                let guard = 0;
+                while (guard++ < 20) {
+                    const usable = target.getCards("h").filter(function (card) {
+                        // 第二参 null = 受距离限制；第三参 true = 受使用次数限制（正常规则使用）
+                        return player.hasUseTarget({ name: get.name(card, target), nature: get.nature(card, target), cards: [card] }, null, true);
+                    });
+                    if (!usable.length) break;
+                    const next2 = player.chooseButton(["劫营：是否使用" + get.translation(target) + "的一张手牌？（取消则结束）", usable]);
+                    next2.set("ai", function (button) {
+                        const playerx = get.player();
+                        const owner2 = get.owner(button.link);
+                        return playerx.getUseValue({ name: get.name(button.link, owner2), nature: get.nature(button.link, owner2) });
+                    });
+                    const result2 = await next2.forResult();
+                    if (!result2.bool || !result2.links || !result2.links.length) break;
+                    const card = result2.links[0];
+                    const cardx = { name: get.name(card, target), nature: get.nature(card, target), cards: [card] };
+                    try {
+                        const next3 = player.chooseUseTarget(cardx, [card], true);
+                        if (card.name == cardx.name && get.is.sameNature(card, cardx, true)) next3.viewAs = false;
+                        await next3;
+                    } catch (e) {
+                        try {
+                            console.warn("[朔夜] 劫营·使用其手牌 结算异常", e);
+                        } catch (err) {}
+                        break;
+                    }
+                    // 牌没离开其手牌（结算失败）则中断，避免死循环
+                    if (target.getCards("h").includes(card)) break;
+                }
+            } else {
+                // ②获得其区域内某一种类型（基本/锦囊/装备）的所有牌，类型由你选择
+                const types = [];
+                for (const card of target.getCards("hej")) {
+                    const type = get.type2(card, target);
+                    if (type && !types.includes(type)) types.push(type);
+                }
+                if (!types.length) return;
+                const controls2 = types.map(function (type) {
+                    return get.translation(type) + "牌";
+                });
+                const next4 = player.chooseControl(controls2).set("dialogcontrol", true).set("prompt", "劫营：选择一种类型（获得其区域内该类型的所有牌）");
+                next4.set("shuoyeTarget", target);
+                next4.set("ai", function () {
+                    const targetx = _status.event.shuoyeTarget;
+                    const list = _status.event.controls || [];
+                    if (!targetx) return 0;
+                    let best = 0;
+                    let bestNum = -1;
+                    for (let i = 0; i < list.length; i++) {
+                        const num = targetx.getCards("hej").filter(function (card) {
+                            return get.translation(get.type2(card, targetx)) + "牌" == list[i];
+                        }).length;
+                        if (num > bestNum) {
+                            bestNum = num;
+                            best = i;
+                        }
+                    }
+                    return best;
+                });
+                const result4 = await next4.forResult();
+                const control4 = result4.control || (typeof result4.bool == "string" ? result4.bool : controls2[0]);
+                const index = Math.max(0, controls2.indexOf(control4));
+                const type = types[index] || types[0];
+                const cards = target.getCards("hej").filter(function (card) {
+                    return get.type2(card, target) == type;
+                });
+                if (cards.length) await player.gain(cards, target, "gain2");
+            }
+        },
+        ai: {
+            expose: 0.2,
+        },
+    },
+//#noname-kit-end skill:shuoye_jieying
+//#noname-kit-begin skill:shuoye_hzyr_fumo_clear
+    // 【虎杖悠仁】附魔牌进弃牌堆就消除附魔：由 lib.shuoyeHzyr.ensureGlobal() 注册成全局技。
+    // 只看本次事件自己带的牌（不调 getd() 遍历 cardMove 历史），联机时靠 broadcastAll 同步标记。
+    shuoye_hzyr_fumo_clear: {
+        charlotte: true,
+        forced: true,
+        popup: false,
+        silent: true,
+        nopop: true,
+        // 性能：loseAfter 最频繁，用 player 角色触发（只有失去牌的那个人匹配），
+        // 一次失去牌只评估 1 次，而不是每个角色各评估一次；死亡/离场角色的弃牌也要清，所以开 forceDie/forceOut。
+        // loseAsync / cardsDiscard 事件没有稳定的事件主角色，只能走 global。
+        forceDie: true,
+        forceOut: true,
+        trigger: {
+            player: "loseAfter",
+            global: ["loseAsyncAfter", "cardsDiscardAfter"],
+        },
+        filter(event) {
+            const z = lib.shuoyeHzyr;
+            if (!z || typeof z.fumoInEvent != "function") return false;
+            // 扫到的结果缓存在事件上，content 直接复用，不再扫一遍
+            const cards = z.fumoInEvent(event);
+            event._shuoyeFumoClear = cards;
+            return cards.length > 0;
+        },
+        async content(event, trigger, player) {
+            // 全局技会对每个角色各触发一次，但触发内容是依次执行的：
+            // 第一个执行的人清掉附魔后打标记，后面的人直接返回，不重复扫牌、不重复广播
+            if (trigger._shuoyeFumoCleared) return;
+            trigger._shuoyeFumoCleared = true;
+            const z = lib.shuoyeHzyr;
+            if (!z) return;
+            const cards = trigger._shuoyeFumoClear || [];
+            if (cards.length) z.clearFumo(cards);
+        },
+    },
+//#noname-kit-end skill:shuoye_hzyr_fumo_clear
 //#noname-kit-begin skill:shuoye_quedi
     "shuoye_quedi": {
+        audio: "ext:朔夜/audio/skill:2",
         trigger: {
             player: "useCardToPlayered",
         },
@@ -10213,6 +10536,16 @@ shuoye_weituan: {
 //#noname-kit-end skill:shuoye_quedi
 //#noname-kit-begin skill:shuoye_zhuifeng
     "shuoye_zhuifeng": {
+        // 台词展示：千幻聆音与原生台词页都读这个列表，所以把【使用】的两句（原版文鸯【椎锋】）
+        // 与【次数】的两句（原版文鸯【冲坚】）一共四句全列在这里。
+        // 实际播放不受影响：使用/打出走的是 chooseButton 生成的 shuoye_zhuifeng_backup
+        // （backup 里的 audio 只有椎锋两句），次数走的是 subSkill.use 自己的 audio（冲坚两句）。
+        audio: [
+            "ext:朔夜/audio/skill/shuoye_zhuifeng1.mp3",
+            "ext:朔夜/audio/skill/shuoye_zhuifeng2.mp3",
+            "ext:朔夜/audio/skill/shuoye_zhuifeng_use1.mp3",
+            "ext:朔夜/audio/skill/shuoye_zhuifeng_use2.mp3",
+        ],
         enable: ["chooseToUse", "chooseToRespond"],
         filter: function (event, player) {
             if ((player.storage.shuoye_zhuifeng_used || 0) >= (2 + player.countMark('shuoye_zhuifeng'))) return false;
@@ -10245,6 +10578,11 @@ shuoye_weituan: {
                     filterCard: () => false,
                     selectCard: -1,
                     ignoreMod: true,
+                    // 【台词】chooseButton 造出来的「使用」走的是 <技能>_backup 这个技能名，
+                    // 引擎只读 lib.skill[<技能>_backup].audio（见 content.ts 的 chooseToUse：
+                    // lib.skill[`${event.buttoned}_backup`].audio 会被广播下去），
+                    // 所以这里得把两条椎锋台词完整路径挂到 backup 上，否则语音永远不响。
+                    audio: ["ext:朔夜/audio/skill/shuoye_zhuifeng1.mp3", "ext:朔夜/audio/skill/shuoye_zhuifeng2.mp3"],
                     precontent: function () {
                         player.storage.shuoye_zhuifeng_used = (player.storage.shuoye_zhuifeng_used || 0) + 1;
                         player.markSkill('shuoye_zhuifeng_used');
@@ -10340,6 +10678,8 @@ shuoye_weituan: {
                 "_priority": 0,
             },
             use: {
+                // 台词：原版文鸯【冲坚】两句（「次数」部分）
+                audio: "ext:朔夜/audio/skill:2",
                 enable: "phaseUse",
                 usable: 1,
                 direct: true,
@@ -10426,6 +10766,7 @@ shuoye_weituan: {
 //#noname-kit-end skill:shuoye_zhuifeng
 //#noname-kit-begin skill:shuoye_choujue
     "shuoye_choujue": {
+        audio: "ext:朔夜/audio/skill:2",
         trigger: {
             source: ["dying", "dieBegin"],
         },
@@ -37264,6 +37605,51 @@ if (!lib.shuoyeHzyr) {
             } catch (e) {}
             return false;
         },
+        // 本事件里“真的进了弃牌堆”的附魔牌。
+        // 只看事件自带的牌（lose 看 event.cards + position、loseAsync 看 lose_list、cardsDiscard 看 cards），
+        // 不用 event.getd()：它会遍历全局 cardMove 历史，而 loseAfter 触发频繁，挂在全局技上会拖慢对局。
+        // 也别直接用 get.position(card)：不带第二参时处理区（ui.ordering）也会判成 "d"。
+        fumoInEvent(event) {
+            const z = lib.shuoyeHzyr;
+            const list = [];
+            if (!event || typeof event != "object") return list;
+            const add = function (cards) {
+                if (!cards || !cards.length) return;
+                for (const card of cards) {
+                    if (z.isFumo(card) && !list.includes(card)) list.push(card);
+                }
+            };
+            if (event.name == "cardsDiscard") {
+                add(event.cards);
+            } else if (event.name == "loseAsync") {
+                for (const item of event.lose_list || []) {
+                    if (item) add(item[1]);
+                }
+            } else if (event.name == "lose") {
+                if (event.position == ui.discardPile) add(event.cards);
+            }
+            return list.filter(function (card) {
+                return get.position(card, true) == "d";
+            });
+        },
+        // 洗掉这些牌上的附魔（标记 + storage 双保险一起清），内部走 broadcastAll，联机安全
+        clearFumo(cards) {
+            const list = (Array.isArray(cards) ? cards : [cards]).filter(Boolean);
+            if (!list.length) return;
+            game.broadcastAll(
+                function (target, tag) {
+                    for (const card of target) {
+                        if (!card) continue;
+                        try {
+                            if (card.storage) delete card.storage.shuoyeHzyrFumo;
+                            if (typeof card.removeGaintag == "function") card.removeGaintag(tag);
+                        } catch (e) {}
+                    }
+                },
+                list,
+                lib.shuoyeHzyr.TAG
+            );
+        },
         // 给实体牌打附魔标记（标记 + storage 双保险），内部走 broadcastAll，联机安全
         markFumo(cards) {
             const z = lib.shuoyeHzyr;
@@ -37492,7 +37878,7 @@ if (!lib.shuoyeHzyr) {
         ensureGlobal() {
             try {
                 if (!lib.skill || !lib.skill.global) return;
-                for (const skill of ["shuoye_hzyr_fumo_rule", "_shuoye_hzyr_fumo_mod"]) {
+                for (const skill of ["shuoye_hzyr_fumo_rule", "_shuoye_hzyr_fumo_mod", "shuoye_hzyr_fumo_clear"]) {
                     if (!lib.skill[skill]) continue;
                     if (lib.skill.global.includes(skill)) continue;
                     game.addGlobalSkill(skill);

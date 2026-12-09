@@ -756,6 +756,20 @@ shuoye_weiyan: {
         trashBin: [],
     },
 //#noname-kit-end character:shuoye_huan_tianjiangshi
+//#noname-kit-begin character:shuoye_shenganning
+    // 【神柑柠】同素异形·神甘宁 · 称号「永别天过」 · 评级 S
+    shuoye_shenganning: {
+        sex: "female",
+        hp: 3,
+        maxHp: 6,
+        hujia: 0,
+        group: "shen",
+        skills: ["shuoye_poxi", "shuoye_jieying"],
+        img: "extension/朔夜/image/shuoye_shenganning.jpg",
+        dieAudios: ["ext:朔夜/audio/die/shuoye_shenganning1.mp3"],
+        trashBin: [],
+    },
+//#noname-kit-end character:shuoye_shenganning
 //#noname-kit-begin character:shuoye_shi_nutaocanglan
     shuoye_shi_nutaocanglan: {
         sex: "female",

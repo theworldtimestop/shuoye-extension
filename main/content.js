@@ -593,6 +593,8 @@ export async function content(config, pack) {
             "shuoye_majunke", "shuoye_yuantoushanwo", "shuoye_shebengnainyin", "shuoye_quanmoutianbaohuo",
             "shuoye_luotong", "shuoye_yizhisilang", "shuoye_sanlunxia", "shuoye_make",
             "shuoye_zhaoyun", "shuoye_huangtian", "shuoye_tianxundao",
+            // 【神柑柠】评级 S（千幻的 S 对应引擎 rare 档）
+            "shuoye_shenganning",
             // 【势怒涛沧岚】评级 S（千幻的 S 对应引擎 rare 档）
             "shuoye_shi_nutaocanglan",
         ],

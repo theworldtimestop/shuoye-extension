@@ -182,6 +182,71 @@ function shuoyeHtInstallNamePrefix() {
 }
 shuoyeHtInstallNamePrefix();
 
+// ===== 【神柑柠】名字里的「神」蓝色流光 =====
+// 官方 lib.namePrefix 里「神」是金色 #faecd1 + nature orangemm（神甘宁 / 神张辽 / 本包神郭嘉都用它），
+// 而 get.prefixSpan(prefix, name) 的第二个参数是**武将ID**（见 get/index.js 的 slimNameHorizontal），
+// 所以这里只给 shuoye_shenganning 返回蓝色流光的 span；其他神系武将手动复刻 prefixSpan 的默认分支，
+// 观感与官方完全一致。颜色只用内联 color / 描边 / text-shadow，流光靠 @keyframes 脉冲 text-shadow，
+// 不动文字透明度（避免某些渲染环境下文字透明、只剩个颜色空壳）。
+// 同时跟随设置里的「武将前缀」：关闭 → 空串；简易 → 无色纯文字。
+function shuoyeSgnInstallNamePrefix() {
+    try {
+        if (!lib.namePrefix || typeof lib.namePrefix.set !== "function") return;
+        const old = typeof lib.namePrefix.get === "function" ? lib.namePrefix.get("神") : null;
+        if (old && old._shuoyeSgnPrefix) return;
+        if (typeof document !== "undefined" && document.head && !document.getElementById("shuoye-sgn-prefix-style")) {
+            const style = document.createElement("style");
+            style.id = "shuoye-sgn-prefix-style";
+            style.innerHTML =
+                // 金边靠两层 1px 金影（画在字身后，不会盖住蓝色字面），动画只轻微脉动，幅度很小。
+                // 动画会整条接管 text-shadow，所以金边四层也要在两个关键帧里都写上。
+                // 性能：用 step-end 而不是 ease-in-out——平滑过渡会让浏览器每帧重绘这个字的阴影，
+                // 而离散跳变只在两个关键帧边界重绘一次，视觉上仍是“呼吸的流光”，开销几乎为零。
+                "@keyframes shuoyeSgnPrefixFlash{" +
+                "0%,100%{text-shadow:0 0 1px #E8C25A,0 0 1px #E8C25A,0 0 2px rgba(232,194,90,.7),0 0 4px rgba(120,200,255,.3);}" +
+                "50%{text-shadow:0 0 1px #E8C25A,0 0 1px #E8C25A,0 0 2px rgba(232,194,90,.8),0 0 7px rgba(120,200,255,.55);}" +
+                "}";
+            document.head.appendChild(style);
+        }
+        lib.namePrefix.set("神", {
+            // 非本武将时走官方配色（与 lib.namePrefix 原生设置一致）
+            color: "#faecd1",
+            nature: "orangemm",
+            _shuoyeSgnPrefix: true,
+            getSpan: function (prefix, name) {
+                const config = lib.config.buttoncharacter_prefix;
+                if (config == "off") return "";
+                const span = document.createElement("span");
+                span.innerHTML = (old && old.showName) || prefix;
+                if (config == "simple") return span.outerHTML;
+                if (name === "shuoye_shenganning") {
+                    span.setAttribute(
+                        "style",
+                        // 蓝底 + 金边：不再用 -webkit-text-stroke（它是居中描边，会把字面吃成金色），
+                        // 改成两层 1px 金阴影画在字身后 —— 字面保持蓝色，外圈才是一道金边，光也收小了。
+                        "color:#6FBBFF;" +
+                            "text-shadow:0 0 1px #E8C25A,0 0 1px #E8C25A,0 0 2px rgba(232,194,90,.7)," +
+                            "0 0 4px rgba(120,200,255,.3);" +
+                            "font-weight:700;animation:shuoyeSgnPrefixFlash 3s step-end infinite;"
+                    );
+                } else if (old && typeof old.getSpan === "function") {
+                    // 其他扩展已经自定义过「神」前缀：不改别人的观感
+                    return old.getSpan(prefix, name);
+                } else {
+                    span.style.color = (old && old.color) || "#faecd1";
+                    span.dataset.nature = (old && old.nature) || "orangemm";
+                }
+                return span.outerHTML;
+            },
+        });
+    } catch (e) {
+        try {
+            console.warn("[朔夜] 神柑柠 名字前缀注册失败", e);
+        } catch (err) {}
+    }
+}
+shuoyeSgnInstallNamePrefix();
+
 function shuoyeHtInstallVoiceBoost() {
     try {
         if (!game || typeof game.playAudio !== "function") return;

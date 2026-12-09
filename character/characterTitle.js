@@ -14,6 +14,8 @@ const characterTitles = {
 	shuoye_mou_nutaocanglan: "春节水王",
 	// 【势怒涛沧岚】水王本体
 	shuoye_shi_nutaocanglan: "水王本体",
+	// 【神柑柠】神甘宁同素异形
+	shuoye_shenganning: "永别天过",
 	shuoye_weiyue: "穹明",
 	shuoye_wujishengwu: "极",
 	shuoye_zuguoren: "渴爱",

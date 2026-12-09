@@ -219,5 +219,25 @@ const voices = {
 	"#ext:朔夜/audio/skill/shuoye_hzyr_heishan1": "（黑闪）",
 	"#ext:朔夜/audio/skill/shuoye_hzyr_sihaijiexiongdi1": "（四海皆兄弟·加伤）",
 	"#ext:朔夜/audio/skill/shuoye_hzyr_zhanji1": "（斩击）",
+	// 【神柑柠】魄袭 / 劫营（万人辟易 2+2 句 + 战破无间各 1 句）/ 阵亡
+	// 原版技能台词页与千幻聆音台词页都读这张表；键名 = audio 声明解析出来的文件名
+	"#ext:朔夜/audio/skill/shuoye_poxi1": "战胜群敌，展江东豪杰之魄",
+	"#ext:朔夜/audio/skill/shuoye_poxi2": "此次进击，定要丧敌胆魄",
+	"#ext:朔夜/audio/skill/shuoye_poxi3": "勁开力牧神弓，矢辟三江之水！",
+	"#ext:朔夜/audio/skill/shuoye_jieying1": "劫敌营寨，以破其胆",
+	"#ext:朔夜/audio/skill/shuoye_jieying2": "百骑劫魏营，功震天下英",
+	"#ext:朔夜/audio/skill/shuoye_jieying3": "夜借太阴力，百骑化鬼雄！",
+	"#shuoye_shenganning:die": "神鸦不佑，此身竟陨",
+	"#ext:朔夜/audio/die/shuoye_shenganning1:die": "神鸦不佑，此身竟陨",
+	// 【文央】却敌 / 仇决 / 椎坚【使用】（原版文鸯【却敌】【仇决】【椎锋】台词，音频由游戏本体 audio/skill/db*.mp3 复制而来）
+	"#ext:朔夜/audio/skill/shuoye_quedi1": "力摧敌阵，如视天光破云！",
+	"#ext:朔夜/audio/skill/shuoye_quedi2": "让尔等有命追，无命回！",
+	"#ext:朔夜/audio/skill/shuoye_choujue1": "血海深仇，便在今日来报！",
+	"#ext:朔夜/audio/skill/shuoye_choujue2": "取汝之头，以祭先父！",
+	"#ext:朔夜/audio/skill/shuoye_zhuifeng1": "率军冲锋，不惧刀枪所阻！",
+	"#ext:朔夜/audio/skill/shuoye_zhuifeng2": "登锋履刃，何妨马革裹尸！",
+	// 【文央】椎坚【次数】（原版文鸯【冲坚】台词）
+	"#ext:朔夜/audio/skill/shuoye_zhuifeng_use1": "尔等良将，于我不堪一击！",
+	"#ext:朔夜/audio/skill/shuoye_zhuifeng_use2": "此等残兵，破之何其易也！",
 };
 export default voices;

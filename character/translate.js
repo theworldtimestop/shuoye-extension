@@ -697,13 +697,25 @@ const translates = {
     "shuoye_quedi_info": "每回合限一次，当你用伤害类牌指定单一目标时，你可以①获得其区域内一张牌，②弃一张牌令此牌伤害加一。背水:失去一点体力上限，选择一种花色，令其本回合不可使用或打出之",
 //#noname-kit-end translate:shuoye_quedi
 //#noname-kit-begin translate:shuoye_zhuifeng
-    "shuoye_zhuifeng": "椎坚【使用】",
+    "shuoye_zhuifeng": "椎坚",
     "shuoye_zhuifeng_info": "初始使用次数为二，且你的每个结束阶段次数加二。出牌阶段限一次，你可以弃置任意张装备牌，或失去任意点体力，增加等量使用次数。当你需要时，你可以视为使用或打出一张只能指定单个目标的任意伤害类锦囊牌或【酒】，【杀】。以此法使用或影响的牌造成伤害后，你可观看并选择获得其区域内的等同于伤害数的牌。",
 //#noname-kit-end translate:shuoye_zhuifeng
 //#noname-kit-begin translate:shuoye_chouju
     "shuoye_chouju": "仇决",
     "shuoye_chouju_info": "当你令一名角色进入濒死状态或杀死一名角色时，你增加一点体力上限或恢复一点体力，并摸一张牌。然后增加次【却敌】的使用次数。",
 //#noname-kit-end translate:shuoye_chouju
+//#noname-kit-begin translate:shuoye_shenganning
+    shuoye_shenganning: "神柑柠",
+    shuoye_shenganning_prefix: "神",
+//#noname-kit-end translate:shuoye_shenganning
+//#noname-kit-begin translate:shuoye_poxi
+    shuoye_poxi: "魄袭",
+    shuoye_poxi_info: "出牌阶段限一次，你可观看一名角色手牌并与其弃置任意张不同花色牌。若你弃置数不小于其，你摸差值数牌并可视为使用一张单目标基本或普通锦囊牌。否则你体力上限-1，摸你弃置数牌。",
+//#noname-kit-end translate:shuoye_poxi
+//#noname-kit-begin translate:shuoye_jieying
+    shuoye_jieying: "劫营",
+    shuoye_jieying_info: "你的回合开始/结束时，可令一名角色摸1张牌选择一项①令你观看并任意使用其手牌②令你可获得其一种类型所有牌。",
+//#noname-kit-end translate:shuoye_jieying
 //#noname-kit-begin translate:shuoye_choujue
     "shuoye_choujue": "仇决",
     "shuoye_choujue_info": "当你令一名角色进入濒死状态或杀死一名角色时，你增加一点体力上限或恢复一点体力，并摸一张牌。然后增加一次【却敌】的使用次数。",
