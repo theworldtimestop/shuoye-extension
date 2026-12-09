@@ -10248,7 +10248,7 @@ shuoye_weituan: {
             });
             next.set("ai", function (target) {
                 const playerx = get.player();
-                // 只挑敌方：其要摸一张牌再付出手牌代价
+                // 只挑敌方：其要摸一张牌再付出手牌代价（给别人的话要等其回合对应时机才结算）
                 return -get.attitude(playerx, target);
             });
             const result = await next.forResult();
@@ -10258,8 +10258,10 @@ shuoye_weituan: {
                 event.result = { bool: false };
             }
         },
-        async content(event, trigger, player) {
-            const target = event.targets[0];
+        // 「让 target 摸 1 张牌，然后由其选择一项」的公共结算：
+        // 指定自己时立即调这里；指定别人时由 shuoye_jieying_pending 在其回合对应时机调用。
+        async resolve(player, target) {
+            if (!player || !target || !player.isIn() || !target.isIn()) return;
             // 1. 其摸一张牌
             await target.draw();
             // 2. 由其选择一项：SP 怒涛·沧岚 同款 dialogcontrol 弹窗，只能点选项、没有取消
@@ -10359,11 +10361,123 @@ shuoye_weituan: {
                 if (cards.length) await player.gain(cards, target, "gain2");
             }
         },
+        async content(event, trigger, player) {
+            const target = event.targets[0];
+            const when = event.triggername == "phaseEnd" ? "end" : "begin";
+            // 指定自己：和原来一样，当场摸 1 张牌并选择一项
+            if (target == player) {
+                await lib.skill.shuoye_jieying.resolve(player, target);
+                return;
+            }
+            // 指定别人：挂起，等其自己的回合对应时机（回合开始时 / 回合结束时）再结算
+            const list = player.getStorage("shuoye_jieying_pending", []).slice();
+            list.push({ id: target.playerid, when: when });
+            player.setStorage("shuoye_jieying_pending", list);
+            // 目标身上挂「营」标记，里面写明会在哪个时机摸牌+选一项
+            const marks = target.getStorage("shuoye_jieying_mark", []).slice();
+            if (!marks.includes(when)) marks.push(when);
+            target.setStorage("shuoye_jieying_mark", marks);
+            target.markSkill("shuoye_jieying_mark");
+            game.log(
+                player,
+                "发动了",
+                "#g【劫营】",
+                "，令",
+                target,
+                "于其回合" + (when == "begin" ? "开始时" : "结束时") + "摸一张牌并选择一项"
+            );
+        },
+        group: ["shuoye_jieying_pending"],
         ai: {
             expose: 0.2,
         },
     },
 //#noname-kit-end skill:shuoye_jieying
+//#noname-kit-begin skill:shuoye_jieying_pending
+    // 【劫营】延迟结算：指定别人时把「目标 playerid + 时机」记在发动者自己的 storage 里，
+    // 等那个角色自己的回合对应时机再摸牌 + 选择。
+    // 只存数字/字符串，不需要额外同步；它不是全局技，只有持有【劫营】的人会触发，
+    // 所以这里的 player 一定是发动者本人，数据里不用存 Player 引用。
+    shuoye_jieying_pending: {
+        charlotte: true,
+        forced: true,
+        silent: true,
+        popup: false,
+        nopop: true,
+        trigger: {
+            global: ["phaseBegin", "phaseEnd"],
+        },
+        filter(event, player, name) {
+            const list = player.storage && player.storage.shuoye_jieying_pending;
+            if (!list || !list.length) return false;
+            if (!event.player || event.player == player) return false;
+            const when = name == "phaseEnd" ? "end" : "begin";
+            return list.some(function (record) {
+                return record && record.when == when && record.id == event.player.playerid;
+            });
+        },
+        async content(event, trigger, player) {
+            const when = event.triggername == "phaseEnd" ? "end" : "begin";
+            const list = player.getStorage("shuoye_jieying_pending", []).slice();
+            const index = list.findIndex(function (record) {
+                return record && record.when == when && record.id == trigger.player.playerid;
+            });
+            if (index < 0) return;
+            list.splice(index, 1);
+            player.setStorage("shuoye_jieying_pending", list);
+            const target = trigger.player;
+            // 刷新目标身上的「营」标记：这个时机如果还排着别的记录就留着，没排了才摘掉
+            const remain = list.some(function (record) {
+                return record && record.when == when && record.id == target.playerid;
+            });
+            if (remain) {
+                target.markSkill("shuoye_jieying_mark");
+            } else {
+                const marks = target.getStorage("shuoye_jieying_mark", []).slice();
+                const mIndex = marks.indexOf(when);
+                if (mIndex >= 0) marks.splice(mIndex, 1);
+                if (marks.length) {
+                    target.setStorage("shuoye_jieying_mark", marks);
+                    target.markSkill("shuoye_jieying_mark");
+                } else {
+                    // 客机的 storage 也要一起清，否则客机下次 updateMarks 会把标记复活
+                    game.broadcastAll(
+                        function (targetx, skill) {
+                            if (targetx && targetx.storage) delete targetx.storage[skill];
+                        },
+                        target,
+                        "shuoye_jieying_mark"
+                    );
+                    target.unmarkSkill("shuoye_jieying_mark");
+                }
+            }
+            game.log(player, "的", "#g【劫营】", "生效：", target, "摸一张牌并选择一项");
+            await lib.skill.shuoye_jieying.resolve(player, target);
+        },
+    },
+//#noname-kit-end skill:shuoye_jieying_pending
+//#noname-kit-begin skill:shuoye_jieying_mark
+    // 【劫营】延迟结算的标记：挂在被指定的角色身上，标记里写明会在哪个时机结算。
+    // 只做展示（markSkill / unmarkSkill 会自己 broadcast 到客机），实际结算数据存在发动者身上。
+    shuoye_jieying_mark: {
+        charlotte: true,
+        mark: true,
+        marktext: "营",
+        intro: {
+            name: "营",
+            content(storage, player) {
+                const list = Array.isArray(storage) ? storage : [];
+                const names = [];
+                if (list.includes("begin")) names.push("回合开始");
+                if (list.includes("end")) names.push("回合结束");
+                return names.join("，");
+            },
+            markcount() {
+                return 0;
+            },
+        },
+    },
+//#noname-kit-end skill:shuoye_jieying_mark
 //#noname-kit-begin skill:shuoye_hzyr_fumo_clear
     // 【虎杖悠仁】附魔牌进弃牌堆就消除附魔：由 lib.shuoyeHzyr.ensureGlobal() 注册成全局技。
     // 只看本次事件自己带的牌（不调 getd() 遍历 cardMove 历史），联机时靠 broadcastAll 同步标记。
