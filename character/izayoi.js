@@ -389,6 +389,9 @@ function findPlayerByID(pid) {
 //   · 结束     → 玩家取消 / 结束出牌阶段（chooseToUseAfter / phaseUseEnd）时收时停
 const takeoverSession = {
 	pid: null,
+	// 单机时 player.playerid 可能是 undefined（getId 只在联机/换座时分配），
+	// 所以另存一份对象引用，isTakeoverOf 用它兜底。
+	player: null,
 	group: null,
 	queue: [],
 	waiters: [],
@@ -416,6 +419,7 @@ function takeoverWake(value) {
 
 function beginTakeoverSession(player) {
 	takeoverSession.pid = player ? player.playerid : null;
+	takeoverSession.player = player || null;
 	takeoverSession.group = null;
 	takeoverSession.queue.length = 0;
 	takeoverSession.waiters.length = 0;
@@ -450,6 +454,7 @@ function endTakeoverSession() {
 	}
 	takeoverSession.events.length = 0;
 	takeoverSession.pid = null;
+	takeoverSession.player = null;
 	takeoverSession.group = null;
 	takeoverSession.queue.length = 0;
 	takeoverWake(null);
@@ -481,7 +486,16 @@ function setTakeoverGroup(group) {
 }
 
 function isTakeoverOf(player) {
-	return !!(player && takeoverSession.pid != null && takeoverSession.pid === player.playerid);
+	if (!player) {
+		return false;
+	}
+	// ！单机下 player.playerid 是 undefined（getId 只在联机/换座时分配），
+	//   只比 pid 的话 shuoye_izayoi_tinghu 钩子在单机永远不触发 —— 摸牌阶段发动 ①
+	//   就变成一个框都不出。所以对象引用也要认。
+	if (takeoverSession.player && takeoverSession.player === player) {
+		return true;
+	}
+	return takeoverSession.pid != null && takeoverSession.pid === player.playerid;
 }
 
 // 接管失效的哨兵：等不到「出牌阶段选框」时退回独立框，别把玩家卡死
@@ -643,18 +657,27 @@ function izayoiStopFilterCard(card, player, event) {
 			(event && event.shjGroup) ||
 			null;
 		if (group) {
-			// 安全阀：手里一张同名牌都没有时，不把锁当真（否则整手牌全变灰、框会直接自动取消，
-			// 表现就是“牌都不生效、也没结算”）。正常流程里同名牌用完前不会出现这种情况。
-			let anyMatch = false;
+			// ！锁的真假要当场验：只有「手里还真的有可点的同名牌」时锁才成立。
+			//   否则（上一轮残留的 stopGroup / 牌名算不出来）整个框会全灰，而 forced 框没有取消键
+			//   → 玩家直接卡死（“没取消键也没法继续用同名牌”就是这么来的）。
+			let match = false;
 			try {
-				anyMatch = player.getCards("h").some(function (current) {
-					return lib.shuoyeIzayoi.nameInGroup(current, group);
-				});
+				match = lib.shuoyeIzayoi.nameInGroup(card, group);
 			} catch (e) {
-				anyMatch = true;
+				match = true;
 			}
-			if (anyMatch && !lib.shuoyeIzayoi.nameInGroup(card, group)) {
-				return false;
+			if (!match) {
+				let hasUsable = false;
+				try {
+					hasUsable = player.getCards("h").some(function (current) {
+						return lib.shuoyeIzayoi.nameInGroup(current, group) && lib.filter.filterCard(current, player, _status.event);
+					});
+				} catch (e) {
+					hasUsable = false;
+				}
+				if (hasUsable) {
+					return false;
+				}
 			}
 		}
 	} catch (e) {}
@@ -780,6 +803,10 @@ const skills = {
 			const self = lib.skill["shuoye_shijiancaokong"];
 			const used = self && typeof self.getUsed === "function" ? self.getUsed(player) : [];
 			const list = [];
+			// ①在任何时点都提供（出牌阶段以内/以外都要能用）。
+			// ！出牌阶段以外发动时，卡牌框会和引擎随后建的出牌阶段框抢输入，
+			//   这里只保留“不会卡死”的兼容（安全阀 + 强制取消键），
+			//   队列/status 事件的完整方案见 opt1 里的 takeover 分支。
 			if (!used.includes("opt1") && player.countCards("h") > 0) {
 				list.push({ key: "opt1", label: "①使用任意张同名牌" });
 			}
@@ -1030,12 +1057,41 @@ const skills = {
 			setStopGroup(null);
 			// 把当前挂着的「出牌阶段」选框藏起来：事件本身不动，留到时停结束之后再继续。
 			// 这样只会看到时停自己的框（带取消），也不会两个框抢操作。
-			// doAction 已经在演出之前调过一次，这里是兜底。
-			hideStopPhaseDialog(player);
+			// doAction 已经在演出之前调过一次，这里是兜底；返回 true = 现在就在出牌阶段。
+			const inPhase = hideStopPhaseDialog(player);
+			// 是不是「自己的回合、但还不在出牌阶段」（准备/判定/摸牌阶段）
+			const myTurn = (function () {
+				try {
+					return _status.currentPhase === player;
+				} catch (e) {}
+				return false;
+			})();
+			// ！只有「自己的回合 + 出牌阶段还没开始」不能自己另开卡牌框：引擎马上会推进到
+			//   出牌阶段并建自己的框，两个框会抢输入——阶段框一出来就抢走 _status.event
+			//   （我们这边变成要点两次），玩家在时停框里点取消还会打到出牌阶段上
+			//   （出牌阶段直接被跳掉）。
+			//   改用已有的「接管」：出牌阶段一开始，shuoye_izayoi_tinghu 钩子就会把玩家
+			//   自己那个阶段框改成时停框（同名牌锁 + 不可响应），全程只有一个框。
+			//   其他情况（已经在出牌阶段 / 出牌阶段已过 / 别人回合）仍用自己的框。
+			// ！不再用 earlyPhase 做闸门：它靠往上走 parent 链找 phaseDraw，瞬发技从按钮点击里
+			//   直接跑（不在事件链上）时这条链不一定能走到阶段事件，结果 takeover 永远是 false、
+			//   代码又回到“自己开框”的老路（点两次 + 出牌阶段被跳）。
+			//   自己的回合、且当前没有出牌阶段的框 = 出牌阶段还没到 → 直接接管。
+			// ！不再走接管分支：shunfaQueue 之后 doAction 跑在自立事件 shj_shunfa_exec 里，
+			//   而这个事件排在引擎当前事件队列中，引擎的 waitNext 会 await 它 —— 也就是
+			//   我们自己的框还开着的时候，阶段机本来就推进不下去（以前会推进，是因为
+			//   doAction 就地跑、事件挂到了别人的队列）。所以这里统一走自己的框；
+			//   接管那条路反而只能点「结束时停」、出不了牌。
+			//   （takeover 分支暂留不删，确认稳定后一并清掉）
+			const takeover = false;
+			if (takeover) {
+				beginTakeoverSession(player);
+				createStopEndControl();
+			}
 			try {
 				// 直接用手牌正常使用（引擎的用牌界面，不需额外的选牌窗口）：
 				// 第一张随便用；用掉之后只剩同名牌可选；点取消就结束时停；同名牌用完也自动结束。
-				for (let step = 0; step < 30; step++) {
+				for (let step = 0; !takeover && step < 30; step++) {
 					if (typeof player.isAlive === "function" && !player.isAlive()) {
 						break;
 					}
@@ -1054,6 +1110,9 @@ const skills = {
 						// 也就不会出现「点一次没反应、还要再点一次」的两段式体验。
 						const next = player.chooseToUse();
 						next.set("addCount", false); // 同名牌不限张数，也不计入使用次数
+						// 一定要有取消键：被同名牌锁全灰时，取消是玩家唯一的出口
+						next.set("forced", false);
+						next.set("fakeforce", false);
 						next.set("prompt", "###时间操控###使用一张牌");
 						next.set("prompt2", groupName ? "只能使用同名牌，取消则结束时停" : "取消则结束时停");
 						// 同名牌锁 + 不按「本阶段已用次数」变灰（详见 izayoiStopFilterCard）
@@ -1083,8 +1142,57 @@ const skills = {
 					}
 					continue;
 				}
+				// 接管模式（不在出牌阶段发动）：等玩家在自己出牌阶段的框里出牌。
+				// 那张框已经被 shuoye_izayoi_tinghu 钩子换成时停框（同名牌锁 + 不可响应），
+				// 可以连着出同名牌；点底部「结束时停」/ 出牌阶段结束 / 一直没有框 → 收尾。
+				if (takeover) {
+					let idle = 0;
+					// 15s 内还没拿到出牌阶段的框（被跳过等）就收尾，不至于让玩家干等
+					while (idle < 10) {
+						if (typeof player.isAlive === "function" && !player.isAlive()) {
+							break;
+						}
+						let res = null;
+						try {
+							res = await self.waitPhaseUse(player);
+						} catch (e) {
+							console.error("[朔夜]【时间操控】接管出牌阶段失败", e);
+							break;
+						}
+						// 框还没出来（还没轮到出牌阶段）：继续等，1.5s 一次
+						if (res === TAKEOVER_LOST) {
+							idle++;
+							continue;
+						}
+						// 点「结束时停」/ 出牌阶段结束 / 超时
+						if (res == null) {
+							break;
+						}
+						idle = 0;
+						const used = (res.cards && res.cards[0]) || res.card || null;
+						if (!groupName) {
+							groupName = lib.shuoyeIzayoi.groupName(used, player) || takeoverSession.group || "";
+							if (groupName) {
+								setStopGroup(groupName);
+							}
+						}
+						// 同名牌用完了就自动收时停
+						if (groupName) {
+							const remain = player.getCards("h").filter(function (current) {
+								return lib.shuoyeIzayoi.nameInGroup(current, groupName);
+							});
+							if (!remain.length) {
+								break;
+							}
+						}
+					}
+				}
 			} finally {
 				removeStopEndControl();
+				// 接管：把改过的阶段框还原（不解就会继续锁着同名牌，剩下的出牌阶段用不了其它牌）
+				try {
+					endTakeoverSession();
+				} catch (e) {}
 				// 时停结束：先解掉全局同名牌锁（否则之后所有手牌都会被锁灰），
 				// 再把之前藏起来的出牌阶段选框放回去，玩家继续自己的出牌阶段
 				setStopGroup(null);

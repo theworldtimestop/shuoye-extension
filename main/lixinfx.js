@@ -1057,16 +1057,17 @@ function shunfaClick(btn) {
 			setTimeout(done, 1200);
 			return;
 		}
-		// 联机主机：排队等当前结算结束再执行（单机保持原来的即时执行）。
-		// 单机 Electron 也有 lib.node，所以以「确实有客户端连进来」为准。
-		const hostingOnline = !!(lib.node && Array.isArray(lib.node.clients) && lib.node.clients.length > 0);
-		if (game.online || hostingOnline) {
-			if (shunfaQueue(player, skillname)) {
-				return;
-			}
-			done();
+		// ！单机也要排队，不能就地跑 doAction：
+		//   瞬发技经常是「某张牌/某个阶段还在结算」的时候点的（五谷丰登在选牌、
+		//   无懈可击在询问、摸牌/判定的延迟里……）。就地跑的话，我们开出来的框会和
+		//   那个正在等待的框叠在一起，谁能拿到 _status.event 谁生效，而引擎的每个框
+		//   确定时都会 game.resume()（单闩）——阶段机被拖着往前跑，表现就是
+		//   「点两次才出牌 / 取消把出牌阶段取消 / 已暂停卡住 / 日志里阶段刷一屏」。
+		//   shunfaQueue 建的是自立事件：当前没事就立刻 start()，有事就等这轮结算完再跑。
+		if (shunfaQueue(player, skillname)) {
 			return;
 		}
+		// 排队本身抛错（极少）才退回就地执行
 		let run;
 		try {
 			run = skill.doAction(player);

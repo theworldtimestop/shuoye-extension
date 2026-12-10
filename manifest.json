@@ -1,6 +1,6 @@
 {
   "version": "0.1.63",
-  "update": "新增：十六夜咲夜",
+  "update": "新增十六夜咲夜，修复bug",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -417,7 +417,7 @@
     "character/epicThree.js": "2f7110a8640e1307210bcfe1f49cdf3abafa3ee6",
     "character/index.js": "ffdc17341360344989fa3f1835bb0ea25b4fb516",
     "character/intro.js": "c6ffa2f9888ca96d928c8cf2e634c05f0100f081",
-    "character/izayoi.js": "b9bd66883f54ec82b9a1ae8fa364f59a8d60e835",
+    "character/izayoi.js": "d74528d19651ed2a8c3c570dd64246e5bddeb627",
     "character/pinyin.js": "f3d9d1965ce4ea5d0340f211d34bd0b4c20b1688",
     "character/skill.js": "54b6586464508e5022563b41b3e895c38fdb145c",
     "character/skill.js.bak-nilu-anim": "0ca573b31e2359403c692043b2a9d7cf996476cb",
@@ -621,7 +621,7 @@
     "main/config.js": "05db1ec487a61514a221500ba335c8672fcad108",
     "main/content.js": "7c5cb34512ac0d8103ee6980e4b6eee8f1877550",
     "main/izayoi_fx.js": "ad7762d7ee471865e9d83f16450057928e613fb9",
-    "main/lixinfx.js": "88e1426d62b79cae78ff928f69931b32c62dc2c5",
+    "main/lixinfx.js": "5d1feee03633ea128f505b8ea17d0f15aabd46a6",
     "main/package.js": "507519d13fd04ac018ca427d7b9f6fea7f14126f",
     "main/precontent.js": "a638390b59040c1e4ebd0fc6f57d0c3481446727",
     "mp4/迭代.mp4": "0d60f62a791425b13e785a32211e1fc48381bc6e",
