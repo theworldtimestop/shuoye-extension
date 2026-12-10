@@ -1010,6 +1010,8 @@ const skills = {
 				// 同时清掉“特效已撤”标记（endFx 幂等靠它）
 				player.__shjIzayoiPrevSkin = (player.skin && player.skin.name) || "shuoye_izayoi";
 				delete player.__shjIzayoiFxDone;
+				// 本次发动还没放过「时间再次流动」
+				delete player.__shjIzayoiTimeEndVoice;
 			} catch (e) {}
 			// 本轮是不是首次时停（决定从屏幕左侧出现的入场动画）
 			let first = false;
@@ -1077,10 +1079,27 @@ const skills = {
 				delete player.__shjIzayoiPrevSkin;
 			} catch (e) {}
 		},
-		async stopFx(player) {
-			// 结算完的收尾：只放时停结束语音 + 给点展示时间（特效/立绘/BGM 已在 endFx 里撤掉）
-			lib.shuoyeIzayoi.stopStopBgm();
+		// 「时间再次流动」语音（shuoye_izayoi_v_timeend1）：每次发动只放一次。
+		// ① 在「时停已撤、伤害还没落」的那一刻放（见 shuoyeIzayoiSettleContent）；
+		// ②③ 没有伤害回放，就在 stopFx 这里放。
+		playTimeEndVoice(player) {
+			try {
+				if (player && player.__shjIzayoiTimeEndVoice) {
+					return;
+				}
+				if (player) {
+					player.__shjIzayoiTimeEndVoice = true;
+				}
+			} catch (e) {}
 			lib.shuoyeIzayoi.playVoice("v_timeend");
+		},
+		async stopFx(player) {
+			// 结算完的收尾：补放时停结束语音（① 已提前放过就跳过）+ 给点展示时间
+			// （特效/立绘/BGM 已在 endFx 里撤掉）
+			lib.shuoyeIzayoi.stopStopBgm();
+			try {
+				lib.skill["shuoye_shijiancaokong"].playTimeEndVoice(player);
+			} catch (e) {}
 			await shjDelay(520);
 			try {
 				delete player.__shjIzayoiFxDone;
@@ -1407,6 +1426,10 @@ const skills = {
 			// 让玩家看到“时停结束”之后再依次落伤害（endFx 幂等）。
 			try {
 				await self.endFx(player);
+			} catch (e) {}
+			// 「时间再次流动」语音：就在时停撤掉、伤害还没开始的这一瞬放
+			try {
+				self.playTimeEndVoice(player);
 			} catch (e) {}
 			try {
 				await shjDelay(160);
