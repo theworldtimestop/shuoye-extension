@@ -1330,6 +1330,18 @@ if (!lib.shuoyeIf) {
                 target.storage.shuoye_if_domain_used = value;
             }, player, num);
         },
+        // 领域展开台词：照【一中杀】的做法（func/trigger.js:2898-2905）——
+        // 走引擎标准音频通道 game.playAudio（= 他们的 game.yzs_playAudio），
+        // 不建 AudioContext、不加 WebAudio 增益，各端 broadcastAll 本地播；
+        // 出声几乎与调用同帧，所以台词和紧接的全屏字自然就对上了。
+        playDomainVoiceFast() {
+            game.broadcastAll(function () {
+                try {
+                    if (lib.config && lib.config.background_audio === false) return;
+                    game.playAudio("ext:朔夜/audio/skill/shuoye_if_wuliang1.mp3");
+                } catch (e) {}
+            });
+        },
         resetUsed() {
             game.broadcastAll(function () {
                 for (const player of game.players.concat(game.dead)) {
@@ -1426,7 +1438,12 @@ if (!lib.shuoyeIf) {
             // 对拼胜出的不一定是主动展开者——参与者用 shuoye_domain_duipin / shuoye_domain_defend
             // 赢下对拼时也走 createDomain，只有这个入口能覆盖“拼领域赢了”那条路径。
             // 语音内部有 2 秒同 key 去重，重复进入不会叠音。
-            if (kind == "wuliang") lib.shuoyeNilu.voice("shuoye_if_wuliang1.mp3", 0, 2, player);
+            // 【无量空处】展开台词：照一中杀走引擎音频通道，和全屏字同一个 tick 起来
+            if (kind == "wuliang") {
+                try {
+                    lib.shuoyeIf.playDomainVoiceFast();
+                } catch (e) {}
+            }
             game.broadcastAll(function (target, num, domainKind) {
                 try {
                     _status.shuoyeIfDomainPlayer = target;
@@ -1445,7 +1462,8 @@ if (!lib.shuoyeIf) {
                     let node = ui.shuoyeIfDomainNode;
                     if (!node) {
                         node = ui.create.div(".background.upper.shuoye-if-domain");
-                        node.style.cssText = "position:fixed;left:0;top:0;width:100%;height:100%;background-size:cover;background-position:center;z-index:-1;pointer-events:none;opacity:0;transition:opacity .8s;";
+                        // 淡入改成 0.2s：原来 0.8s 太长，“台词已经在念领域名、背景还没出来”就是不共步
+                        node.style.cssText = "position:fixed;left:0;top:0;width:100%;height:100%;background-size:cover;background-position:center;z-index:-1;pointer-events:none;opacity:0;transition:opacity .2s;";
                         try {
                             document.body.insertBefore(node, ui.window);
                         } catch (e) {
@@ -1455,11 +1473,15 @@ if (!lib.shuoyeIf) {
                     }
                     // 领域换人或换类型时背景也要跟着换（不是只在第一次建立时设）
                     node.setBackgroundImage(lib.assetURL + bgPath);
-                    setTimeout(function () {
-                        try {
-                            node.style.opacity = "1";
-                        } catch (e) {}
-                    }, 30);
+                    // 与展开台词同一个回调、同一帧出现：
+                    // 不再延后 30ms（那 30ms + 0.8s 淡入会让“音效已经响了、特效还没出现”）。
+                    // 先强制一次回流，保证 0.2s 的淡入真的跑得起来。
+                    try {
+                        void node.offsetWidth;
+                    } catch (e) {}
+                    try {
+                        node.style.opacity = "1";
+                    } catch (e) {}
                     if (ui.shuoyeIfDomainSystem) {
                         try {
                             ui.shuoyeIfDomainSystem.remove();
@@ -2696,6 +2718,10 @@ if (!lib.shuoyeNilu) {
                         if (lib.config && lib.config.background_speak === false) return;
                         if (typeof Audio === "undefined") return;
                         const audio = new Audio(list2[0]);
+                        // 记下最后一段台词元素：调用方可以等它真的开始播，做「画面与台词同步」
+                        try {
+                            lib.shuoyeNilu.lastAudio = audio;
+                        } catch (e) {}
                         const base = lib.config && typeof lib.config.volumn_audio === "number" ? lib.config.volumn_audio / 8 : 1;
                         audio.volume = Math.max(0, Math.min(1, base));
                         // 照【李信】playBoosted 的做法：AudioContext + GainNode 把台词放大 1.5 倍

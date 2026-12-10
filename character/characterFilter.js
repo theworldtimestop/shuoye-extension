@@ -72,6 +72,8 @@ const quModeAllow = [
 	"shuoye_huzhangyuren",
 	// 【神柑柠】神甘宁同素异形（阳间模式白名单；技能不削弱）
 	"shuoye_shenganning",
+	// 【十六夜咲夜】（阳间模式白名单；本角色在阳间模式下技能效果与描述都不改）
+	"shuoye_izayoi",
 ];
 
 const characterFilters = {};

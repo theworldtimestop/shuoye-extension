@@ -7,10 +7,11 @@ import { lib, game, ui, get, ai, _status } from "noname";
 //   0.0s      世界立刻灰化（类似一中杀博卓卡斯替），整场只有本演出的蓝光是彩色的
 //   0.0-1.5s  维吉尔武将牌中心发出一圈蓝色光环，向外扩大至铺满全场；蓝色雾气同时铺开
 //   1.5-2.0s  光环 0.5s 收回到维吉尔（第 2 秒收完），雾气被吸回去
-//   2.0-3.0s  收缩到位立刻开斩：被斩角色高亮（全灰里唯一的彩色）+ 又长又细的刀光（每道蓝刀都贴一道白刀）杂乱铺满全场 + 整屏/武将牌抖动
-//   3.0-7.8s  斩击停止，满屏刀光定格在画面上不再变化
+//   2.0-3.0s  收缩到位立刻开斩：被斩角色高亮（全灰里唯一的彩色）+ 又长又细的刀光（每道蓝刀都贴一道白刀）杂乱铺满全场
+//             + 整屏/武将牌抖动（margin 写法，全端都开）+ 整屏放大 1.1 倍
+//   3.0-7.8s  斩击停止：满屏刀光定格在画面上不再变化（整屏放大继续保持），抖动先收
 //   8.23-8.4s 画面裂成玻璃（全屏随机碎片）
-//   8.4s      出伤：玻璃碎掉、碎片受重力往下掉，世界同时恢复彩色（伤害由 lib.shuoyeWj.ciyuanjueSettle 结算）
+//   8.4s      出伤：玻璃碎掉的那一帧——整屏放大直接跳回原尺寸、世界同时恢复彩色（伤害由 lib.shuoyeWj.ciyuanjueSettle 结算）
 //   9.8s      碎片落完，撤掉全部特效
 //
 // 约定：
@@ -32,6 +33,9 @@ const FX_BREAK_AT = 8230; // 画面开始裂成玻璃（比出伤早 170ms）
 const FX_SHATTER_AT = 8400; // 出伤：玻璃碎掉、碎片往下掉 + 世界恢复彩色
 const FX_RESTORE_AT = 9800; // 碎片落完，撤掉全部特效
 const FX_DEDUPE = 260; // 双路广播去重窗口
+
+// ---- 整屏放缩（刀光出现时推近、定格时直接跳回；见 screenZoomIn / screenZoomReset）----
+const FX_ZOOM = 1.1; // 放大倍率（同【一中杀·蕾塞】的 1.1）
 
 const CSS = `
 /* 特效层是 #window 的 100% 子节点：尺寸与 transform 全部继承，不用自己算缩放 */
@@ -186,7 +190,10 @@ function fxZoom() {
         const el = document.getElementById("window");
         if (el && typeof el.getBoundingClientRect == "function" && el.offsetWidth > 20) {
             const r = el.getBoundingClientRect();
-            const z = r.width / el.offsetWidth;
+            let z = r.width / el.offsetWidth;
+            // 【次元斩·绝】自己给 documentElement 加的 1.1 倍放大不算进基准缩放：
+            // 否则放大期间（2.0s-8.4s）fxZoom() 会把桌面端误判成手机端（玻璃分辨率被压低）。
+            if (window._shuoyeWjJueZoomOn) z = z / FX_ZOOM;
             if (z > 0.05 && z < 20) return z;
         }
     } catch (e) {}
@@ -296,6 +303,47 @@ function shakeScreen(on) {
             if (on) list[i].classList.add("swj-jue-screen-shake");
             else list[i].classList.remove("swj-jue-screen-shake");
         }
+    } catch (e) {}
+}
+
+// ---------------------------------------------------------------- 整屏放缩（刀光出现 -> 定格）
+// 参考【一中杀·蕾塞】的整屏推近：刀光出现那一瞬直接 scale，刀光定格时直接跳回原尺寸。
+// 缩放只能用 transform（margin 只能位移），所以这是本特效唯一碰 transform 的地方。
+// 两段都不做过渡动画：全程只重栅格两次（放大一次、跳回一次），手机上不会闪；
+// 任何时候都把 transform / transition 两个内联值原样还原，别把别人设的值弄丢。
+function screenZoomIn() {
+    try {
+        if (typeof document === "undefined" || !document.documentElement) return;
+        screenZoomReset();
+        const el = document.documentElement;
+        window._shuoyeWjJueZoom = {
+            el: el,
+            transform: el.style.transform,
+            transition: el.style.transition,
+            willChange: el.style.willChange,
+        };
+        window._shuoyeWjJueZoomOn = true;
+        el.style.transition = "none";
+        // will-change 先就位：让合成层在缩放之前就建好，
+        // 免得之后页面里任何一次重排都把整张放大后的层重新栅格化（手机上就是一帧白闪）
+        el.style.willChange = "transform";
+        el.style.transform = "scale(" + FX_ZOOM + ")";
+        // 强制重绘：让放大是「瞬间到位」，而不是等下一帧才生效
+        el.offsetHeight;
+    } catch (e) {}
+}
+
+// 刀光定格时直接跳回原尺寸（不做过渡）；幂等，正常收尾/演出重开/离开对局都走这里
+function screenZoomReset() {
+    try {
+        const rec = window._shuoyeWjJueZoom;
+        window._shuoyeWjJueZoom = null;
+        window._shuoyeWjJueZoomOn = false;
+        if (!rec || !rec.el || !rec.el.style) return;
+        const el = rec.el;
+        el.style.transition = rec.transition || "";
+        el.style.transform = rec.transform || "";
+        el.style.willChange = rec.willChange || "";
     } catch (e) {}
 }
 
@@ -410,6 +458,10 @@ function grayWorldOff() {
 
 // ---------------------------------------------------------------- 清理
 function clearFx() {
+    // 先把整屏缩放还原：演出被打断/重开时不能把游戏留在放大状态
+    try {
+        screenZoomReset();
+    } catch (e) {}
     try {
         const timers = window._shuoyeWjJueTimers;
         if (Array.isArray(timers)) {
@@ -488,6 +540,9 @@ function startSlash(layer, tnode, lowPerf, box) {
         return aim;
     };
     const onResize = function () {
+        // 整屏放大期间（2.0s-3.0s）不重测：这时的 getBoundingClientRect() 是被 scale 过的，
+        // 换算回来后刀光中心会漂，宁可用放大前量到的那个点。
+        if (window._shuoyeWjJueZoomOn) return;
         try {
             const s2 = fxStage();
             aim = measure(tnode, s2.w, s2.h);
@@ -1189,11 +1244,24 @@ function playJue(pidV, pidT) {
             startHit(layer, tnode, r);
             // 画布用视口坐标（解 的定位法），DOM 层用布局坐标
             startSlash(layer, tnode, lowPerf, r);
-            // 手机端只抖高亮副本：真牌抖动会让包着它的灰化容器每帧重栅格化，就是闪的来源
-            if (Math.abs(stage.z - 1) < 0.01) shakeCard(tplayer);
-            // 手机端也不整屏抖（保留画布内部的刀光抖动）
-            if (Math.abs(stage.z - 1) < 0.01) shakeScreen(true);
+            // 抖动全端都开：走的是 margin 动画（swjJueShake / swjJueScreenShake），
+            // 不碰 transform，手机上不会逐帧重栅格，所以不再按 z 跳过。
+            shakeCard(tplayer);
+            shakeScreen(true);
+            // 刀光出现的同一刻推近整屏。必须放在上面量完坐标之后：
+            // 否则 measure() 量到的是被缩放过的 rect，刀光中心会偏。
+            screenZoomIn();
         }, FX_HIT_AT);
+
+        // 3.0s：刀光定格（startSlash 内部 frozen）——**只**收画布抖动。
+        // ！这里千万不能 shakeScreen(false) 摘 #window 上的 margin 抖动类：
+        //   此刻整页正处在 transform:scale(FX_ZOOM) 的合成层里（2.0s 起到 8.4s 才跳回），
+        //   摘类会让整页重排 + 重栅格，手机上一帧就是白闪——就是“刀光停住那一瞬的闪屏”。
+        //   而那个 margin 动画本身只有 1s（2.0s 起跑，3.0s 已经跑完、停在 margin:0），
+        //   留着类不会有任何位移；真正摘类放到 8.23s / 结尾（那两下本来就在大改画面）。
+        later(function () {
+            clearShake();
+        }, FX_FREEZE_AT);
 
         // 8.23s：画面裂成玻璃（满屏随机碎片，裂纹从被斩角色身上爬开）
         later(function () {
@@ -1201,7 +1269,7 @@ function playJue(pidV, pidT) {
             startGlass(layer, hitBox || measure(tnode, vw, vh));
         }, FX_BREAK_AT);
 
-        // 8.4s：出伤的那一瞬——玻璃碎掉、碎片往下掉，世界同时恢复彩色
+        // 8.4s：出伤的那一瞬——玻璃碎掉、碎片往下掉，世界同时恢复彩色，整屏放大也在这一帧跳回
         later(function () {
             try {
                 // 画布在 body 上，高亮层在特效层里，分开收
@@ -1211,6 +1279,8 @@ function playJue(pidV, pidT) {
                 for (let i = 0; i < hitEls.length; i++) hitEls[i].remove();
             } catch (e) {}
             clearShake();
+            // 整屏放大保持到这里：玻璃碎掉的同一帧直接跳回原尺寸（不做过渡）
+            screenZoomReset();
             // 碎玻璃开始下落的同一帧就把世界接回彩色：滤镜 + 压暗遮罩一起撤
             // （遮罩属于特效层，不会随滤镜一起消失，之前就是它把画面继续压到 9.8s，看起来“滤镜晚了好久”）
             grayWorldOff();
@@ -1240,6 +1310,7 @@ function playJue(pidV, pidT) {
             window._shuoyeWjJueResize = null;
             clearShake();
             grayWorldOff();
+            screenZoomReset();
             try {
                 if (layer.parentNode) layer.parentNode.removeChild(layer);
             } catch (e) {}

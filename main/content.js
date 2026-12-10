@@ -621,6 +621,19 @@ export async function content(config, pack) {
             } catch (e) {}
         });
     } catch (e) {}
+    // 返回菜单时恢复【十六夜咲夜】时停 BGM，避免 _status.tempMusic 把时停曲带进菜单
+    try {
+        lib.onfree.push(function () {
+            try {
+                const bgm = _status.tempMusic;
+                if (typeof bgm === "string" && bgm.indexOf("shuoye_izayoi_v_stoplong") >= 0) {
+                    delete _status.tempMusic;
+                    game.playBackgroundMusic();
+                    if (ui.backgroundMusic) ui.backgroundMusic.loop = false;
+                }
+            } catch (e) {}
+        });
+    } catch (e) {}
     // 返回菜单时恢复胃炎 BGM，避免 _status.tempMusic 把扩展 BGM 带进菜单
     try {
         lib.onfree.push(function () {

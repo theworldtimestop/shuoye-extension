@@ -1082,6 +1082,43 @@ function shunfaClick(btn) {
 	} catch (e) {}
 }
 
+// 瞬发技按钮的默认落点：本机（ui.me）武将框上方，一个一个往上叠。
+// 默认高度 = 武将框上沿 - SHUNFA_TOP_OFFSET（按钮 40px 高，留约 30px 空隙，
+// 正好落在“阶段”那一行的高度）；想整体上/下调只改这一个数。
+const SHUNFA_TOP_OFFSET = 90;
+// 窗口尺寸变化不会动已拖过的按钮；新按钮仍按当前武将框位置算。
+function shunfaAnchor() {
+	try {
+		const node = ui && ui.me;
+		if (node && typeof node.getBoundingClientRect === "function") {
+			const rect = node.getBoundingClientRect();
+			if (rect && rect.height > 0) {
+				return {
+					left: Math.max(8, Math.round(rect.left + 4)),
+					top: Math.max(56, Math.round(rect.top - SHUNFA_TOP_OFFSET)),
+				};
+			}
+		}
+	} catch (e) {}
+	const height = (typeof window !== "undefined" && window.innerHeight) || 720;
+	return { left: 18, top: Math.max(56, Math.round(height * 0.6)) };
+}
+
+function placeShunfaButton(btn) {
+	try {
+		const anchor = shunfaAnchor();
+		const index = Object.keys(shunfa.buttons || {}).length;
+		btn.style.left = anchor.left + "px";
+		btn.style.top = Math.max(8, anchor.top - index * 46) + "px";
+		shunfa.nextTop = Math.max(8, anchor.top - (index + 1) * 46);
+	} catch (e) {
+		try {
+			btn.style.left = "18px";
+			btn.style.top = shunfa.nextTop + "px";
+		} catch (e2) {}
+	}
+}
+
 function bindDrag(btn) {
 	try {
 		const down = (e) => {
@@ -1242,9 +1279,8 @@ function syncButtons() {
 					btn._playerid = p.playerid;
 					btn._skillname = name;
 					btn.textContent = get.translation(name) || "瞬发";
-					btn.style.left = "18px";
-					btn.style.top = shunfa.nextTop + "px";
-					shunfa.nextTop += 48;
+					// 初始位置：贴在本机武将框上方（叠着往上排），不再固定贴左上角
+					placeShunfaButton(btn);
 					bindDrag(btn);
 					document.body.appendChild(btn);
 					shunfa.buttons[key] = btn;

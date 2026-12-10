@@ -266,6 +266,14 @@ function shuoyeHtInstallVoiceBoost() {
         game._shuoyeHtVoiceGain = 0.7;
         // 只接管这两类文件：本角色的技能台词 + 本角色的阵亡台词；其它音频一律不动
         game._shuoyeHtVoiceDirs = ["朔夜/audio/skill/shuoye_ht_", "朔夜/audio/die/shuoye_huan_tianjiangshi"];
+        // 【十六夜咲夜】的台词/一次性语音：单独按 2 倍音量播（技能台词走 trySkillAudio，
+        // 一次性语音走 lib.shuoyeIzayoi.playVoice，两者最后都会落到 game.playAudio）
+        game._shuoyeIzayoiVoiceDirs = [
+            "朔夜/audio/skill/shuoye_shijiancaokong",
+            "朔夜/audio/skill/shuoye_feidao",
+            "朔夜/audio/skill/shuoye_izayoi_v_",
+        ];
+        game._shuoyeIzayoiVoiceGain = 2;
         // 给引擎建好的 audio 元素挂增益（函数体内只引用全局，任何情况下重新编译都安全）
         game._shuoyeHtVoiceBoost = function (audio, gain) {
             try {
@@ -316,6 +324,8 @@ function shuoyeHtInstallVoiceBoost() {
             if (typeof raw !== "function") return;
             let path = "";
             let mine = false;
+            // 【十六夜咲夜】语音的独立音量倍率（引擎默认 volumn_audio/8 → 这里放大到 2 倍）
+            let myGain = 0;
             try {
                 const arr = Array.prototype.slice.call(arguments);
                 const opts = arr.length === 1 && arr[0] && typeof arr[0] === "object" ? arr[0] : null;
@@ -326,6 +336,19 @@ function shuoyeHtInstallVoiceBoost() {
                         if (path.indexOf(dirs[i]) >= 0) {
                             mine = true;
                             break;
+                        }
+                    }
+                }
+                // 【十六夜咲夜】的语音：单独倍率，不参与上面的 5 秒去重
+                if (!mine && path) {
+                    const myDirs = g._shuoyeIzayoiVoiceDirs;
+                    const myMulti = g._shuoyeIzayoiVoiceGain;
+                    if (myDirs && typeof myMulti === "number" && myMulti > 0) {
+                        for (let i = 0; i < myDirs.length; i++) {
+                            if (path.indexOf(myDirs[i]) >= 0) {
+                                myGain = myMulti;
+                                break;
+                            }
                         }
                     }
                 }
@@ -344,6 +367,11 @@ function shuoyeHtInstallVoiceBoost() {
                     lib.shuoyeHtVoiceLast[path] = Date.now();
                     const boost = g._shuoyeHtVoiceBoost;
                     if (typeof boost === "function") boost(audio, g._shuoyeHtVoiceGain);
+                }
+                // 【十六夜咲夜】的语音：技能台词与一次性语音都走同一个增益节点
+                if (audio && myGain) {
+                    const boost2 = g._shuoyeHtVoiceBoost;
+                    if (typeof boost2 === "function") boost2(audio, myGain);
                 }
             } catch (e) {}
             return audio;
@@ -433,6 +461,8 @@ function shuoyeInstallEmotion() {
 
 // 【李信】形态特效 / 瞬发技按钮 / 太极进度条（模块实现见 lixinfx.js）
 import { installLixinFx } from "./lixinfx.js";
+// 【十六夜咲夜】时停演出（屏幕放缩 / 色散 / 抖动，模块实现见 izayoi_fx.js）
+import { installIzayoiFx } from "./izayoi_fx.js";
 
 // 【iF五条悟 / 领域展开】描述里的超链接。
 // 与引擎原版、其它扩展一致：translate 里用 get.poptip(id) 生成原生 <noname-poptip>，
@@ -552,6 +582,11 @@ export async function precontent() {
         installLixinFx();
     } catch (e) {
         console.error("[朔夜] 李信特效模块加载失败", e);
+    }
+    try {
+        installIzayoiFx();
+    } catch (e) {
+        console.error("[朔夜] 咲夜时停特效模块加载失败", e);
     }
     // 原生 <noname-poptip> 默认在 arenaReady 才注册；菜单里的武将详情可能早于第一局，
     // 提前注册一次，避免其它武将的原生词条在菜单里显示为空。
