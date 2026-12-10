@@ -457,6 +457,7 @@ const KNIFE_SVG =
 	'<path d="M10.2 10.9H17.6" stroke="#9fb4c9" stroke-width="0.9" stroke-linecap="round"></path>' +
 	"</svg>";
 const KNIFE_CLASS = "shj-izayoi-flying-knife";
+const KNIFE_TRAIL_CLASS = "shj-izayoi-knife-trail";
 const KNIFE_SIZE = 34;
 // 悬停兵底：时停可能拖很久，伤害迟迟不来时自己收掉，不留残留节点（最长 20 秒）
 const KNIFE_HOLD_MS = 20000;
@@ -491,9 +492,14 @@ function ensureKnifeStyle() {
 		const style = document.createElement("style");
 		style.id = STYLE_ID + "-knife";
 		style.innerHTML = `
+/* ！飞行由 JS 逐帧推进（不用 CSS transition）：手机上 transition 可能被吞掉，
+   表现就是刀直接出现在终点。 */
 .${KNIFE_CLASS}{position:fixed;pointer-events:none;z-index:2147483200;
-  transition:transform .34s cubic-bezier(.2,.75,.2,1);
-  filter:drop-shadow(0 0 6px rgba(140,210,255,.7));}
+  filter:drop-shadow(0 0 6px rgba(140,210,255,.7));
+  will-change:transform;}
+.${KNIFE_TRAIL_CLASS}{position:fixed;pointer-events:none;z-index:2147483190;
+  transform-origin:0 50%;border-radius:999px;will-change:transform,opacity;
+  background:linear-gradient(90deg,rgba(160,215,255,0) 0%,rgba(190,230,255,.8) 55%,rgba(255,255,255,.95) 100%);}
 .${KNIFE_CLASS} .shj-knife-inner{width:100%;height:100%;}
 .${KNIFE_CLASS} svg{width:100%;height:100%;display:block;transform:none;}
 .${KNIFE_CLASS} .shj-knife-wait{animation:shjKnifeFloat 1s ease-in-out infinite;}
@@ -516,12 +522,22 @@ function knifeRectOf(pid) {
 		return null;
 	}
 }
+// 清掉这把刀可能还在的「飞行轨迹」节点
+function removeTrailOf(item) {
+	try {
+		if (item && item.trail) {
+			item.trail.remove();
+			item.trail = null;
+		}
+	} catch (e) {}
+}
 function removeKnifeAt(index) {
 	try {
 		const item = flyingKnives.splice(index, 1)[0];
 		if (item && item.timer) {
 			clearTimeout(item.timer);
 		}
+		removeTrailOf(item);
 		try {
 			item.node.remove();
 		} catch (e) {}
@@ -560,6 +576,9 @@ function spawnKnife(fromPid, targetPid, token) {
 	const ex = tx - ux * stopDist + px * slide;
 	const ey = ty - uy * stopDist + py * slide;
 	const angle = (Math.atan2(dy, dx) * 180) / Math.PI + slot * 6;
+	const travelX = (ex - sx) / z;
+	const travelY = (ey - sy) / z;
+	const travel = Math.sqrt(travelX * travelX + travelY * travelY);
 	const wrap = document.createElement("div");
 	wrap.className = KNIFE_CLASS;
 	const inner = document.createElement("div");
@@ -572,24 +591,98 @@ function spawnKnife(fromPid, targetPid, token) {
 	wrap.style.height = Math.round(KNIFE_SIZE / z) + "px";
 	wrap.style.transform = `translate(0px, 0px) rotate(${angle}deg) scale(.7)`;
 	host.appendChild(wrap);
-	const fly = function () {
-		try {
-			wrap.style.transform = `translate(${(ex - sx) / z}px, ${(ey - sy) / z}px) rotate(${angle}deg) scale(1)`;
-		} catch (e) {}
-	};
+	// 飞行轨迹：一条从起点沿指示线伸长的细光带，刀头到哪它长到哪，到位后淡出
+	let trail = null;
 	try {
-		if (typeof requestAnimationFrame === "function") {
-			requestAnimationFrame(fly);
-		} else {
-			setTimeout(fly, 16);
+		trail = document.createElement("div");
+		trail.className = KNIFE_TRAIL_CLASS;
+		const barHeight = Math.max(2, 2 / z);
+		trail.style.left = sx / z + "px";
+		trail.style.top = sy / z - barHeight / 2 + "px";
+		trail.style.width = Math.max(1, travel) + "px";
+		trail.style.height = barHeight + "px";
+		trail.style.transform = `rotate(${angle}deg) scaleX(0)`;
+		host.appendChild(trail);
+	} catch (e) {
+		trail = null;
+	}
+	const item = { token: String(token == null ? "" : token), targetPid, node: wrap, inner, trail };
+	// ！飞行用 JS 逐帧推进，不用 CSS transition：
+	//   安卓 WebView / 关了全局动画时 transition 会被吞掉，表现就是「刀直接出现在终点」。
+	let duration = 320;
+	try {
+		if (lib.config && lib.config.animation === false) {
+			duration = 90;
 		}
 	} catch (e) {}
-	setTimeout(function () {
+	const now = function () {
+		try {
+			if (typeof performance !== "undefined" && performance.now) {
+				return performance.now();
+			}
+		} catch (e) {}
+		return Date.now();
+	};
+	const raf = function (fn) {
+		try {
+			if (typeof requestAnimationFrame === "function") {
+				requestAnimationFrame(fn);
+				return;
+			}
+		} catch (e) {}
+		setTimeout(fn, 16);
+	};
+	const begin = now();
+	let finished = false;
+	const step = function () {
+		let t = 0;
+		try {
+			t = (now() - begin) / duration;
+		} catch (e) {}
+		if (!(t > 0)) {
+			t = 0;
+		}
+		if (t > 1) {
+			t = 1;
+		}
+		// easeOutCubic
+		const ease = 1 - Math.pow(1 - t, 3);
+		try {
+			wrap.style.transform = `translate(${travelX * ease}px, ${travelY * ease}px) rotate(${angle}deg) scale(${(0.7 + 0.3 * ease).toFixed(3)})`;
+		} catch (e) {}
+		if (trail) {
+			try {
+				trail.style.transform = `rotate(${angle}deg) scaleX(${(ease * 0.98 + 0.02).toFixed(3)})`;
+				trail.style.opacity = String(Math.max(0, 0.9 - Math.max(0, ease - 0.5) * 1.8));
+			} catch (e) {}
+		}
+		if (t < 1) {
+			raf(step);
+			return;
+		}
+		if (finished) {
+			return;
+		}
+		finished = true;
 		try {
 			inner.classList.add("shj-knife-wait");
 		} catch (e) {}
-	}, 360);
-	return { token: String(token == null ? "" : token), targetPid, node: wrap, inner };
+		if (trail) {
+			try {
+				trail.style.opacity = "0";
+			} catch (e) {}
+			(function (node) {
+				setTimeout(function () {
+					try {
+						node.remove();
+					} catch (e) {}
+				}, 220);
+			})(trail);
+			item.trail = null;
+		}
+	};
+	raf(step);
+	return item;
 }
 // 抛出：fromPid → targetPid，token 用来在命中时配对（一般是牌的 cardid）
 export function throwKnife(fromPid, targetPid, token) {
@@ -644,6 +737,7 @@ export function hitKnife(targetPid, token) {
 		if (!item) {
 			return;
 		}
+		removeTrailOf(item);
 		// 记录一下，避免同一刀在 1.5s 内被两次命中（时停回放）
 		try {
 			recentKnifeHits.push({ targetPid, key, time: Date.now() });
@@ -685,6 +779,7 @@ export function fadeKnife(targetPid, token) {
 			try {
 				clearTimeout(item.timer);
 			} catch (e) {}
+			removeTrailOf(item);
 			const inner = item.inner;
 			if (inner) {
 				try {
@@ -709,6 +804,7 @@ export function clearKnives() {
 		try {
 			clearTimeout(item.timer);
 		} catch (e) {}
+		removeTrailOf(item);
 		const inner = item.inner;
 		if (inner) {
 			try {
