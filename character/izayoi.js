@@ -782,6 +782,16 @@ const skills = {
 		// AI 自动发动（藏在 charlotte 里，不进技能栏）
 		group: ["shuoye_shijiancaokong_ai"],
 		init(player) {
+			// 【隐藏技】伤害延后 / ±1 / 不可响应这三只是内部钩子，不该出现在技能页面和十周年 UI 的技能列表里。
+			// 做法：不写进武将的 skills 表（那些 UI 都直接读武将表），改在获得【时间操控】时挂上。
+			// 它们自己的 filter 都靠状态判断，平时完全空转；挂上来不会多出按钮。
+			try {
+				for (const name of ["shuoye_izayoi_stopdmg", "shuoye_izayoi_dmgbuff", "shuoye_izayoi_nododge"]) {
+					if (lib.skill[name] && player && typeof player.addSkill === "function" && !player.hasSkill(name)) {
+						player.addSkill(name);
+					}
+				}
+			} catch (e) {}
 			try {
 				window.lsxFx && window.lsxFx.syncButtons && window.lsxFx.syncButtons();
 			} catch (e) {}
@@ -2263,7 +2273,10 @@ const characters = {
 		// 不再依赖点击流程里临时 addSkill（那个在部分引擎快照里容易卡）
 		// shuoye_izayoi_dmgbuff（②的伤害±1）与 shuoye_izayoi_stopdmg（①的伤害延后）都常驻：
 		// 平常 filter 直接 false，不依赖点击流程里临时 addSkill（那个经常没真挂上去）
-		skills: ["shuoye_shijiancaokong", "shuoye_feidao", "shuoye_izayoi_dmgbuff", "shuoye_izayoi_stopdmg", "shuoye_izayoi_nododge", "shuoye_izayoi_tinghu", "shuoye_izayoi_v_hurt", "shuoye_izayoi_v_firsthit", "shuoye_izayoi_v_source"],
+		// 武将表里只放“看得见”的两个技能：
+		// 隐藏技（伤害延后 stopdmg / ±1 dmgbuff / 不可响应 nododge）不进表，
+		// 由 shuoye_shijiancaokong.init() 在获得技能时挂上；tinghu 是接管方案的残留，已经不参与任何逻辑。
+		skills: ["shuoye_shijiancaokong", "shuoye_feidao", "shuoye_izayoi_v_hurt", "shuoye_izayoi_v_firsthit", "shuoye_izayoi_v_source"],
 		img: "extension/朔夜/image/shuoye_izayoi.jpg",
 		trashBin: [],
 	},
