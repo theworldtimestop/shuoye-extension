@@ -44,6 +44,7 @@ Object.assign(lib.shuoyeIzayoi, {
 	// 联机安全广播 + storage 同步（main/lixinfx.js 的按钮锁要用）
 	setFlag,
 	shjBroadcast,
+	syncButtonsSoon: shjSyncButtonsSoon,
 	// 音效入口（在定义处绑定，广播回调与技能 content 都只查 lib，不闭包）
 	playVoice,
 	// 时停 BGM：选项①开、结算完恢复
@@ -154,6 +155,23 @@ function shjFindByPid(pid) {
 	return null;
 }
 
+// 按钮刷新节流：一次发动会连着写好几次 flag（含客机收到的每次广播），
+// 别每次都跑一遍完整的 syncButtons（要遍历玩家/技能/按钮）。
+let shjSyncButtonsTimer = 0;
+function shjSyncButtonsSoon() {
+	try {
+		if (shjSyncButtonsTimer) {
+			return;
+		}
+		shjSyncButtonsTimer = setTimeout(function () {
+			shjSyncButtonsTimer = 0;
+			try {
+				window.lsxFx && window.lsxFx.syncButtons && window.lsxFx.syncButtons();
+			} catch (e) {}
+		}, 120);
+	} catch (e) {}
+}
+
 // 写 storage 并同步到各端（客机 UI 的按钮灰化/每轮已用次数要读得到）
 function setFlag(player, key, value) {
 	try {
@@ -190,15 +208,15 @@ function setFlag(player, key, value) {
 			target.storage = {};
 		}
 		target.storage[k] = v;
-		// 远端（客机）自己也刷新一下按钮，别等低频定时器
+		// 远端（客机）自己也刷新一下按钮（节流，别每条广播都跑一次全量同步）
 		try {
-			window.lsxFx && window.lsxFx.syncButtons && window.lsxFx.syncButtons();
+			if (lib.shuoyeIzayoi && typeof lib.shuoyeIzayoi.syncButtonsSoon === "function") {
+				lib.shuoyeIzayoi.syncButtonsSoon();
+			}
 		} catch (e) {}
 	}, player.playerid, key, value);
-	// 每轮①②③已用 / 手牌数就是按钮可用性的唯一依据，写完立刻刷新一次（不用等低频定时器）
-	try {
-		window.lsxFx && window.lsxFx.syncButtons && window.lsxFx.syncButtons();
-	} catch (e) {}
+	// 每轮①②③已用 / 手牌数就是按钮可用性的唯一依据，写完刷新一次（节流）
+	shjSyncButtonsSoon();
 }
 
 // 【时停 BGM】选项①时把背景音乐换成时停曲（真的替换引擎 BGM，不是叠一层音效），用完恢复。
@@ -1717,7 +1735,7 @@ const skills = {
 		},
 		nobracket: true,
 		// 用后置于目标武将牌上；当【闪】用时的响应语音；手牌【杀】/【闪】的「飞刀」卡面标识
-		group: ["shuoye_feidao_place", "shuoye_izayoi_v_respond", "shuoye_feidao_sha"],
+		group: ["shuoye_feidao_place", "shuoye_izayoi_v_respond", "shuoye_feidao_sha", "shuoye_feidao_voice"],
 		// 【飞刀】可以当【闪】用：把手牌里的【杀】/【闪】（已读作飞刀）当【闪】使用或打出。
 		// filter 用「当前这次询问收不收一张【闪】」来判定，所以出牌阶段、
 		// 以及任何不需要闪的提示里都不会冒出「飞刀」技能按钮（它只是个转化，不是主动技）。
@@ -1888,12 +1906,47 @@ const skills = {
 			try {
 				target.addSkill("shuoye_izayoi_feidao_mark");
 			} catch (e) {}
-			// 只播语音，不再走 logSkill / 再加一条日志：
-			// 主动用飞刀就应该像用一张【杀】，结算完静静地把牌置上去，不能多出几个弹窗/动画步骤
-			lib.shuoyeIzayoi.playFeidaoVoice();
+			// ！音效已改到「使用飞刀时」随机播（shuoye_feidao_voice），
+			//   这里只负责把牌置到目标武将牌上，不再额外发声，避免一次出刀响两遍。
 		},
 	},
 //#noname-kit-end skill:shuoye_feidao_place
+//#noname-kit-begin skill:shuoye_feidao_voice
+	//【飞刀】使用飞刀时随机播一句飞刀音效（原本挂在置牌/命中时，现在改到使用时机）
+	shuoye_feidao_voice: {
+		charlotte: true,
+		forced: true,
+		popup: false,
+		silent: true,
+		nopop: true,
+		trigger: { player: "useCard" },
+		filter(event, player) {
+			try {
+				if (!event || !event.card) {
+					return false;
+				}
+				// 当【闪】用/打出时另有一句响应台词（shuoye_izayoi_v_respond），这里不叠
+				if (event.skill === "shuoye_feidao") {
+					return false;
+				}
+				// 手牌里【杀】/【闪】已被 mod.cardname 改成飞刀；用出去后在处理区会恢复本名，所以两者都认
+				const raw = event.card.name;
+				if (raw === "sha" || raw === "shan" || raw === "shuoye_feidao_card") {
+					return true;
+				}
+				return get.name(event.card) === "shuoye_feidao_card";
+			} catch (e) {
+				return false;
+			}
+		},
+		// ！必须 async：非 async 的 content 会被 StepCompiler 重建到隔离沙盒里（联机下取不到模块全局）
+		async content(event, trigger, player) {
+			try {
+				lib.shuoyeIzayoi.playFeidaoVoice();
+			} catch (e) {}
+		},
+	},
+//#noname-kit-end skill:shuoye_feidao_voice
 	//【飞刀】标记 + 「其使用牌后须选择一项」
 //#noname-kit-begin skill:shuoye_izayoi_feidao_mark
 	shuoye_izayoi_feidao_mark: {
@@ -2498,7 +2551,9 @@ const cards = {
 	// 【飞刀】= 无距离限制的普通杀（结算完全复用【杀】，属性伤害等一并继承）
 	shuoye_feidao_card: {
 		fullskin: true,
-		image: "ext:朔夜/image/shuoye_feidao_card.png",
+		// ！卡面用小图（220x320 / 125KB，原图 440x640 / 393KB 仍留着）：
+		//   飞刀卡面会给手牌里每一张【杀】【飞刀】当背景图，首屏解码量直接减到 1/4。
+		image: "ext:朔夜/image/shuoye_feidao_card_s.png",
 		derivation: "shuoye_izayoi",
 		type: "basic",
 		enable: true,
@@ -2565,8 +2620,9 @@ const translates = {
 	shuoye_izayoi_stopdmg: "时停",
 	shuoye_izayoi_tinghu: "时停",
 	shuoye_izayoi_nododge: "时停",
-	shuoye_izayoi_nododge_info: "时停期间，你使用的牌不可被响应。",
-	shuoye_izayoi_dmgbuff_info: "时停期间，你令下一次出现的伤害+1/-1。",
+	// ！隐藏辅助技不能写 <id>_info：武将详情面板是「有 _info 才会列出来」的，
+	//   一写就会像普通技能一样挂在技能列表里（之前【时之滞】【时停】就是这么冒出来的）。
+	//   标记自身的说明走 lib.skill[<id>].intro，不靠 _info。
 	// 标记文字（mark() 读的是 lib.translate[<技名>_bg]）
 	shuoye_izayoi_dmgbuff_bg: "伤",
 	shuoye_izayoi_dmgbuff: "时之滞",
@@ -2576,6 +2632,7 @@ const translates = {
 	shuoye_feidao_card_info: INFO_FDCARD,
 	// 辅助（不展示）
 	shuoye_feidao_sha: "飞刀",
+	shuoye_feidao_voice: "飞刀",
 	shuoye_izayoi_v_respond: "飞刀",
 	shuoye_izayoi_v_hurt: "完美潇洒从者",
 	shuoye_izayoi_v_firsthit: "完美潇洒从者",

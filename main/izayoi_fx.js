@@ -447,6 +447,143 @@ function timeStopEnd() {
 	removeAll(".shj-izayoi-enter");
 }
 
+// ---------------------------------------------------------------- 资源预热
+// 「刚进对局那几下卡、后面就顺」= 第一次取用时的下载 + 解码全压在主线程上。
+// 空闲时把咲夜会用到的图先 img.decode()（非主线程解码）、主要台词先 preload 一遍，
+// 这样第一张飞刀卡面 / 第一次开时停就不会卡。
+const WARM_IMAGE_LIST = [
+	"extension/朔夜/image/shuoye_feidao_card_s.png",
+	"extension/朔夜/image/shuoye_izayoi.jpg",
+	"extension/朔夜/image/shuoye_izayoi_ting.jpg",
+]
+	.concat(Object.keys(GIF).map(function (key) {
+		return GIF[key];
+	}));
+const WARM_AUDIO_LIST = [
+	"extension/朔夜/audio/skill/shuoye_shijiancaokong1.mp3",
+	"extension/朔夜/audio/skill/shuoye_shijiancaokong2.mp3",
+	"extension/朔夜/audio/skill/shuoye_shijiancaokong3.mp3",
+	"extension/朔夜/audio/skill/shuoye_izayoi_v_timeend1.mp3",
+	"extension/朔夜/audio/skill/shuoye_izayoi_v_option1.mp3",
+	"extension/朔夜/audio/skill/shuoye_izayoi_v_damage1.mp3",
+	"extension/朔夜/audio/skill/shuoye_izayoi_v_firstdmg1.mp3",
+	"extension/朔夜/audio/skill/shuoye_izayoi_v_hurt1.mp3",
+	"extension/朔夜/audio/skill/shuoye_feidao1.mp3",
+	"extension/朔夜/audio/skill/shuoye_feidao2.mp3",
+	"extension/朔夜/audio/skill/shuoye_feidao3.mp3",
+	"extension/朔夜/audio/skill/shuoye_feidao4.mp3",
+];
+let warmStarted = false;
+function idleRun(fn) {
+	try {
+		if (typeof requestIdleCallback === "function") {
+			requestIdleCallback(fn, { timeout: 2000 });
+			return;
+		}
+	} catch (e) {}
+	try {
+		setTimeout(fn, 200);
+	} catch (e) {}
+}
+function warmImage(url, next) {
+	try {
+		let done = false;
+		const finish = function () {
+			if (done) {
+				return;
+			}
+			done = true;
+			try {
+				next();
+			} catch (e) {}
+		};
+		const img = new Image();
+		try {
+			img.decoding = "async";
+		} catch (e) {}
+		img.onload = finish;
+		img.onerror = finish;
+		img.src = assetURL(url);
+		if (typeof img.decode === "function") {
+			try {
+				img.decode().then(finish).catch(finish);
+			} catch (e) {}
+		}
+		setTimeout(finish, 4000);
+	} catch (e) {
+		try {
+			next();
+		} catch (e2) {}
+	}
+}
+function warmAudio(url, next) {
+	try {
+		let done = false;
+		const finish = function () {
+			if (done) {
+				return;
+			}
+			done = true;
+			try {
+				next();
+			} catch (e) {}
+		};
+		const audio = document.createElement("audio");
+		audio.preload = "auto";
+		audio.onloadeddata = finish;
+		audio.onerror = finish;
+		audio.src = assetURL(url);
+		try {
+			audio.load();
+		} catch (e) {}
+		setTimeout(finish, 4000);
+	} catch (e) {
+		try {
+			next();
+		} catch (e2) {}
+	}
+}
+// 只跑一次（多入口调用无副作用）；每次进对局重新允许跑一遍
+export function warmupIzayoiAssets() {
+	if (warmStarted) {
+		return;
+	}
+	warmStarted = true;
+	const images = WARM_IMAGE_LIST.slice(0);
+	let audioOn = true;
+	try {
+		audioOn = !(lib.config && lib.config.background_audio === false);
+	} catch (e) {}
+	const audios = audioOn ? WARM_AUDIO_LIST.slice(0) : [];
+	const step = function () {
+		try {
+			const list = images.length ? images : audios;
+			if (!list.length) {
+				return;
+			}
+			const url = list.shift();
+			const next = function () {
+				idleRun(step);
+			};
+			if (list === images) {
+				warmImage(url, next);
+			} else {
+				warmAudio(url, next);
+			}
+		} catch (e) {}
+	};
+	idleRun(step);
+}
+// 离开对局时允许下一局再预热一次
+try {
+	if (Array.isArray(lib.onfree) && !lib._shjIzayoiWarmReset) {
+		lib._shjIzayoiWarmReset = true;
+		lib.onfree.push(function () {
+			warmStarted = false;
+		});
+	}
+} catch (e) {}
+
 // ---------------------------------------------------------------- 安装
 export function installIzayoiFx() {
 	ensureStyle();
@@ -455,10 +592,12 @@ export function installIzayoiFx() {
 		window.izayoiFx.timeStop = timeStop;
 		window.izayoiFx.timeStopEnd = timeStopEnd;
 		window.izayoiFx.ensureStyle = ensureStyle;
+		window.izayoiFx.warmup = warmupIzayoiAssets;
 	} catch (e) {}
 	try {
 		lib.izayoiFx = lib.izayoiFx || {};
 		lib.izayoiFx.timeStop = timeStop;
 		lib.izayoiFx.timeStopEnd = timeStopEnd;
+		lib.izayoiFx.warmup = warmupIzayoiAssets;
 	} catch (e) {}
 }

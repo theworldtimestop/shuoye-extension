@@ -524,7 +524,7 @@ function shuoyeInstallEmotion() {
 // 【李信】形态特效 / 瞬发技按钮 / 太极进度条（模块实现见 lixinfx.js）
 import { installLixinFx } from "./lixinfx.js";
 // 【十六夜咲夜】时停演出（屏幕放缩 / 色散 / 抖动，模块实现见 izayoi_fx.js）
-import { installIzayoiFx } from "./izayoi_fx.js";
+import { installIzayoiFx, warmupIzayoiAssets } from "./izayoi_fx.js";
 
 // 【iF五条悟 / 领域展开】描述里的超链接。
 // 与引擎原版、其它扩展一致：translate 里用 get.poptip(id) 生成原生 <noname-poptip>，
@@ -649,6 +649,20 @@ export async function precontent() {
         installIzayoiFx();
     } catch (e) {
         console.error("[朔夜] 咲夜时停特效模块加载失败", e);
+    }
+    // 资源预热：飞刀卡面 / 时停 GIF / 主要台词先解码一遍。
+    // 「刚进对局那几下卡、后面就顺」就是首次取用的下载+解码全压在主线程上；
+    // 放到 arenaReady 后的空闲时间（单机、房主、客机各端各跑一次）。
+    try {
+        if (Array.isArray(lib.arenaReady) && !lib._shjIzayoiWarmQueued) {
+            lib._shjIzayoiWarmQueued = true;
+            lib.arenaReady.push(function () {
+                setTimeout(warmupIzayoiAssets, 600);
+            });
+        }
+        setTimeout(warmupIzayoiAssets, 5000);
+    } catch (e) {
+        console.error("[朔夜] 咲夜资源预热失败", e);
     }
     // 原生 <noname-poptip> 默认在 arenaReady 才注册；菜单里的武将详情可能早于第一局，
     // 提前注册一次，避免其它武将的原生词条在菜单里显示为空。

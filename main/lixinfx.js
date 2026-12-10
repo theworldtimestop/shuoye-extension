@@ -883,6 +883,10 @@ function taiji(pid, yin, yang, max, mode) {
 // 窗口尺寸变化时重新定位所有进度条
 function relayoutTaiji() {
 	try {
+		// 场上根本没有进度条就直接返回：一次选择器换掉 N 次子树查询 + 布局读取
+		if (typeof document === "undefined" || !document.querySelector(".shj-taiji")) {
+			return;
+		}
 		const list = (game.players || []).concat(game.dead || []);
 		for (let i = 0; i < list.length; i++) {
 			const p = list[i];
@@ -1720,6 +1724,11 @@ function syncLixinPackVisibility() {
 		ensureHiddenForms();
 		// 录像复现时也把隐藏形态放回包里，保证候选池和正常选将一致
 		const show = !!lib.config.extension_朔夜_lixin_debug || (typeof _status !== "undefined" && !!_status.video);
+		// 状态没变就别反复增删 lib.characterPack（低频定时器会一遍遍调到这里）
+		if (syncLixinPackVisibility._show === show) {
+			return;
+		}
+		syncLixinPackVisibility._show = show;
 		const pack = lib.characterPack && lib.characterPack.shuoye;
 		for (const id of HIDDEN_FORMS) {
 			const info = lib.character && lib.character[id];
@@ -2191,6 +2200,38 @@ export function installLixinFx() {
 		}
 	}
 
+	// 这套同步只服务「瞬发技按钮 / 李信形态」：两者都不在场时直接跳过（客机上尤其省）
+	function shunfaHasWork() {
+		try {
+			if (document.querySelector(".shj-shunfa-btn, .cl_shunfa_btn")) {
+				return true;
+			}
+		} catch (e) {}
+		try {
+			const forms = [FORM_LIXIN, FORM_GUANG, FORM_AN];
+			const all = (game.players || []).concat(game.dead || []);
+			for (const p of all) {
+				if (!p) {
+					continue;
+				}
+				if (forms.includes(p.name1) || forms.includes(p.name2)) {
+					return true;
+				}
+				if (!p.skills || !p.isUnderControl || !p.isUnderControl(true)) {
+					continue;
+				}
+				const hit = p.skills.some(function (name) {
+					const info = lib.skill[name];
+					return !!(info && info.shjShunfa && typeof info.doAction === "function");
+				});
+				if (hit) {
+					return true;
+				}
+			}
+		} catch (e) {}
+		return false;
+	}
+
 	// 低频兜底同步：**只在状态真的变了才做重活**。
 	// ！以前是 900ms 无条件跑 syncLixinPackVisibility + relayoutTaiji + syncButtons，
 	//   这三个都要读 DOM（querySelectorAll / getBoundingClientRect）；手机上每次能吃掉几百毫秒，
@@ -2200,6 +2241,11 @@ export function installLixinFx() {
 			window._shjLixinBtnTimer = setInterval(function () {
 				try {
 					if (!game || !game.me || !game.players) {
+						return;
+					}
+					// 没东西可管就整段跳过：一个选择器换掉后面所有 DOM 读
+					if (!shunfaHasWork()) {
+						window._shjLixinBtnSig = "";
 						return;
 					}
 					const sig = shunfaSignature();
@@ -2213,9 +2259,7 @@ export function installLixinFx() {
 				try {
 					syncLixinPackVisibility();
 				} catch (e) {}
-				try {
-					relayoutTaiji();
-				} catch (e) {}
+				// relayoutTaiji 不在这里：窗口尺寸有 resize 监听，进度条创建时也会自己定位
 				try {
 					syncButtons();
 				} catch (e) {}
