@@ -290,7 +290,13 @@ function shuoyeHtInstallVoiceBoost() {
                 const Ctx = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
                 if (Ctx) {
                     try {
-                        const ctx = new Ctx();
+                        // ！整个扩展共用一个 AudioContext：以前每句台词都 new 一个再 close()，
+                        //   Chrome 里频繁创建/销毁会阻塞主线程几百毫秒，手机上就是「每次结算停顿一秒」，
+                        //   联机里房主卡一下，客机那边也会跟着停。
+                        if (!lib.shuoyeHtAudioCtx || lib.shuoyeHtAudioCtx.state === "closed") {
+                            lib.shuoyeHtAudioCtx = new Ctx();
+                        }
+                        const ctx = lib.shuoyeHtAudioCtx;
                         if (ctx.state === "suspended") {
                             try {
                                 ctx.resume();
@@ -301,13 +307,17 @@ function shuoyeHtInstallVoiceBoost() {
                         gainNode.gain.value = boost;
                         src.connect(gainNode);
                         gainNode.connect(ctx.destination);
-                        const close = function () {
+                        // 播完只断开这一路，不再关闭共享上下文（节点跟着元素回收）
+                        const release = function () {
                             try {
-                                if (ctx.state !== "closed") ctx.close();
+                                src.disconnect();
+                            } catch (e) {}
+                            try {
+                                gainNode.disconnect();
                             } catch (e) {}
                         };
-                        audio.addEventListener("ended", close);
-                        setTimeout(close, 30000);
+                        audio.addEventListener("ended", release);
+                        setTimeout(release, 30000);
                         return;
                     } catch (e) {}
                 }
@@ -315,6 +325,58 @@ function shuoyeHtInstallVoiceBoost() {
                 audio.volume = Math.min(1, Math.max(0, base) * boost);
             } catch (e) {}
         };
+        // 离开对局时把共享 AudioContext 关掉（只在这里关）
+        try {
+            if (Array.isArray(lib.onfree) && !lib._shuoyeAudioCtxOnfree) {
+                lib._shuoyeAudioCtxOnfree = true;
+                lib.onfree.push(function () {
+                    try {
+                        if (lib.shuoyeHtAudioCtx && lib.shuoyeHtAudioCtx.state !== "closed") {
+                            lib.shuoyeHtAudioCtx.close();
+                        }
+                    } catch (e) {}
+                    delete lib.shuoyeHtAudioCtx;
+                });
+            }
+        } catch (e) {}
+        // 引擎的错误上报（util/error.js → error-stack-parser）碰到「stack 不是字符串」的错误会自己崩：
+        // 弹窗里的 `e.stack.match is not a function` 其实是上报器崩了，真正的主错误被吃掉。
+        // 联机开了隔离沙盒时，沙盒里抛的 Error 跨域传出来 stack 就不是普通字符串，正好踩这个坑。
+        // 这里先把 err.stack 兜成字符串再交给引擎原本的 onerror，主错误才显示得出来。
+        try {
+            if (typeof window !== "undefined" && !window._shuoyeErrorGuard) {
+                window._shuoyeErrorGuard = true;
+                const rawOnError = window.onerror;
+                window.onerror = function (msg, src, line, col, err) {
+                    try {
+                        const target = err || null;
+                        if (target) {
+                            let str = null;
+                            try {
+                                str = typeof target.stack === "string" ? target.stack : target.stack == null ? "" : String(target.stack);
+                            } catch (e) {
+                                str = "";
+                            }
+                            if (!str) {
+                                try {
+                                    str = String(target.message || msg || target);
+                                } catch (e) {
+                                    str = "unknown error";
+                                }
+                            }
+                            try {
+                                target.stack = str;
+                            } catch (e) {}
+                        }
+                    } catch (e) {}
+                    if (typeof rawOnError === "function") {
+                        try {
+                            return rawOnError.apply(window, arguments);
+                        } catch (e) {}
+                    }
+                };
+            }
+        } catch (e) {}
         // 同一句台词的最短间隔（毫秒）：一句台词播了之后 5 秒内不再重复
         game._shuoyeHtVoiceGap = 5000;
         // playAudio 是本机播放函数（不会被广播），但函数体仍只引用全局，双重保险。

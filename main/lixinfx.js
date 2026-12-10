@@ -977,6 +977,23 @@ const shunfa = {
 // 把瞬发技排进事件队列：联机时由主机在「当前结算结束之后」执行。
 // 不能在客机点击时让主机直接 doAction —— 主机如果正在等另一个选择，
 // 新的事件会和当前选择并发，客机收不到新提示，表现就是卡住到托管。
+// 瞬发技按钮锁统一走 lib.shuoyeIzayoi.setFlag（本机写 + 广播给各端）：
+// 否则房主上写的 shj_shunfa_cd 客机永远看不到，客机的按钮会一直亮着、还能重复点。
+function setShunfaCd(player, value) {
+	try {
+		if (lib.shuoyeIzayoi && typeof lib.shuoyeIzayoi.setFlag === "function") {
+			lib.shuoyeIzayoi.setFlag(player, "shj_shunfa_cd", value);
+			return;
+		}
+	} catch (e) {}
+	try {
+		if (!player.storage) {
+			player.storage = {};
+		}
+		player.storage.shj_shunfa_cd = value;
+	} catch (e) {}
+}
+
 function shunfaQueue(player, skillname) {
 	try {
 		const skill = lib.skill[skillname];
@@ -987,7 +1004,7 @@ function shunfaQueue(player, skillname) {
 			player.storage = {};
 		}
 		if (!player.storage.shj_shunfa_cd) {
-			player.storage.shj_shunfa_cd = 1;
+			setShunfaCd(player, 1);
 			syncButtons();
 		}
 		const evt = game.createEvent("shj_shunfa_exec", false);
@@ -1002,7 +1019,7 @@ function shunfaQueue(player, skillname) {
 			} catch (e) {
 			} finally {
 				try {
-					pl.storage.shj_shunfa_cd = 0;
+					setShunfaCd(pl, 0);
 				} catch (e) {}
 				syncButtons();
 			}
@@ -1015,7 +1032,7 @@ function shunfaQueue(player, skillname) {
 		return true;
 	} catch (e) {
 		try {
-			player.storage.shj_shunfa_cd = 0;
+			setShunfaCd(player, 0);
 		} catch (e2) {}
 		return false;
 	}
@@ -1039,18 +1056,23 @@ function shunfaClick(btn) {
 		if (typeof skill.clickableFilter === "function" && !skill.clickableFilter(player)) {
 			return;
 		}
-		player.storage.shj_shunfa_cd = 1;
+		setShunfaCd(player, 1);
 		try {
 			btn.classList.add("shj-off");
 		} catch (e) {}
 		const done = () => {
 			try {
-				player.storage.shj_shunfa_cd = 0;
+				setShunfaCd(player, 0);
 				syncButtons();
 			} catch (e) {}
 		};
-		if (game.online && !lib.node) {
-			// 客机只负责发请求，真正的执行与排队都在主机
+		// ！只有 game.online 能当「我是客机」的判据：
+		//   大厅在线房间里，房主侧的 game.online === false（lib.message.client.createroom 里置的），
+		//   而客机的 game.online === true；**电脑端客机（Electron）也有 lib.node**，
+		//   所以旧条件 `game.online && !lib.node` 在电脑客机上不成立 —— 于是瞬发技在客机上就地跑了：
+		//   主机没结算、客机自己结算（日志对不上、② 的±1 只加在客机、时停里牌也出不了）。
+		if (game.online) {
+			// 客机只负责发请求，真正的执行与排队都在房主
 			try {
 				game.send("shuoye_lx_shunfa_click", pid, skillname);
 			} catch (e) {}
@@ -2127,10 +2149,67 @@ export function installLixinFx() {
 		}
 	} catch (e) {}
 
-	// 低频兜底同步（只做 DOM 查询与状态刷新，成本极低）
+	// 低频兜底同步的「状态签名」：只读数值/属性，不碰 DOM 细节（只数一下错乱时空自己的按钮个数）
+	function shunfaSignature() {
+		try {
+			const parts = [];
+			const all = (game.players || []).concat(game.dead || []);
+			for (const p of all) {
+				if (!p) {
+					continue;
+				}
+				parts.push(
+					p.playerid +
+						":" +
+						(p.isAlive && p.isAlive() ? 1 : 0) +
+						":" +
+						(p.isUnderControl && p.isUnderControl(true) ? 1 : 0) +
+						":" +
+						(p.skills ? p.skills.length : 0) +
+						":" +
+						(p.storage && p.storage.shj_shunfa_cd ? 1 : 0) +
+						":" +
+						(p.name1 || "") +
+						":" +
+						(p.countCards ? p.countCards("h") : 0) +
+						":" +
+						(p.storage && p.storage.shuoye_izayoi_round
+							? String(p.storage.shuoye_izayoi_round.round) +
+							  "/" +
+							  (p.storage.shuoye_izayoi_round.used || []).join("")
+							: "")
+				);
+			}
+			const phase = typeof _status !== "undefined" ? _status.currentPhase : null;
+			parts.push("P" + (phase && phase.playerid != null ? phase.playerid : ""));
+			try {
+				parts.push("C" + document.querySelectorAll(".cl_shunfa_btn").length);
+			} catch (e) {}
+			return parts.join("|");
+		} catch (e) {
+			return "";
+		}
+	}
+
+	// 低频兜底同步：**只在状态真的变了才做重活**。
+	// ！以前是 900ms 无条件跑 syncLixinPackVisibility + relayoutTaiji + syncButtons，
+	//   这三个都要读 DOM（querySelectorAll / getBoundingClientRect）；手机上每次能吃掉几百毫秒，
+	//   联机时房主卡一下，客机那边看到的就是「每次结算停顿一秒」。
 	try {
 		if (typeof setInterval === "function" && !window._shjLixinBtnTimer) {
 			window._shjLixinBtnTimer = setInterval(function () {
+				try {
+					if (!game || !game.me || !game.players) {
+						return;
+					}
+					const sig = shunfaSignature();
+					if (sig && sig === window._shjLixinBtnSig) {
+						return;
+					}
+					window._shjLixinBtnSig = sig;
+				} catch (e) {
+					return;
+				}
 				try {
 					syncLixinPackVisibility();
 				} catch (e) {}
@@ -2138,12 +2217,9 @@ export function installLixinFx() {
 					relayoutTaiji();
 				} catch (e) {}
 				try {
-					if (!game || !game.me || !game.players) {
-						return;
-					}
 					syncButtons();
 				} catch (e) {}
-			}, 900);
+			}, 1200);
 		}
 	} catch (e) {}
 }

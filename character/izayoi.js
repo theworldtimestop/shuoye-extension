@@ -41,6 +41,9 @@ Object.assign(lib.shuoyeIzayoi, {
 	roundKey: "shuoye_izayoi_round",
 	dmgKey: "shuoye_izayoi_dmgmod",
 	ownerKey: "shuoye_feidao_owner",
+	// 联机安全广播 + storage 同步（main/lixinfx.js 的按钮锁要用）
+	setFlag,
+	shjBroadcast,
 	// 音效入口（在定义处绑定，广播回调与技能 content 都只查 lib，不闭包）
 	playVoice,
 	// 时停 BGM：选项①开、结算完恢复
@@ -77,7 +80,81 @@ function shjDelay(ms) {
 	});
 }
 
-// 写 storage 并广播到各端（客机 UI 的按钮灰化要读得到）
+// ---------------------------------------------------------------- 联机广播（必读）
+// ！不要再用 game.broadcastAll 做演出/语音/状态同步：
+//   · 客机上它第一行就 `if (game.online) return`（game/index.js:1723-1726），连本机都不跑；
+//   · 大厅在线房间这种房主自己也没有 lib.node.clients 的环境，game.broadcast 也发不出去
+//     （game/index.js:1702-1711）。
+//   以前 咲夜 全靠它，所以「大厅房间 + 房主开房」时客机看不到任何语音/时停演出。
+// 现在的做法照鸽府包 lib.gfShunfa.setData（main/shipei.js:2047-2060）与李信 beamBetween
+// （main/lixinfx.js:1783-1806）：本机先跑一遍 → game.broadcast（局域网主从）→
+// 对「没被 broadcast 覆盖到的远端玩家」再 player.ws.send 单播一份。
+// 约定：func 会被序列化下发到客机重新执行，函数体只能引用 lib / game / _status / window 等全局，
+//       参数只传 playerid / 字符串 / 数字 / 纯对象，绝不传 player、card 对象（会变成空）。
+function shjBroadcast(func, ...args) {
+	if (typeof func !== "function") {
+		return;
+	}
+	// 1) 本机（单机 / 房主 / 客机自己都要看得到自己的演出）
+	try {
+		func(...args);
+	} catch (e) {}
+	// 2) 只有房主才往客机送：客机自己再广播没意义，单机也没有远端
+	// ！「我是不是客机」只能看 game.online：大厅在线房间里房主是 game.online === false
+	//   （lib.message.client.createroom 里置的），客机才是 true；
+	//   而电脑端客机（Electron）同样有 lib.node，所以绝不能拿 lib.node 当判据。
+	try {
+		if (game.online || !_status.connectMode) {
+			return;
+		}
+		const covered = new Set();
+		if (lib.node && Array.isArray(lib.node.clients)) {
+			for (const client of lib.node.clients) {
+				if (client && client.inited) {
+					covered.add(client);
+				}
+			}
+		}
+		if (covered.size) {
+			try {
+				game.broadcast(func, ...args);
+			} catch (e) {}
+		}
+		const all = (game.players || []).concat(game.dead || []);
+		for (const target of all) {
+			if (!target || target === game.me) {
+				continue;
+			}
+			const ws = target.ws;
+			if (!ws || covered.has(ws) || typeof ws.send !== "function") {
+				continue;
+			}
+			try {
+				ws.send(func, ...args);
+			} catch (e) {}
+		}
+	} catch (e) {}
+}
+
+// 按 playerid 找回角色（广播回调里只能用 id 找人，不能传 player 对象）
+function shjFindByPid(pid) {
+	try {
+		if (lib.playerOL && lib.playerOL[pid]) {
+			return lib.playerOL[pid];
+		}
+	} catch (e) {}
+	try {
+		const all = (game.players || []).concat(game.dead || []);
+		for (const p of all) {
+			if (p && String(p.playerid) === String(pid)) {
+				return p;
+			}
+		}
+	} catch (e) {}
+	return null;
+}
+
+// 写 storage 并同步到各端（客机 UI 的按钮灰化/每轮已用次数要读得到）
 function setFlag(player, key, value) {
 	try {
 		if (!player.storage) {
@@ -85,54 +162,79 @@ function setFlag(player, key, value) {
 		}
 		player.storage[key] = value;
 	} catch (e) {}
+	if (!player) {
+		return;
+	}
+	shjBroadcast(function (pid, k, v) {
+		let target = null;
+		try {
+			if (lib.playerOL && lib.playerOL[pid]) {
+				target = lib.playerOL[pid];
+			}
+		} catch (e) {}
+		if (!target) {
+			try {
+				const all = (game.players || []).concat(game.dead || []);
+				for (const p of all) {
+					if (p && String(p.playerid) === String(pid)) {
+						target = p;
+						break;
+					}
+				}
+			} catch (e) {}
+		}
+		if (!target) {
+			return;
+		}
+		if (!target.storage) {
+			target.storage = {};
+		}
+		target.storage[k] = v;
+		// 远端（客机）自己也刷新一下按钮，别等低频定时器
+		try {
+			window.lsxFx && window.lsxFx.syncButtons && window.lsxFx.syncButtons();
+		} catch (e) {}
+	}, player.playerid, key, value);
+	// 每轮①②③已用 / 手牌数就是按钮可用性的唯一依据，写完立刻刷新一次（不用等低频定时器）
 	try {
-		game.broadcastAll(
-			function (target, k, v) {
-				if (!target) {
-					return;
-				}
-				if (!target.storage) {
-					target.storage = {};
-				}
-				target.storage[k] = v;
-			},
-			player,
-			key,
-			value
-		);
+		window.lsxFx && window.lsxFx.syncButtons && window.lsxFx.syncButtons();
 	} catch (e) {}
 }
 
 // 【时停 BGM】选项①时把背景音乐换成时停曲（真的替换引擎 BGM，不是叠一层音效），用完恢复。
 // 回调只引用全局 _status / game / ui，不闭包。
 function startStopBgm() {
-	try {
-		game.broadcastAll(function () {
-			try {
-				_status.tempMusic = "ext:朔夜/audio/skill/shuoye_izayoi_v_stoplong1.mp3";
-				game.playBackgroundMusic();
-				if (ui.backgroundMusic) {
-					ui.backgroundMusic.loop = true;
-				}
-			} catch (e) {}
-		});
-	} catch (e) {}
+	shjBroadcast(function () {
+		try {
+			_status.tempMusic = "ext:朔夜/audio/skill/shuoye_izayoi_v_stoplong1.mp3";
+			// ！playBackgroundMusic 在手机上可能返回被拒的 Promise（自动播放限制），
+			//   不接住会变成 unhandledrejection，引擎的错误上报很容易把它报成别的错。
+			const bgm = game.playBackgroundMusic();
+			if (bgm && typeof bgm.catch === "function") {
+				bgm.catch(function () {});
+			}
+			if (ui.backgroundMusic) {
+				ui.backgroundMusic.loop = true;
+			}
+		} catch (e) {}
+	});
 }
 
 function stopStopBgm() {
-	try {
-		game.broadcastAll(function () {
-			try {
-				if (String(_status.tempMusic || "").indexOf("shuoye_izayoi_v_stoplong") >= 0) {
-					delete _status.tempMusic;
-					game.playBackgroundMusic();
-					if (ui.backgroundMusic) {
-						ui.backgroundMusic.loop = false;
-					}
+	shjBroadcast(function () {
+		try {
+			if (String(_status.tempMusic || "").indexOf("shuoye_izayoi_v_stoplong") >= 0) {
+				delete _status.tempMusic;
+				const bgm = game.playBackgroundMusic();
+				if (bgm && typeof bgm.catch === "function") {
+					bgm.catch(function () {});
 				}
-			} catch (e) {}
-		});
-	} catch (e) {}
+				if (ui.backgroundMusic) {
+					ui.backgroundMusic.loop = false;
+				}
+			}
+		} catch (e) {}
+	});
 }
 
 // 清掉引擎上一轮遗留的选中/点击标记：上一步刚用牌时这些标记偶尔还在，
@@ -202,7 +304,7 @@ function playFeidaoVoice() {
 	} catch (e) {}
 	try {
 		const n = 1 + Math.floor(Math.random() * 4);
-		game.broadcastAll(function (path) {
+		shjBroadcast(function (path) {
 			try {
 				game.playAudio({ path, addVideo: false });
 			} catch (e) {}
@@ -303,13 +405,11 @@ function playVoice(name) {
 	// 短名自动拼前缀与序号："v_timeend" -> shuoye_izayoi_v_timeend1.mp3
 	const file = base.startsWith("shuoye_") ? base : "shuoye_izayoi_" + base + (/[0-9]$/.test(base) ? "" : "1");
 	const path = "ext:朔夜/audio/skill/" + file + ".mp3";
-	try {
-		game.broadcastAll(function (p) {
-			try {
-				game.playAudio({ path: p, addVideo: false });
-			} catch (e) {}
-		}, path);
-	} catch (e) {}
+	shjBroadcast(function (p) {
+		try {
+			game.playAudio({ path: p, addVideo: false });
+		} catch (e) {}
+	}, path);
 }
 
 // 时停发动时的「时停语音」：从 shijiancaokong1 / 2 里随机一条。
@@ -322,13 +422,11 @@ function playShijianVoice() {
 	} catch (e) {}
 	const n = 1 + Math.floor(Math.random() * 2);
 	const path = "ext:朔夜/audio/skill/shuoye_shijiancaokong" + n + ".mp3";
-	try {
-		game.broadcastAll(function (p) {
-			try {
-				game.playAudio({ path: p, addVideo: false });
-			} catch (e) {}
-		}, path);
-	} catch (e) {}
+	shjBroadcast(function (p) {
+		try {
+			game.playAudio({ path: p, addVideo: false });
+		} catch (e) {}
+	}, path);
 }
 
 // 时停里由引擎自己出牌（官方写法）：在 useResult 之前
@@ -356,13 +454,17 @@ function izayoiStopOnResult(result) {
 			}
 		}
 		result._apply_args = {
-			// 时停里是连打：跳过 useCard 的三处固定等待（否则每出一张牌要等 ~2s）
+			// 时停里是连打：跳过 useCard 的固定等待（否则每出一张牌要等 ~2s）
+			// 引擎认的键名是 noTargetDelay / nodelayx（content.js:2372/2375），旧写法没有效果。
 			animate: false,
-			targetDelay: false,
-			delayx: false,
+			noTargetDelay: true,
+			nodelayx: true,
 			nowuxie: true,
+			// 「不可响应」靠这个数组：引擎在 content.js:9575 会用 event.directHit.includes(target)
+			// 给每个目标的卡牌内容事件打上布尔 directHit=true（群体锦囊就是靠这个跳过响应）。
+			// ！不要再叠 customArgs.default.directHit=true：那是布尔值，一旦被哪层事件继承下去，
+			//   碰上引擎里把 directHit 当数组用的地方（card/standard.js:4571 等）就会抛异常。
 			directHit: (game.players || []).concat(game.dead || []),
-			customArgs: { default: { directHit: true } },
 		};
 	} catch (e) {}
 }
@@ -426,7 +528,7 @@ function beginTakeoverSession(player) {
 	takeoverSession.events.length = 0;
 	takeoverSession.ended = false;
 	// 同名牌锁要在客机上也算出来（filterCard 会在客机跑）
-	game.broadcastAll(function (pid) {
+	shjBroadcast(function (pid) {
 		try {
 			if (!lib.shuoyeIzayoi) {
 				lib.shuoyeIzayoi = {};
@@ -462,7 +564,7 @@ function endTakeoverSession() {
 	try {
 		game.check();
 	} catch (e) {}
-	game.broadcastAll(function () {
+	shjBroadcast(function () {
 		try {
 			if (lib.shuoyeIzayoi) {
 				lib.shuoyeIzayoi.takeoverPid = null;
@@ -475,7 +577,7 @@ function endTakeoverSession() {
 
 function setTakeoverGroup(group) {
 	takeoverSession.group = group || null;
-	game.broadcastAll(function (g) {
+	shjBroadcast(function (g) {
 		try {
 			if (!lib.shuoyeIzayoi) {
 				lib.shuoyeIzayoi = {};
@@ -514,7 +616,7 @@ function hideStopPhaseDialog(player) {
 			// 主机上客机玩家的事件没有对话框，交给客机自己藏；这里也要广播一次
 			if (evt) {
 				try {
-					game.broadcastAll(shuoyeHidePhaseDialogLocal, true);
+					shjBroadcast(shuoyeHidePhaseDialogLocal, true);
 				} catch (e) {}
 			}
 			return false;
@@ -538,8 +640,9 @@ function hideStopPhaseDialog(player) {
 			}
 		} catch (e) {}
 		// 联机：客机上那个框由本端自己藏（主机这边只有客机玩家的桩事件，没有对话框）
+		// ！这里必须用 shjBroadcast：藏了却传不到客机 = 客机的出牌阶段框永远看不见（以为卡住）。
 		try {
-			game.broadcastAll(shuoyeHidePhaseDialogLocal, true);
+			shjBroadcast(shuoyeHidePhaseDialogLocal, true);
 		} catch (e) {}
 		return true;
 	} catch (e) {
@@ -588,7 +691,7 @@ function shuoyeHidePhaseDialogLocal(hide) {
 function restoreStopPhaseDialog() {
 	// 客机：把之前藏起来的对话框放回去（列表存在 window 上，不依赖闭包）
 	try {
-		game.broadcastAll(shuoyeHidePhaseDialogLocal, false);
+		shjBroadcast(shuoyeHidePhaseDialogLocal, false);
 	} catch (e) {}
 	try {
 		for (const item of stopUi.hidden) {
@@ -635,7 +738,7 @@ function removeStopEndControl() {
 //   只靠事件字段的锁会失效（表现为：不同名的牌照样能点、用出去无效并消失）。
 function setStopGroup(group) {
 	try {
-		game.broadcastAll(function (g) {
+		shjBroadcast(function (g) {
 			try {
 				if (!lib.shuoyeIzayoi) {
 					lib.shuoyeIzayoi = {};
@@ -782,16 +885,6 @@ const skills = {
 		// AI 自动发动（藏在 charlotte 里，不进技能栏）
 		group: ["shuoye_shijiancaokong_ai"],
 		init(player) {
-			// 【隐藏技】伤害延后 / ±1 / 不可响应这三只是内部钩子，不该出现在技能页面和十周年 UI 的技能列表里。
-			// 做法：不写进武将的 skills 表（那些 UI 都直接读武将表），改在获得【时间操控】时挂上。
-			// 它们自己的 filter 都靠状态判断，平时完全空转；挂上来不会多出按钮。
-			try {
-				for (const name of ["shuoye_izayoi_stopdmg", "shuoye_izayoi_dmgbuff", "shuoye_izayoi_nododge"]) {
-					if (lib.skill[name] && player && typeof player.addSkill === "function" && !player.hasSkill(name)) {
-						player.addSkill(name);
-					}
-				}
-			} catch (e) {}
 			try {
 				window.lsxFx && window.lsxFx.syncButtons && window.lsxFx.syncButtons();
 			} catch (e) {}
@@ -874,7 +967,7 @@ const skills = {
 				player.changeSkin({ characterName: "shuoye_izayoi" }, "shuoye_izayoi_ting");
 			} catch (e) {}
 			try {
-				game.broadcastAll(function (pid, isFirst, isGrey) {
+				shjBroadcast(function (pid, isFirst, isGrey) {
 					try {
 						if (window.izayoiFx && window.izayoiFx.timeStop) {
 							window.izayoiFx.timeStop(pid, { duration: 1000, first: !!isFirst, grey: !!isGrey });
@@ -898,7 +991,7 @@ const skills = {
 			// BGM 恢复原版（没切过就什么也不做）
 			lib.shuoyeIzayoi.stopStopBgm();
 			try {
-				game.broadcastAll(function () {
+				shjBroadcast(function () {
 					try {
 						if (window.izayoiFx && window.izayoiFx.timeStopEnd) {
 							window.izayoiFx.timeStopEnd();
@@ -1053,6 +1146,14 @@ const skills = {
 		// ---- ① 使用任意张同名牌 ----
 		async opt1(player) {
 			const self = lib.skill["shuoye_shijiancaokong"];
+			// ！同一时间只允许一场时停：两场叠在一起会让回放记录串味（上一轮的伤害被下一轮再回放一次）
+			if (_status.shuoyeIzayoiSession) {
+				try {
+					game.log(player, "的【时间操控】①正在结算，忽略这次发动");
+				} catch (e) {}
+				return;
+			}
+			_status.shuoyeIzayoiSession = (player && player.playerid != null ? player.playerid : true);
 			// 选了①就是时停开始：立即换 BGM（stopFx 时恢复原版）
 			lib.shuoyeIzayoi.startStopBgm();
 			// 牌名分组在“用出去之前”记下来（用完后牌离开手牌，mod 的改名就取不到了）
@@ -1130,13 +1231,11 @@ const skills = {
 						next.set("filterCard", izayoiStopFilterCard);
 						// 不可响应 + 保住【飞刀】牌名：在引擎 useResult 之前处理
 						next.set("onresult", izayoiStopOnResult);
-						// ！把这个框「自立」：瞬发技是按钮点击里直接跑的，事件默认会挂到当前正在等待的那个
-						//   事件（这里就是被藏起来的出牌阶段选框）的 next 队列上。那样会出两个毛病：
-						//   ① 点确定时 _status.event 还不是它，结果写到别的事件上 → 第一张牌要再点一次；
-						//   ② 它真正跑起来的时间不确定，useCard 被排到别处 → 时停结算完才冒出一刀。
-						//   把 parent 置空后，下面的 await 会走 this.start()，就地起就完它自己。
-						//   ！但不要把它从父事件队列里摘掉：父事件 “还有东西等着” 才不会顺手把出牌阶段推完。
-						next.parent = null;
+						// ！不要再把这个框「自立」（next.parent = null）：
+						//   doAction 现在跑在排队事件 shj_shunfa_exec 里，本身就在事件链上，正常挂到父事件即可，
+						//   引擎的 waitNext 会 await 它（流程就停在这里等玩家选牌）。
+						//   把 parent 置空反而会弄坏联机：event.send() 里要 get.stringifiedResult(this.parent)
+						//   带给客机，parent 为空时客机收不到这次用牌框 —— 表现就是「时停里牌全点不了，只能点取消」。
 						await next;
 						result = next.result || null;
 					} catch (e) {
@@ -1212,16 +1311,40 @@ const skills = {
 				//   player.damage 默认会挂到主链「正在等待」的那个事件上，
 				//   于是伤害要等玩家下一次操作才落地（即“点取消还要等下一个事件”）。
 				//   放进 settle 后，伤害是这个事件的子事件，会在它自己的队列里立即结算。
-				const settle = game.createEvent("shuoye_izayoi_settle", false);
-				settle.player = player;
-				settle.setContent(self.shuoyeIzayoiSettleContent);
-				await settle.start();
+				try {
+					const settle = game.createEvent("shuoye_izayoi_settle", false);
+					settle.player = player;
+					settle.setContent(self.shuoyeIzayoiSettleContent);
+					await settle.start();
+				} catch (e) {
+					// ！收尾自己出错也必须把窗口关掉：窗口残留会让咲夜之后造成的伤害全部被吞，
+					//   记录一直攒着，下一次发动时一次性回放（联机「用两次瞬发技猝死」的根因）。
+					try {
+						delete _status.shuoyeIzayoiSession;
+						self.clearStaleStopWindow("settle-error");
+					} catch (e2) {}
+				} finally {
+					delete _status.shuoyeIzayoiSession;
+					// 幂等保底：正常收尾已经关掉窗口时这里是空操作
+					try {
+						self.clearStaleStopWindow("finally");
+					} catch (e) {}
+				}
 			}
 		},
 		// 时停收尾（作为上面那个独立事件的内容执行）：先撤特效、再取快照、最后依次结算。
 		async shuoyeIzayoiSettleContent(event, trigger, playerX) {
 			const self = lib.skill["shuoye_shijiancaokong"];
 			const player = playerX || event.player;
+			// ！收尾只跑一次：重复进入（异常重排、事件被打断后重跑）会把同一批记录再回放一遍
+			try {
+				if (player && player.__shjIzayoiSettled) {
+					return;
+				}
+				if (player) {
+					player.__shjIzayoiSettled = true;
+				}
+			} catch (e) {}
 			// 【先撤特效、再结算】：黑白/时钟/光圈、立绘换回、BGM 恢复原曲都先做完，
 			// 让玩家看到“时停结束”之后再依次落伤害（endFx 幂等）。
 			try {
@@ -1236,6 +1359,10 @@ const skills = {
 				const list = Array.isArray(_status.shuoyeIzayoiStop) ? _status.shuoyeIzayoiStop.slice(0) : [];
 				// 快照拿完再关窗口：后面的回放不能再被自己拦截（技能是常驻的，不能 removeSkill）
 				delete _status.shuoyeIzayoiStop;
+				delete _status.shuoyeIzayoiStopOwner;
+				try {
+					self.setStopOpen(false);
+				} catch (e) {}
 				let playedDying = false;
 				// 时停结算窗口：【造成伤害】语音在这段窗口里只放一句（平时每次伤害都放）
 				_status.shuoyeIzayoiReplay = true;
@@ -1258,7 +1385,7 @@ const skills = {
 						if (record.nature && record.nature !== "normal") {
 							params.nature = record.nature;
 						}
-						if (record.card) {
+						if (record.card && get.itemtype(record.card) === "card") {
 							params.card = record.card;
 						} else {
 							// 没有原牌时显式 nocard：否则 player.damage 会继承 _status.event.card
@@ -1323,14 +1450,57 @@ const skills = {
 			} catch (e) {}
 			return null;
 		},
-		// 时停一开始就把「伤害延迟窗口」和「接管出牌阶段框」就位（演出之前！）
+		// 时停一开始就把「伤害延迟窗口」就位（演出之前！）
 		beginStopdmgWindow(player) {
-			if (!Array.isArray(_status.shuoyeIzayoiStop)) {
+			const self = lib.skill["shuoye_shijiancaokong"];
+			// ！有正在跑的时停时不要动窗口（第二场发动由 opt1 自己拒绝），
+			//   否则会把这个未跑完的窗口覆盖掉，记录全丢。
+			if (!_status.shuoyeIzayoiSession) {
+				self.clearStaleStopWindow("begin");
 				_status.shuoyeIzayoiStop = [];
+				_status.shuoyeIzayoiStopOwner = player && player.playerid != null ? player.playerid : null;
+				self.setStopOpen(true);
+				try {
+					delete player.__shjIzayoiSettled;
+				} catch (e) {}
 			}
 			// 顺手把出牌阶段的选框藏起来：演出那 ~300ms 里也点不到它，
 			// 不会再出现“时停里从出牌阶段框飞了一刀”的情况（那一刀会被闪、还会计入次数）。
 			return hideStopPhaseDialog(player);
+		},
+		// 清掉「残留」的时停窗口：残留 = 咲夜造成的伤害被永久吞掉、记录越攒越多，
+		// 下一次收尾时把上一轮的伤害一起回放（联机上表现为「用两次瞬发技角色猝死」）。
+		// 有正在跑的时停时一律不动（返回 false）。
+		clearStaleStopWindow(from) {
+			if (_status.shuoyeIzayoiSession) {
+				return false;
+			}
+			const stale = Array.isArray(_status.shuoyeIzayoiStop);
+			const count = stale ? _status.shuoyeIzayoiStop.length : 0;
+			delete _status.shuoyeIzayoiStop;
+			delete _status.shuoyeIzayoiStopOwner;
+			delete _status.shuoyeIzayoiReplay;
+			delete _status.shuoyeIzayoiReplayPlayed;
+			if (stale) {
+				try {
+					lib.skill["shuoye_shijiancaokong"].setStopOpen(false);
+				} catch (e) {}
+				try {
+					game.log("清除了残留的时停伤害窗口（" + (from || "") + "），丢弃 " + count + " 条待结算伤害");
+				} catch (e) {}
+			}
+			return stale;
+		},
+		// 时停窗口开关的全端口径（客机 UI / 客机的 filterCard 可读；权威结算仍看 _status）
+		setStopOpen(open) {
+			shjBroadcast(function (value) {
+				try {
+					if (!lib.shuoyeIzayoi) {
+						lib.shuoyeIzayoi = {};
+					}
+					lib.shuoyeIzayoi.stopOpen = !!value;
+				} catch (e) {}
+			}, !!open);
 		},
 		// 给一个出牌阶段的 chooseToUse 打上时停补丁（本机立即生效；客机上新一轮框由钩子补）
 		patchPhaseEvent(evt) {
@@ -1410,13 +1580,26 @@ const skills = {
 			} catch (e) {}
 			try {
 				// 弹字要广播：主机上对客机玩家 popup 只有主机看得到
-				game.broadcastAll(function (target, positive) {
+				// ！只传 playerid：player 对象序列化下发后取不到 popup
+				shjBroadcast(function (pid, positive) {
 					try {
+						let target = null;
+						if (lib.playerOL && lib.playerOL[pid]) {
+							target = lib.playerOL[pid];
+						} else {
+							const all = (game.players || []).concat(game.dead || []);
+							for (const p of all) {
+								if (p && String(p.playerid) === String(pid)) {
+									target = p;
+									break;
+								}
+							}
+						}
 						if (target && typeof target.popup === "function") {
 							target.popup(positive ? "伤害+1" : "伤害-1");
 						}
 					} catch (e) {}
-				}, player, mod > 0);
+				}, player.playerid, mod > 0);
 			} catch (e) {}
 			try {
 				game.log(player, "令下一次出现的伤害", mod > 0 ? "+1" : "-1");
@@ -1889,9 +2072,18 @@ const skills = {
 		marktext: "时",
 		intro: { name: "时停", name2: "时停", content: "时间恢复流动时，将受到$点伤害" },
 		filter(event, player) {
-			return Array.isArray(_status.shuoyeIzayoiStop);
+			if (!Array.isArray(_status.shuoyeIzayoiStop)) {
+				return false;
+			}
+			// 只拦「本次时停发动的那个咲夜」造成的伤害（场上有两个咲夜时不互相串）
+			const owner = _status.shuoyeIzayoiStopOwner;
+			if (owner != null && String(owner) !== String(player.playerid)) {
+				return false;
+			}
+			return true;
 		},
-		content(event, trigger, player) {
+		// async：避免被 StepCompiler 重建到沙盒里（跨域对象会把记录写坏，联机下还会报错）
+		async content(event, trigger, player) {
 			if (!Array.isArray(_status.shuoyeIzayoiStop)) {
 				return;
 			}
@@ -1971,7 +2163,8 @@ const skills = {
 			// 只在时停窗口内、且是“指定了目标”的使用
 			return Array.isArray(_status.shuoyeIzayoiStop) && !!event.targets && !!event.targets.length;
 		},
-		content(event, trigger, player) {
+		// async：避免被 StepCompiler 重建到沙盒里（联机下会报错）
+		async content(event, trigger, player) {
 			try {
 				if (!Array.isArray(trigger.directHit)) {
 					trigger.directHit = [];
@@ -2106,8 +2299,13 @@ const skills = {
 				return false;
 			}
 		},
-		content(event, trigger, player) {
-			lib.shuoyeIzayoi.playVoice("v_respond");
+		// ！必须 async：非 async 的 content 会被 StepCompiler 重建到隔离沙盒里（gameEvent/compilers/StepCompiler.js），
+		//   联机（开启隔离沙盒）下取不到本模块的全局，触发即抛异常；
+		//   而引擎的错误上报碰到沙盒错误只会显示「e.stack.match is not a function」，主错误被吃掉。
+		async content(event, trigger, player) {
+			try {
+				lib.shuoyeIzayoi.playVoice("v_respond");
+			} catch (e) {}
 		},
 	},
 //#noname-kit-end skill:shuoye_izayoi_v_respond
@@ -2123,8 +2321,11 @@ const skills = {
 		filter(event, player) {
 			return typeof event.num === "number" && event.num > 0;
 		},
-		content(event, trigger, player) {
-			lib.shuoyeIzayoi.playVoice(Math.random() < 0.5 ? "v_hurt1" : "v_hurt2");
+		// async：避免被 StepCompiler 重建到隔离沙盒里（联机下会抛错，见 v_respond 上的说明）
+		async content(event, trigger, player) {
+			try {
+				lib.shuoyeIzayoi.playVoice(Math.random() < 0.5 ? "v_hurt1" : "v_hurt2");
+			} catch (e) {}
 		},
 	},
 //#noname-kit-end skill:shuoye_izayoi_v_hurt
@@ -2153,8 +2354,12 @@ const skills = {
 				return false;
 			}
 		},
-		content(event, trigger, player) {
-			lib.shuoyeIzayoi.playVoice("v_firstdmg");
+		// async：避免被 StepCompiler 重建到隔离沙盒里（联机下会抛错，见 v_respond 上的说明）
+		// 这个技能在 useCardToPlayered 上，回合内每张牌都会跑，出错就是「用什么牌都弹错误」
+		async content(event, trigger, player) {
+			try {
+				lib.shuoyeIzayoi.playVoice("v_firstdmg");
+			} catch (e) {}
 		},
 	},
 //#noname-kit-end skill:shuoye_izayoi_v_firsthit
@@ -2182,8 +2387,11 @@ const skills = {
 				return false;
 			}
 		},
-		content(event, trigger, player) {
-			lib.shuoyeIzayoi.playVoice("v_damage");
+		// async：避免被 StepCompiler 重建到隔离沙盒里（联机下会抛错，见 v_respond 上的说明）
+		async content(event, trigger, player) {
+			try {
+				lib.shuoyeIzayoi.playVoice("v_damage");
+			} catch (e) {}
 			try {
 				if (_status.shuoyeIzayoiReplay) {
 					_status.shuoyeIzayoiReplayPlayed = true;
@@ -2273,10 +2481,10 @@ const characters = {
 		// 不再依赖点击流程里临时 addSkill（那个在部分引擎快照里容易卡）
 		// shuoye_izayoi_dmgbuff（②的伤害±1）与 shuoye_izayoi_stopdmg（①的伤害延后）都常驻：
 		// 平常 filter 直接 false，不依赖点击流程里临时 addSkill（那个经常没真挂上去）
-		// 武将表里只放“看得见”的两个技能：
-		// 隐藏技（伤害延后 stopdmg / ±1 dmgbuff / 不可响应 nododge）不进表，
-		// 由 shuoye_shijiancaokong.init() 在获得技能时挂上；tinghu 是接管方案的残留，已经不参与任何逻辑。
-		skills: ["shuoye_shijiancaokong", "shuoye_feidao", "shuoye_izayoi_v_hurt", "shuoye_izayoi_v_firsthit", "shuoye_izayoi_v_source"],
+		// 【已回退】临时把隐藏技重新放回表里：把技能从武将表拿掉、改由 init() 挂上后，
+		// 手机端当房主时客机会整体失联（技能/按钮全失效，用两次瞬发技就死），
+		// 症状指向各端技能状态不同步。先保证联机可用，隐藏显示另找 UI 层的做法。
+		skills: ["shuoye_shijiancaokong", "shuoye_feidao", "shuoye_izayoi_dmgbuff", "shuoye_izayoi_stopdmg", "shuoye_izayoi_nododge", "shuoye_izayoi_v_hurt", "shuoye_izayoi_v_firsthit", "shuoye_izayoi_v_source"],
 		img: "extension/朔夜/image/shuoye_izayoi.jpg",
 		trashBin: [],
 	},
