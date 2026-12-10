@@ -447,6 +447,291 @@ function timeStopEnd() {
 	removeAll(".shj-izayoi-enter");
 }
 
+// ---------------------------------------------------------------- 飞刀投掷特效
+// 用【飞刀】指定目标时：从咲夜武将牌飞出一把小飞刀，落在目标武将牌旁边停住（悬停）；
+// 伤害结算（命中）时再扎一下并消失。全程 pointer-events:none，不影响点击、不影响结算。
+const KNIFE_SVG =
+	'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+	'<rect x="1" y="9.6" width="7.4" height="4.8" rx="1.6" fill="#3a4653" stroke="#151c25" stroke-width="1.3"></rect>' +
+	'<path d="M8.4 9.6H18.6L22.4 12l-3.8 2.4H8.4z" fill="#f8fbff" stroke="#151c25" stroke-width="1.3" stroke-linejoin="round"></path>' +
+	'<path d="M10.2 10.9H17.6" stroke="#9fb4c9" stroke-width="0.9" stroke-linecap="round"></path>' +
+	"</svg>";
+const KNIFE_CLASS = "shj-izayoi-flying-knife";
+const KNIFE_SIZE = 34;
+// 悬停兵底：时停可能拖很久，伤害迟迟不来时自己收掉，不留残留节点（最长 20 秒）
+const KNIFE_HOLD_MS = 20000;
+const flyingKnives = [];
+// 刚命中过的（目标 + token），1.5s 内不重复：时停回放里 damageEnd 也会调一次命中，
+// 不要因此多扎一刀（第二次因为已经命中而改走「就地补一下」，会多出一个小动画）
+const recentKnifeHits = [];
+let knifeStyleReady = false;
+function wasRecentlyHit(targetPid, key) {
+	const now = Date.now();
+	for (let i = recentKnifeHits.length - 1; i >= 0; i--) {
+		const item = recentKnifeHits[i];
+		if (now - item.time > 1500) {
+			recentKnifeHits.splice(i, 1);
+			continue;
+		}
+		if (item.targetPid === targetPid && (!key || !item.key || item.key === key)) {
+			return true;
+		}
+	}
+	return false;
+}
+function ensureKnifeStyle() {
+	if (knifeStyleReady) {
+		return;
+	}
+	knifeStyleReady = true;
+	try {
+		if (document.getElementById(STYLE_ID + "-knife")) {
+			return;
+		}
+		const style = document.createElement("style");
+		style.id = STYLE_ID + "-knife";
+		style.innerHTML = `
+.${KNIFE_CLASS}{position:fixed;pointer-events:none;z-index:2147483200;
+  transition:transform .34s cubic-bezier(.2,.75,.2,1);
+  filter:drop-shadow(0 0 6px rgba(140,210,255,.7));}
+.${KNIFE_CLASS} .shj-knife-inner{width:100%;height:100%;}
+.${KNIFE_CLASS} svg{width:100%;height:100%;display:block;transform:none;}
+.${KNIFE_CLASS} .shj-knife-wait{animation:shjKnifeFloat 1s ease-in-out infinite;}
+@keyframes shjKnifeFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+.${KNIFE_CLASS} .shj-knife-hit{transition:transform .18s ease-in,opacity .18s ease-in;
+  transform:scale(.4) rotate(35deg);opacity:0;}
+.${KNIFE_CLASS} .shj-knife-fade{transition:opacity .2s ease-out;opacity:0;}
+`;
+		document.head.appendChild(style);
+	} catch (e) {}
+}
+function knifeRectOf(pid) {
+	try {
+		const node = findNode(pid);
+		if (!node) {
+			return null;
+		}
+		return rectOf(node.avatar) || rectOf(node) || null;
+	} catch (e) {
+		return null;
+	}
+}
+function removeKnifeAt(index) {
+	try {
+		const item = flyingKnives.splice(index, 1)[0];
+		if (item && item.timer) {
+			clearTimeout(item.timer);
+		}
+		try {
+			item.node.remove();
+		} catch (e) {}
+	} catch (e) {}
+}
+function spawnKnife(fromPid, targetPid, token) {
+	ensureKnifeStyle();
+	const host = hostRoot();
+	const end = knifeRectOf(targetPid);
+	if (!host || !end) {
+		return null;
+	}
+	const start = knifeRectOf(fromPid) || end;
+	const z = bodyScale() || 1;
+	const sx = start.left + start.width / 2;
+	const sy = start.top + start.height / 2;
+	// ！顺着「指向线」飞：从咲夜牌中心出发，沿两点连线飞向目标，
+	//   停在目标牌边缘略内侧（不停在牌中心，免得遮住牌面），刀身方向也对齐这条线。
+	const tx = end.left + end.width / 2;
+	const ty = end.top + end.height / 2;
+	const dx = tx - sx;
+	const dy = ty - sy;
+	const len = Math.sqrt(dx * dx + dy * dy) || 1;
+	const ux = dx / len;
+	const uy = dy / len;
+	// ！同一目标上已经悬停几把刀了 → 沿「垂直于指向线」的方向错开，
+	//   后面的刀停得稍远一点、角度略偏，形成扇形，不互相重叠；整体方向仍顺着指示线。
+	const slotIndex = flyingKnives.filter(function (item) {
+		return item && item.targetPid === targetPid;
+	}).length;
+	const slot = slotIndex === 0 ? 0 : Math.ceil(slotIndex / 2) * (slotIndex % 2 === 1 ? 1 : -1);
+	const px = -uy;
+	const py = ux;
+	const slide = (slot * 18) / z;
+	const stopDist = Math.max(16, (Math.min(end.width, end.height) / 2) * 0.8) + Math.abs(slot) * 6;
+	const ex = tx - ux * stopDist + px * slide;
+	const ey = ty - uy * stopDist + py * slide;
+	const angle = (Math.atan2(dy, dx) * 180) / Math.PI + slot * 6;
+	const wrap = document.createElement("div");
+	wrap.className = KNIFE_CLASS;
+	const inner = document.createElement("div");
+	inner.className = "shj-knife-inner";
+	inner.innerHTML = KNIFE_SVG;
+	wrap.appendChild(inner);
+	wrap.style.left = sx / z + "px";
+	wrap.style.top = sy / z + "px";
+	wrap.style.width = Math.round(KNIFE_SIZE / z) + "px";
+	wrap.style.height = Math.round(KNIFE_SIZE / z) + "px";
+	wrap.style.transform = `translate(0px, 0px) rotate(${angle}deg) scale(.7)`;
+	host.appendChild(wrap);
+	const fly = function () {
+		try {
+			wrap.style.transform = `translate(${(ex - sx) / z}px, ${(ey - sy) / z}px) rotate(${angle}deg) scale(1)`;
+		} catch (e) {}
+	};
+	try {
+		if (typeof requestAnimationFrame === "function") {
+			requestAnimationFrame(fly);
+		} else {
+			setTimeout(fly, 16);
+		}
+	} catch (e) {}
+	setTimeout(function () {
+		try {
+			inner.classList.add("shj-knife-wait");
+		} catch (e) {}
+	}, 360);
+	return { token: String(token == null ? "" : token), targetPid, node: wrap, inner };
+}
+// 抛出：fromPid → targetPid，token 用来在命中时配对（一般是牌的 cardid）
+export function throwKnife(fromPid, targetPid, token) {
+	try {
+		if (fromPid == null || targetPid == null || fromPid === targetPid) {
+			return;
+		}
+		const item = spawnKnife(fromPid, targetPid, token);
+		if (!item) {
+			return;
+		}
+		flyingKnives.push(item);
+		item.timer = setTimeout(function () {
+			const index = flyingKnives.indexOf(item);
+			if (index >= 0) {
+				removeKnifeAt(index);
+			}
+		}, KNIFE_HOLD_MS);
+	} catch (e) {}
+}
+// 命中：找到悬停在目标旁边的那把刀扎一下；已经超时收掉的就就地补一下
+export function hitKnife(targetPid, token) {
+	try {
+		if (targetPid == null) {
+			return;
+		}
+		const key = String(token == null ? "" : token);
+		if (wasRecentlyHit(targetPid, key)) {
+			return;
+		}
+		let index = -1;
+		for (let i = 0; i < flyingKnives.length; i++) {
+			const item = flyingKnives[i];
+			if (item.targetPid !== targetPid) {
+				continue;
+			}
+			if (key && item.token && item.token !== key) {
+				continue;
+			}
+			index = i;
+			break;
+		}
+		let item = null;
+		if (index >= 0) {
+			item = flyingKnives.splice(index, 1)[0];
+			try {
+				clearTimeout(item.timer);
+			} catch (e) {}
+		} else {
+			item = spawnKnife(targetPid, targetPid, key);
+		}
+		if (!item) {
+			return;
+		}
+		// 记录一下，避免同一刀在 1.5s 内被两次命中（时停回放）
+		try {
+			recentKnifeHits.push({ targetPid, key, time: Date.now() });
+		} catch (e) {}
+		const inner = item.inner;
+		if (!inner) {
+			try {
+				item.node.remove();
+			} catch (e) {}
+			return;
+		}
+		try {
+			inner.classList.remove("shj-knife-wait");
+			inner.classList.add("shj-knife-hit");
+		} catch (e) {}
+		setTimeout(function () {
+			try {
+				item.node.remove();
+			} catch (e) {}
+		}, 240);
+	} catch (e) {}
+}
+// 没造成伤害（被闪 / 伤害被减免成 0 / 牌被取消）：不做命中动画，直接淡出
+export function fadeKnife(targetPid, token) {
+	try {
+		if (targetPid == null) {
+			return;
+		}
+		const key = String(token == null ? "" : token);
+		for (let i = flyingKnives.length - 1; i >= 0; i--) {
+			const item = flyingKnives[i];
+			if (item.targetPid !== targetPid) {
+				continue;
+			}
+			if (key && item.token && item.token !== key) {
+				continue;
+			}
+			flyingKnives.splice(i, 1);
+			try {
+				clearTimeout(item.timer);
+			} catch (e) {}
+			const inner = item.inner;
+			if (inner) {
+				try {
+					inner.classList.remove("shj-knife-wait");
+					inner.classList.add("shj-knife-fade");
+				} catch (e) {}
+			}
+			(function (node) {
+				setTimeout(function () {
+					try {
+						node.remove();
+					} catch (e) {}
+				}, 220);
+			})(item.node);
+		}
+	} catch (e) {}
+}
+// 收尾：场上剩余未命中的飞刀全部淡出（不扎、不停留）
+export function clearKnives() {
+	while (flyingKnives.length) {
+		const item = flyingKnives.pop();
+		try {
+			clearTimeout(item.timer);
+		} catch (e) {}
+		const inner = item.inner;
+		if (inner) {
+			try {
+				inner.classList.remove("shj-knife-wait");
+				inner.classList.add("shj-knife-fade");
+			} catch (e) {}
+		}
+		(function (node) {
+			setTimeout(function () {
+				try {
+					node.remove();
+				} catch (e) {}
+			}, 220);
+		})(item.node);
+	}
+}
+try {
+	if (Array.isArray(lib.onfree) && !lib._shjIzayoiKnifeOnfree) {
+		lib._shjIzayoiKnifeOnfree = true;
+		lib.onfree.push(clearKnives);
+	}
+} catch (e) {}
+
 // ---------------------------------------------------------------- 资源预热
 // 「刚进对局那几下卡、后面就顺」= 第一次取用时的下载 + 解码全压在主线程上。
 // 空闲时把咲夜会用到的图先 img.decode()（非主线程解码）、主要台词先 preload 一遍，
@@ -620,6 +905,10 @@ export function installIzayoiFx() {
 		window.izayoiFx.ensureStyle = ensureStyle;
 		window.izayoiFx.warmup = warmupIzayoiAssets;
 		window.izayoiFx.warmupCardFace = warmupIzayoiCardFace;
+		window.izayoiFx.throwKnife = throwKnife;
+		window.izayoiFx.hitKnife = hitKnife;
+		window.izayoiFx.fadeKnife = fadeKnife;
+		window.izayoiFx.clearKnives = clearKnives;
 	} catch (e) {}
 	try {
 		lib.izayoiFx = lib.izayoiFx || {};
@@ -627,5 +916,9 @@ export function installIzayoiFx() {
 		lib.izayoiFx.timeStopEnd = timeStopEnd;
 		lib.izayoiFx.warmup = warmupIzayoiAssets;
 		lib.izayoiFx.warmupCardFace = warmupIzayoiCardFace;
+		lib.izayoiFx.throwKnife = throwKnife;
+		lib.izayoiFx.hitKnife = hitKnife;
+		lib.izayoiFx.fadeKnife = fadeKnife;
+		lib.izayoiFx.clearKnives = clearKnives;
 	} catch (e) {}
 }

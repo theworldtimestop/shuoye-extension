@@ -476,7 +476,10 @@ function izayoiStopOnResult(result) {
 		result._apply_args = {
 			// 时停里是连打：跳过 useCard 的固定等待（否则每出一张牌要等 ~2s）
 			// 引擎认的键名是 noTargetDelay / nodelayx（content.js:2372/2375），旧写法没有效果。
-			animate: false,
+			// ！不要传 animate: false：event._playTargetAnimation 第一行就是
+			//   `if (event.animate == false || event.line === false || event.hideTargets) return;`
+			//   （library/element/content.js:9107-9111）—— 那样连「指定目标的指示线」也一并没了。
+			//   真正吃掉时间的是 targetDelay / delayx，上面两个键已经跳过。
 			noTargetDelay: true,
 			nodelayx: true,
 			nowuxie: true,
@@ -486,6 +489,82 @@ function izayoiStopOnResult(result) {
 			//   碰上引擎里把 directHit 当数组用的地方（card/standard.js:4571 等）就会抛异常。
 			directHit: (game.players || []).concat(game.dead || []),
 		};
+	} catch (e) {}
+}
+
+// ---------------------------------------------------------------- 飞刀投掷演出（只做视觉）
+// 用【飞刀】指定目标时：从咲夜武将牌飞出一把小飞刀，停在目标武将牌旁边悬停；
+// 伤害结算时再让它命中。参数只传 playerid / cardid，走 shjBroadcast 各端一起看。
+function throwFeidaoFx(player, targets, card) {
+	try {
+		if (!player || player.playerid == null || !targets || !targets.length) {
+			return;
+		}
+		const token = card && card.cardid != null ? String(card.cardid) : "";
+		const from = player.playerid;
+		for (const target of targets) {
+			if (!target || target === player || target.playerid == null) {
+				continue;
+			}
+			shjBroadcast(function (a, b, key) {
+				try {
+					if (window.izayoiFx && window.izayoiFx.throwKnife) {
+						window.izayoiFx.throwKnife(a, b, key);
+					}
+				} catch (e) {}
+			}, from, target.playerid, token);
+		}
+	} catch (e) {}
+}
+// 命中：只处理「飞刀造成的伤害」（杀/飞刀），其它牌造成的伤害不动
+function hitFeidaoFx(target, card) {
+	try {
+		if (!target || target.playerid == null) {
+			return;
+		}
+		const name = card ? get.name(card) : "";
+		if (name !== "sha" && name !== "shuoye_feidao_card") {
+			return;
+		}
+		const pid = target.playerid;
+		const token = card && card.cardid != null ? String(card.cardid) : name;
+		shjBroadcast(function (to, key) {
+			try {
+				if (window.izayoiFx && window.izayoiFx.hitKnife) {
+					window.izayoiFx.hitKnife(to, key);
+				}
+			} catch (e) {}
+		}, pid, token);
+	} catch (e) {}
+}
+
+// 没造成伤害（被闪 / 伤害被减免成 0 / 牌被取消）：不做命中，直接让飞刀淡出
+function missFeidaoFx(target, card) {
+	try {
+		if (!target || target.playerid == null) {
+			return;
+		}
+		const token = card && card.cardid != null ? String(card.cardid) : "";
+		const pid = target.playerid;
+		shjBroadcast(function (to, key) {
+			try {
+				if (window.izayoiFx && window.izayoiFx.fadeKnife) {
+					window.izayoiFx.fadeKnife(to, key);
+				}
+			} catch (e) {}
+		}, pid, token);
+	} catch (e) {}
+}
+// 收尾：让所有还没命中的飞刀淡出
+function clearFeidaoFxAll() {
+	try {
+		shjBroadcast(function () {
+			try {
+				if (window.izayoiFx && window.izayoiFx.clearKnives) {
+					window.izayoiFx.clearKnives();
+				}
+			} catch (e) {}
+		});
 	} catch (e) {}
 }
 
@@ -1473,6 +1552,10 @@ const skills = {
 							// （player.js:8668），给这次延迟伤害挂上一张不相干的牌。
 							params.nocard = true;
 						}
+						// 时停延迟的伤害落地：让悬停在目标旁边的那把飞刀在这一刻命中
+						try {
+							hitFeidaoFx(target, record.card);
+						} catch (e) {}
 						await target.damage(params);
 						// 时停结算把人打进滨死：一句专属语音（每次发动只放一次）
 						if (!playedDying) {
@@ -1489,6 +1572,10 @@ const skills = {
 				} finally {
 					delete _status.shuoyeIzayoiReplay;
 					delete _status.shuoyeIzayoiReplayPlayed;
+					// 时停收尾结束：还没命中的飞刀一律淡出（没造成伤害的刀不该一直挂着）
+					try {
+						clearFeidaoFxAll();
+					} catch (e) {}
 					// 保底：「时」标记全部清掉（不靠 ordered 回放也不会残留）
 					try {
 						const all = (game.players || []).concat(game.dead || []);
@@ -1798,7 +1885,7 @@ const skills = {
 		},
 		nobracket: true,
 		// 用后置于目标武将牌上；当【闪】用时的响应语音；手牌【杀】/【闪】的「飞刀」卡面标识
-		group: ["shuoye_feidao_place", "shuoye_izayoi_v_respond", "shuoye_feidao_sha", "shuoye_feidao_voice"],
+		group: ["shuoye_feidao_place", "shuoye_izayoi_v_respond", "shuoye_feidao_sha", "shuoye_feidao_voice", "shuoye_feidao_knife"],
 		// 【飞刀】可以当【闪】用：把手牌里的【杀】/【闪】（已读作飞刀）当【闪】使用或打出。
 		// filter 用「当前这次询问收不收一张【闪】」来判定，所以出牌阶段、
 		// 以及任何不需要闪的提示里都不会冒出「飞刀」技能按钮（它只是个转化，不是主动技）。
@@ -2007,9 +2094,50 @@ const skills = {
 			try {
 				lib.shuoyeIzayoi.playFeidaoVoice();
 			} catch (e) {}
+			// 指定目标时：从咲夜飞出一把小飞刀，先停在目标武将牌旁边（伤害结算时再命中）
+			try {
+				throwFeidaoFx(player, trigger && trigger.targets, trigger && trigger.card);
+			} catch (e) {}
 		},
 	},
 //#noname-kit-end skill:shuoye_feidao_voice
+//#noname-kit-begin skill:shuoye_feidao_knife
+	//【飞刀】结算完没造成伤害就把投出去的飞刀淡出（被闪 / 伤害被减免成 0 / 牌被取消）
+	shuoye_feidao_knife: {
+		charlotte: true,
+		forced: true,
+		popup: false,
+		silent: true,
+		nopop: true,
+		trigger: { player: "useCardAfter" },
+		filter(event, player) {
+			try {
+				if (!event || !event.card || !event.targets || !event.targets.length) {
+					return false;
+				}
+				// 时停窗口里伤害要等收尾才回放，这时候不能收刀
+				if (Array.isArray(_status.shuoyeIzayoiStop)) {
+					return false;
+				}
+				const raw = event.card.name;
+				if (raw === "sha" || raw === "shan" || raw === "shuoye_feidao_card") {
+					return true;
+				}
+				return get.name(event.card) === "shuoye_feidao_card";
+			} catch (e) {
+				return false;
+			}
+		},
+		// ！必须 async：非 async 的 content 会被 StepCompiler 重建进隔离沙盒（联机下拿不到模块全局）
+		async content(event, trigger, player) {
+			try {
+				for (const target of trigger.targets || []) {
+					missFeidaoFx(target, trigger.card);
+				}
+			} catch (e) {}
+		},
+	},
+//#noname-kit-end skill:shuoye_feidao_knife
 	//【飞刀】标记 + 「其使用牌后须选择一项」
 //#noname-kit-begin skill:shuoye_izayoi_feidao_mark
 	shuoye_izayoi_feidao_mark: {
@@ -2511,6 +2639,10 @@ const skills = {
 		},
 		// async：避免被 StepCompiler 重建到隔离沙盒里（联机下会抛错，见 v_respond 上的说明）
 		async content(event, trigger, player) {
+			// 飞刀造成伤害的那一刻：让悬停的飞刀命中（非时停的正常流程走这里）
+			try {
+				hitFeidaoFx(trigger && trigger.player, trigger && trigger.card);
+			} catch (e) {}
 			try {
 				lib.shuoyeIzayoi.playVoice("v_damage");
 			} catch (e) {}
