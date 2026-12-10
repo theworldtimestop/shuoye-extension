@@ -2551,9 +2551,12 @@ const cards = {
 	// 【飞刀】= 无距离限制的普通杀（结算完全复用【杀】，属性伤害等一并继承）
 	shuoye_feidao_card: {
 		fullskin: true,
-		// ！卡面用小图（220x320 / 125KB，原图 440x640 / 393KB 仍留着）：
-		//   飞刀卡面会给手牌里每一张【杀】【飞刀】当背景图，首屏解码量直接减到 1/4。
-		image: "ext:朔夜/image/shuoye_feidao_card_s.png",
+		// ！卡面用「不透明 JPEG 小图」（176x256 / 12.5KB）：
+		//   飞刀卡面会给手牌里每一张【杀】【飞刀】、以及武将牌上的飞刀标记当背景图；
+		//   不用 PNG 的原因：原图是半透明 32bpp，alpha 合成在弱机器/手机上很贵；
+		//   换成不透明 JPEG 后浏览器既不用做 alpha 合成，解码像素也从 281,600 降到 45,056。
+		//   原图（440x640 / 393KB）已备份到 E:\nonameA\朔夜_武将卡图\shuoye_feidao_card_原图440x640.png。
+		image: "ext:朔夜/image/shuoye_feidao_card.jpg",
 		derivation: "shuoye_izayoi",
 		type: "basic",
 		enable: true,

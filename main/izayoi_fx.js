@@ -452,7 +452,7 @@ function timeStopEnd() {
 // 空闲时把咲夜会用到的图先 img.decode()（非主线程解码）、主要台词先 preload 一遍，
 // 这样第一张飞刀卡面 / 第一次开时停就不会卡。
 const WARM_IMAGE_LIST = [
-	"extension/朔夜/image/shuoye_feidao_card_s.png",
+	"extension/朔夜/image/shuoye_feidao_card.jpg",
 	"extension/朔夜/image/shuoye_izayoi.jpg",
 	"extension/朔夜/image/shuoye_izayoi_ting.jpg",
 ]
@@ -474,6 +474,7 @@ const WARM_AUDIO_LIST = [
 	"extension/朔夜/audio/skill/shuoye_feidao4.mp3",
 ];
 let warmStarted = false;
+let cardFaceWarmed = false;
 function idleRun(fn) {
 	try {
 		if (typeof requestIdleCallback === "function") {
@@ -543,7 +544,17 @@ function warmAudio(url, next) {
 		} catch (e2) {}
 	}
 }
-// 只跑一次（多入口调用无副作用）；每次进对局重新允许跑一遍
+// 只预热「飞刀卡面」：手牌里出现频率最高的一张图，安装扩展/进对局时尽早 decode 掉，
+// 不必等整套预热（那是 5 张 GIF + 两张立绘，量大）。
+export function warmupIzayoiCardFace() {
+	if (cardFaceWarmed) {
+		return;
+	}
+	cardFaceWarmed = true;
+	warmImage(WARM_IMAGE_LIST[0], function () {});
+}
+
+// 整套资源预热（只跑一次，多入口调用无副作用）；每次进对局重新允许跑一遍
 export function warmupIzayoiAssets() {
 	if (warmStarted) {
 		return;
@@ -580,6 +591,7 @@ try {
 		lib._shjIzayoiWarmReset = true;
 		lib.onfree.push(function () {
 			warmStarted = false;
+			cardFaceWarmed = false;
 		});
 	}
 } catch (e) {}
@@ -593,11 +605,13 @@ export function installIzayoiFx() {
 		window.izayoiFx.timeStopEnd = timeStopEnd;
 		window.izayoiFx.ensureStyle = ensureStyle;
 		window.izayoiFx.warmup = warmupIzayoiAssets;
+		window.izayoiFx.warmupCardFace = warmupIzayoiCardFace;
 	} catch (e) {}
 	try {
 		lib.izayoiFx = lib.izayoiFx || {};
 		lib.izayoiFx.timeStop = timeStop;
 		lib.izayoiFx.timeStopEnd = timeStopEnd;
 		lib.izayoiFx.warmup = warmupIzayoiAssets;
+		lib.izayoiFx.warmupCardFace = warmupIzayoiCardFace;
 	} catch (e) {}
 }

@@ -524,7 +524,7 @@ function shuoyeInstallEmotion() {
 // 【李信】形态特效 / 瞬发技按钮 / 太极进度条（模块实现见 lixinfx.js）
 import { installLixinFx } from "./lixinfx.js";
 // 【十六夜咲夜】时停演出（屏幕放缩 / 色散 / 抖动，模块实现见 izayoi_fx.js）
-import { installIzayoiFx, warmupIzayoiAssets } from "./izayoi_fx.js";
+import { installIzayoiFx, warmupIzayoiAssets, warmupIzayoiCardFace } from "./izayoi_fx.js";
 
 // 【iF五条悟 / 领域展开】描述里的超链接。
 // 与引擎原版、其它扩展一致：translate 里用 get.poptip(id) 生成原生 <noname-poptip>，
@@ -650,6 +650,10 @@ export async function precontent() {
     } catch (e) {
         console.error("[朔夜] 咲夜时停特效模块加载失败", e);
     }
+    // 飞刀卡面单独提前热：它是手牌里出现最频繁的一张图，先 decode 掉。
+    try {
+        setTimeout(warmupIzayoiCardFace, 300);
+    } catch (e) {}
     // 资源预热：飞刀卡面 / 时停 GIF / 主要台词先解码一遍。
     // 「刚进对局那几下卡、后面就顺」就是首次取用的下载+解码全压在主线程上；
     // 放到 arenaReady 后的空闲时间（单机、房主、客机各端各跑一次）。
