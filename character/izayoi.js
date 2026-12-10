@@ -44,6 +44,8 @@ Object.assign(lib.shuoyeIzayoi, {
 	// 联机安全广播 + storage 同步（main/lixinfx.js 的按钮锁要用）
 	setFlag,
 	shjBroadcast,
+	// 飞刀卡面开关（见下方 applyFeidaoCardImage）
+	applyFeidaoCardImage,
 	syncButtonsSoon: shjSyncButtonsSoon,
 	// 音效入口（在定义处绑定，广播回调与技能 content 都只查 lib，不闭包）
 	playVoice,
@@ -2551,7 +2553,9 @@ const cards = {
 	// 【飞刀】= 无距离限制的普通杀（结算完全复用【杀】，属性伤害等一并继承）
 	shuoye_feidao_card: {
 		fullskin: true,
-		// ！卡面用「不透明 JPEG 小图」（176x256 / 12.5KB）：
+		// ！联机时 applyFeidaoCardImage() 会关掉 fullskin 并删掉 image（见文件下方）：
+		//   飞刀改走普通卡面（卡框 + 「飞刀」 + 花色点数），多张飞刀在客机上不再做图片合成。
+		//   单机保留下面这张卡图（不透明 JPEG，176x256 / 12.5KB）：
 		//   飞刀卡面会给手牌里每一张【杀】【飞刀】、以及武将牌上的飞刀标记当背景图；
 		//   不用 PNG 的原因：原图是半透明 32bpp，alpha 合成在弱机器/手机上很贵；
 		//   换成不透明 JPEG 后浏览器既不用做 alpha 合成，解码像素也从 281,600 降到 45,056。
@@ -2586,6 +2590,41 @@ const cards = {
 	},
 //#noname-kit-end card:shuoye_feidao_card
 };
+
+// ---------------------------------------------------------------- 飞刀卡面（联机不显示卡图）
+// 联机（_status.connectMode）时把 fullskin 关掉、删掉 image：飞刀就走普通卡面
+// （卡框 + 「飞刀」 + 花色点数），像引擎自带的【杀】一样**完全不加载图片**。
+// 依据 library/element/card.js:394-452：只有 fullskin/fullimage 卡片才会读 lib.card[bg].image
+// 去设背景图；普通卡（lib.card.sha 连 image 字段都没有）不会发任何图片请求。
+// 单机保持原样（带卡图），不影响观感。
+function applyFeidaoCardImage() {
+	try {
+		const info = lib.card && lib.card.shuoye_feidao_card;
+		if (!info) {
+			return false;
+		}
+		let plain = false;
+		try {
+			plain = !!_status.connectMode;
+		} catch (e) {}
+		if (plain) {
+			info.fullskin = false;
+			delete info.image;
+		} else {
+			info.fullskin = true;
+			info.image = "ext:朔夜/image/shuoye_feidao_card.jpg";
+		}
+		return !plain;
+	} catch (e) {
+		return false;
+	}
+}
+try {
+	applyFeidaoCardImage();
+	if (Array.isArray(lib.arenaReady)) {
+		lib.arenaReady.push(applyFeidaoCardImage);
+	}
+} catch (e) {}
 
 // ---------------------------------------------------------------- 称号 / 简介 / 皮肤
 const titles = {

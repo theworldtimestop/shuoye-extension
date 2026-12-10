@@ -551,6 +551,12 @@ export function warmupIzayoiCardFace() {
 		return;
 	}
 	cardFaceWarmed = true;
+	// 「飞刀卡面」选纯文字时（fullskin 已关）根本不会用到这张图，不必预热
+	try {
+		if (lib.card && lib.card.shuoye_feidao_card && lib.card.shuoye_feidao_card.fullskin === false) {
+			return;
+		}
+	} catch (e) {}
 	warmImage(WARM_IMAGE_LIST[0], function () {});
 }
 
@@ -560,7 +566,15 @@ export function warmupIzayoiAssets() {
 		return;
 	}
 	warmStarted = true;
-	const images = WARM_IMAGE_LIST.slice(0);
+	// 飞刀卡面选「纯文字」时跳过它的预热（那张图不会被加载）
+	const images = WARM_IMAGE_LIST.filter(function (url) {
+		try {
+			if (url.indexOf("shuoye_feidao_card") >= 0 && lib.card && lib.card.shuoye_feidao_card && lib.card.shuoye_feidao_card.fullskin === false) {
+				return false;
+			}
+		} catch (e) {}
+		return true;
+	});
 	let audioOn = true;
 	try {
 		audioOn = !(lib.config && lib.config.background_audio === false);
