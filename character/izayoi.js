@@ -941,9 +941,47 @@ const skills = {
 			}
 			return list;
 		},
+		// 「现在不适合发动」：弃牌/选牌框还挂着的时候不许点。
+		// 原因（本轮实机复现）：弃牌阶段点了「AI代选」后手牌已被预选、框还挂着，这时再发动瞬发技，
+		// 两套选择流程会抢 _status.event；瞬发技结算完后弃牌框会被重开，而引擎那个「AI代选」
+		// 控件（content.js:5339-5349）留在界面上，再点它就会在**别的事件**上无参调用 ai
+		// （ai/basic.js:82）→ get.useful(undefined) 抛 Cannot read properties of undefined (reading '_modUseful')。
+		shunfaBlocked(player) {
+			try {
+				const evt = _status.event;
+				if (!evt || !evt.name) {
+					return false;
+				}
+				// 没在等人类选择（动画/延迟/别人结算）就不挡
+				if (!_status.paused && !_status.imchoosing) {
+					return false;
+				}
+				if (typeof evt.isMine === "function" && !evt.isMine()) {
+					return false;
+				}
+				// 只挡「选牌类」框；出牌阶段的用牌框（chooseToUse type=phase）不在内，它由事件链排队处理
+				const blocked = [
+					"chooseToDiscard",
+					"chooseCard",
+					"chooseToRespond",
+					"choosePlayerCard",
+					"chooseToGive",
+					"chooseToCompare",
+					"discardPlayerCard",
+					"gainPlayerCard",
+				];
+				return blocked.includes(evt.name);
+			} catch (e) {
+				return false;
+			}
+		},
 		clickableFilter(player) {
 			try {
 				if (!player || typeof player.isAlive !== "function" || !player.isAlive()) {
+					return false;
+				}
+				// 游戏还没开始 / 已经结束：按钮直接置灰（真正的拦截在 main/lixinfx.js 的 shunfaClick）
+				if (!_status.gameStarted || _status.over) {
 					return false;
 				}
 				const self = lib.skill["shuoye_shijiancaokong"];
@@ -2062,6 +2100,12 @@ const skills = {
 					res = await player
 						.chooseToDiscard("###飞刀###弃置一张牌", "he", 1, true)
 						.set("ai", function (card) {
+							// ！棋擎会在 `_status.event.filterCard` 为空时「无参」调用 ai 回调
+							// （ai/basic.js:82 的 check()），那时 card 是 undefined，
+							// 直接 get.value(undefined) 会抛 Cannot read properties of undefined。
+							if (!card) {
+								return 0;
+							}
 							return 6 - get.value(card);
 						})
 						.forResult();

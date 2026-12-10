@@ -1054,11 +1054,33 @@ function shunfaClick(btn) {
 		if (!player.isUnderControl || !player.isUnderControl(true)) {
 			return;
 		}
+		// 游戏还没开始 / 已经结束：不允许发瞬发技（菜单、选将、结算后都不该有它的事）
+		try {
+			if (!_status.gameStarted || _status.over) {
+				return;
+			}
+		} catch (e) {}
 		if (player.storage && player.storage.shj_shunfa_cd > 0) {
 			return;
 		}
 		if (typeof skill.clickableFilter === "function" && !skill.clickableFilter(player)) {
 			return;
+		}
+		// 技能自己可以拒绝「现在不适合发动」（例如弃牌/选牌框还挂着）：
+		// 两个框抢 _status.event 本来就危险，引擎的「AI代选」控件还会残留到事件结束之后。
+		if (typeof skill.shunfaBlocked === "function") {
+			let blocked = false;
+			try {
+				blocked = !!skill.shunfaBlocked(player);
+			} catch (e) {
+				blocked = false;
+			}
+			if (blocked) {
+				try {
+					player.popup("请先完成当前选择");
+				} catch (e) {}
+				return;
+			}
 		}
 		setShunfaCd(player, 1);
 		try {
