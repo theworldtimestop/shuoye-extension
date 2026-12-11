@@ -2694,31 +2694,30 @@ const skills = {
 		trigger: { source: "damageEnd" },
 		filter(event, player) {
 			try {
-				if (!event.player || typeof event.num !== "number" || event.num <= 0) {
-					return false;
-				}
-				// 时停结算（【时间操控】①把伤害挂起、最后依次结算）期间只放一句；
-				// 平时造成伤害不限次数，每次都放。
-				if (_status.shuoyeIzayoiReplay) {
-					return !_status.shuoyeIzayoiReplayPlayed;
-				}
-				return true;
+				// ！命中特效要求「每次伤害都要」（连甩几刀、多目标各一次），
+				//   所以 filter 不再卡「时停期间只播一句」；那个限制只留给语音，放在 content 里判。
+				return !!(event.player && typeof event.num === "number" && event.num > 0);
 			} catch (e) {
 				return false;
 			}
 		},
 		// async：避免被 StepCompiler 重建到隔离沙盒里（联机下会抛错，见 v_respond 上的说明）
 		async content(event, trigger, player) {
-			// 飞刀造成伤害的那一刻：让悬停的飞刀命中（非时停的正常流程走这里）
+			// 造成伤害的那一刻：悬停的飞刀命中（每把刀各自一次，含时停收尾回放）
 			try {
 				hitFeidaoFx(trigger && trigger.player, trigger && trigger.card);
 			} catch (e) {}
+			// 语音：平时每次伤害都放；时停收尾期间只放一句（每次发动）
 			try {
-				lib.shuoyeIzayoi.playVoice("v_damage");
-			} catch (e) {}
-			try {
+				let speak = true;
 				if (_status.shuoyeIzayoiReplay) {
-					_status.shuoyeIzayoiReplayPlayed = true;
+					speak = !_status.shuoyeIzayoiReplayPlayed;
+				}
+				if (speak) {
+					lib.shuoyeIzayoi.playVoice("v_damage");
+					if (_status.shuoyeIzayoiReplay) {
+						_status.shuoyeIzayoiReplayPlayed = true;
+					}
 				}
 			} catch (e) {}
 		},

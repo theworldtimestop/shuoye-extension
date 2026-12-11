@@ -458,6 +458,7 @@ const KNIFE_SVG =
 	"</svg>";
 const KNIFE_CLASS = "shj-izayoi-flying-knife";
 const KNIFE_TRAIL_CLASS = "shj-izayoi-knife-trail";
+const HITFX_CLASS = "shj-izayoi-hit-fx";
 const KNIFE_SIZE = 34;
 // 悬停兵底：时停可能拖很久，伤害迟迟不来时自己收掉，不留残留节点（最长 20 秒）
 const KNIFE_HOLD_MS = 20000;
@@ -507,8 +508,48 @@ function ensureKnifeStyle() {
 .${KNIFE_CLASS} .shj-knife-hit{transition:transform .18s ease-in,opacity .18s ease-in;
   transform:scale(.4) rotate(35deg);opacity:0;}
 .${KNIFE_CLASS} .shj-knife-fade{transition:opacity .2s ease-out;opacity:0;}
+/* 命中时在目标武将牌上弹一下的小特效（交叉斩击光 + 小型光环，260ms 内消失） */
+.${HITFX_CLASS}{position:fixed;pointer-events:none;z-index:2147483210;
+  transform:translate(-50%,-50%);animation:shjHitPop .26s ease-out both;}
+.${HITFX_CLASS} i{position:absolute;left:50%;top:50%;display:block;border-radius:999px;}
+.${HITFX_CLASS} .shj-hit-a,.${HITFX_CLASS} .shj-hit-b{width:82%;height:3px;
+  background:linear-gradient(90deg,rgba(255,255,255,0) 0%,#ffffff 50%,rgba(190,230,255,0) 100%);
+  box-shadow:0 0 6px rgba(210,240,255,.9);}
+.${HITFX_CLASS} .shj-hit-a{transform:translate(-50%,-50%) rotate(34deg);}
+.${HITFX_CLASS} .shj-hit-b{transform:translate(-50%,-50%) rotate(-34deg);}
+.${HITFX_CLASS} .shj-hit-core{width:46%;height:46%;transform:translate(-50%,-50%);
+  box-shadow:0 0 12px 3px rgba(190,230,255,.8) inset,0 0 10px 2px rgba(120,190,255,.6);}
+@keyframes shjHitPop{0%{opacity:0;transform:translate(-50%,-50%) scale(.35)}
+  35%{opacity:1;transform:translate(-50%,-50%) scale(1.02)}
+  100%{opacity:0;transform:translate(-50%,-50%) scale(1.18)}}
 `;
 		document.head.appendChild(style);
+	} catch (e) {}
+}
+// 命中特效：在目标武将牌中心弹一下（斩击叉光 + 小光环），不挡点击，自动移除
+function spawnHitFx(targetPid) {
+	try {
+		ensureKnifeStyle();
+		const host = hostRoot();
+		const rect = knifeRectOf(targetPid);
+		if (!host || !rect) {
+			return;
+		}
+		const z = bodyScale() || 1;
+		const size = Math.max(30, Math.min(rect.width, rect.height) * 1.05);
+		const node = document.createElement("div");
+		node.className = HITFX_CLASS;
+		node.style.left = (rect.left + rect.width / 2) / z + "px";
+		node.style.top = (rect.top + rect.height / 2) / z + "px";
+		node.style.width = Math.round(size / z) + "px";
+		node.style.height = Math.round(size / z) + "px";
+		node.innerHTML = '<i class="shj-hit-a"></i><i class="shj-hit-b"></i><i class="shj-hit-core"></i>';
+		host.appendChild(node);
+		setTimeout(function () {
+			try {
+				node.remove();
+			} catch (e) {}
+		}, 320);
 	} catch (e) {}
 }
 function knifeRectOf(pid) {
@@ -575,7 +616,12 @@ function spawnKnife(fromPid, targetPid, token) {
 	const stopDist = Math.max(16, (Math.min(end.width, end.height) / 2) * 0.8) + Math.abs(slot) * 6;
 	const ex = tx - ux * stopDist + px * slide;
 	const ey = ty - uy * stopDist + py * slide;
-	const angle = (Math.atan2(dy, dx) * 180) / Math.PI + slot * 6;
+	// 飞行方向的倾角（位移与轨迹都沿这条线）
+	const flyAngle = (Math.atan2(dy, dx) * 180) / Math.PI;
+	// ！刀尖朝向：从「停下的位置」指向目标牌中心，而不是只顺着飞行方向 ——
+	//   扇形错开的刀如果只按飞行方向转，刀尖会歪；这样不管错开多少，刀尖都指着被指定的目标。
+	//   （KNIFE_SVG 的刀尖画在 +x 方向：rotate(0) = 刀尖朝右，所以 rotate(aimAngle) 就是指向目标。）
+	const aimAngle = (Math.atan2(ty - ey, tx - ex) * 180) / Math.PI;
 	const travelX = (ex - sx) / z;
 	const travelY = (ey - sy) / z;
 	const travel = Math.sqrt(travelX * travelX + travelY * travelY);
@@ -589,7 +635,7 @@ function spawnKnife(fromPid, targetPid, token) {
 	wrap.style.top = sy / z + "px";
 	wrap.style.width = Math.round(KNIFE_SIZE / z) + "px";
 	wrap.style.height = Math.round(KNIFE_SIZE / z) + "px";
-	wrap.style.transform = `translate(0px, 0px) rotate(${angle}deg) scale(.7)`;
+	wrap.style.transform = `translate(0px, 0px) rotate(${aimAngle}deg) scale(.7)`;
 	host.appendChild(wrap);
 	// 飞行轨迹：一条从起点沿指示线伸长的细光带，刀头到哪它长到哪，到位后淡出
 	let trail = null;
@@ -601,7 +647,7 @@ function spawnKnife(fromPid, targetPid, token) {
 		trail.style.top = sy / z - barHeight / 2 + "px";
 		trail.style.width = Math.max(1, travel) + "px";
 		trail.style.height = barHeight + "px";
-		trail.style.transform = `rotate(${angle}deg) scaleX(0)`;
+		trail.style.transform = `rotate(${flyAngle}deg) scaleX(0)`;
 		host.appendChild(trail);
 	} catch (e) {
 		trail = null;
@@ -648,11 +694,11 @@ function spawnKnife(fromPid, targetPid, token) {
 		// easeOutCubic
 		const ease = 1 - Math.pow(1 - t, 3);
 		try {
-			wrap.style.transform = `translate(${travelX * ease}px, ${travelY * ease}px) rotate(${angle}deg) scale(${(0.7 + 0.3 * ease).toFixed(3)})`;
+			wrap.style.transform = `translate(${travelX * ease}px, ${travelY * ease}px) rotate(${aimAngle}deg) scale(${(0.7 + 0.3 * ease).toFixed(3)})`;
 		} catch (e) {}
 		if (trail) {
 			try {
-				trail.style.transform = `rotate(${angle}deg) scaleX(${(ease * 0.98 + 0.02).toFixed(3)})`;
+				trail.style.transform = `rotate(${flyAngle}deg) scaleX(${(ease * 0.98 + 0.02).toFixed(3)})`;
 				trail.style.opacity = String(Math.max(0, 0.9 - Math.max(0, ease - 0.5) * 1.8));
 			} catch (e) {}
 		}
@@ -710,9 +756,6 @@ export function hitKnife(targetPid, token) {
 			return;
 		}
 		const key = String(token == null ? "" : token);
-		if (wasRecentlyHit(targetPid, key)) {
-			return;
-		}
 		let index = -1;
 		for (let i = 0; i < flyingKnives.length; i++) {
 			const item = flyingKnives[i];
@@ -732,6 +775,11 @@ export function hitKnife(targetPid, token) {
 				clearTimeout(item.timer);
 			} catch (e) {}
 		} else {
+			// ！只有「找不到悬停的刀」（已超时 / 这刀已经命中过）的兜底路径才做短时间去重：
+			//   以前把去重放在函数最前面，导致同一个目标连甩几刀时只有第一把刀有命中/特效。
+			if (wasRecentlyHit(targetPid, key)) {
+				return;
+			}
 			item = spawnKnife(targetPid, targetPid, key);
 		}
 		if (!item) {
@@ -741,6 +789,10 @@ export function hitKnife(targetPid, token) {
 		// 记录一下，避免同一刀在 1.5s 内被两次命中（时停回放）
 		try {
 			recentKnifeHits.push({ targetPid, key, time: Date.now() });
+		} catch (e) {}
+		// 造成伤害的那一刻：目标武将牌上弹一下小命中特效
+		try {
+			spawnHitFx(targetPid);
 		} catch (e) {}
 		const inner = item.inner;
 		if (!inner) {
