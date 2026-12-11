@@ -2659,11 +2659,12 @@ const skills = {
 				if (!get.tag(event.card, "damage") && name !== "shuoye_feidao_card") {
 					return false;
 				}
-				const parent = event.getParent("useCard");
-				const list = player.getHistory("useCard", function (evt) {
-					return evt !== parent && get.tag(evt.card, "damage");
-				});
-				return !list || !list.length;
+				// ！多目标伤害牌（南蛮入侵、万箭齐发…）会按**目标**逐个触发 useCardToPlayered，
+				//   以前用「本回合还没用过伤害牌」的历史判定，同一张牌的每个目标都能通过 → 叠音重音。
+				//   改成按回合序号（game.phaseNumber）记一次：**每回合只放一次**。
+				const turn = typeof game.phaseNumber === "number" ? game.phaseNumber : -1;
+				const st = player.storage && player.storage["shuoye_izayoi_firsthit"];
+				return st !== turn;
 			} catch (e) {
 				return false;
 			}
@@ -2671,10 +2672,15 @@ const skills = {
 		// async：避免被 StepCompiler 重建到隔离沙盒里（联机下会抛错，见 v_respond 上的说明）
 		// 这个技能在 useCardToPlayered 上，回合内每张牌都会跑，出错就是「用什么牌都弹错误」
 		async content(event, trigger, player) {
+			// 先记下本回合已播（下一次触发就会被 filter 挡住），再放音
+			try {
+				const turn = typeof game.phaseNumber === "number" ? game.phaseNumber : -1;
+				lib.shuoyeIzayoi.setFlag(player, "shuoye_izayoi_firsthit", turn);
+			} catch (e) {}
 			try {
 				lib.shuoyeIzayoi.playVoice("v_firstdmg");
 			} catch (e) {}
-		},
+		}
 	},
 //#noname-kit-end skill:shuoye_izayoi_v_firsthit
 	//【咲夜】造成伤害语音：平时每次造成伤害都放；只在【时间操控】①的时停结算期间限一句
