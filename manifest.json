@@ -1,6 +1,6 @@
 {
   "version": "0.1.63",
-  "update": "削弱十六夜咲夜",
+  "update": "新增十六夜咲夜，修复bug",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -417,7 +417,7 @@
     "character/epicThree.js": "2f7110a8640e1307210bcfe1f49cdf3abafa3ee6",
     "character/index.js": "ffdc17341360344989fa3f1835bb0ea25b4fb516",
     "character/intro.js": "c6ffa2f9888ca96d928c8cf2e634c05f0100f081",
-    "character/izayoi.js": "f775f98395d78760ddf4e99403eccc1711cf8865",
+    "character/izayoi.js": "856e3c4850b34196d903fa629c316485e486d216",
     "character/pinyin.js": "f3d9d1965ce4ea5d0340f211d34bd0b4c20b1688",
     "character/skill.js": "54b6586464508e5022563b41b3e895c38fdb145c",
     "character/skill.js.bak-nilu-anim": "0ca573b31e2359403c692043b2a9d7cf996476cb",

@@ -358,11 +358,11 @@ function inHand(card, player) {
 		if (typeof get.position === "function" && get.position(card) === "h") {
 			return true;
 		}
-		let owner = player;
-		if (!owner || typeof owner.getCards !== "function") {
-			owner = get.owner(card);
-		}
-		if (owner && typeof owner.getCards === "function" && owner.getCards("h").includes(card)) {
+		// ！O(1) 兜底：手牌容器就是 player.node.handcards1/2 = .handcards
+		//   （library/element/player.js:57-58；引擎 get.position 也按这个类名判）。
+		//   不要遍历 player.getCards("h")：filterCard 会按每张手牌调一次，遍历就是 O(N²)。
+		const node = (card && card.parentNode) || null;
+		if (node && node.classList && node.classList.contains("handcards")) {
 			return true;
 		}
 	} catch (e) {}
@@ -2085,8 +2085,14 @@ const skills = {
 				try {
 					if (typeof get.position === "function" && get.position(card) === "h") {
 						inHand = true;
-					} else if (player && typeof player.getCards === "function" && player.getCards("h").includes(card)) {
-						inHand = true;
+					} else {
+						// ！O(1) 兜底：只看容器类名（手牌容器就是 player.node.handcards1/2 = .handcards，
+						//   library/element/player.js:57-58；引擎 get.position 也是按这个类名判的），
+						//   不要用 player.getCards("h").includes(card)：那是 O(手牌数)，
+						//   而 get.name 在手牌渲染 / 出牌框过滤 / AI 评估里调用极多 → O(N²)。
+						//   ！不能用 card.destiny：那是移动动画的目标节点，可能已经过时。
+						const node = (card && card.parentNode) || null;
+						inHand = !!(node && node.classList && node.classList.contains("handcards"));
 					}
 				} catch (e) {}
 				if (inHand) {
@@ -2107,9 +2113,19 @@ const skills = {
 			// 「使用【杀】无次数限制」的效果也应该把飞刀一起放开。
 			// 直接问引擎「一张假【杀】能用几次」，与装备/技能完全同步，不写死连弩。
 			cardUsable(card, player, num) {
-				const cn = get.name(card);
-				const isFd = cn === "shuoye_feidao_card" || (card && (card.name === "sha" || card.name === "shan"));
+				let cn = "";
+				try {
+					cn = get.name(card) || "";
+				} catch (e) {}
+				const isFd = cn === "shuoye_feidao_card" || !!(card && (card.name === "sha" || card.name === "shan"));
 				if (!isFd) {
+					return;
+				}
+				// ！防递归：game.checkMod 就是「对所有带 mod 的技能 forEach」（game/index.js:8486-8512），
+				//   没有任何递归保护。下面再问一次「假【杀】能用几次」会把自己的 cardUsable 再套进去，
+				//   套到爆栈才被 try 兜住 —— 每张【杀】【闪】的可用性检查都要白烧一次爆栈，
+				//   手里杀闪一多就是灾难级卡顿（手机当房主最明显）。
+				if (_status.shuoyeIzayoiInCardUsable) {
 					return;
 				}
 				try {
@@ -2117,11 +2133,15 @@ const skills = {
 					if (!shaInfo) {
 						return;
 					}
+					_status.shuoyeIzayoiInCardUsable = true;
 					const shaNum = game.checkMod({ name: "sha" }, player, shaInfo.usable, "cardUsable", player);
 					if (shaNum === Infinity) {
 						return Infinity;
 					}
-				} catch (e) {}
+				} catch (e) {
+				} finally {
+					delete _status.shuoyeIzayoiInCardUsable;
+				}
 			},
 		},
 	},
