@@ -21,7 +21,6 @@ const SKIN = "shuoye_izayoi_ting";
 const SKILL_SHJ = "shuoye_shijiancaokong";
 const SKILL_FD = "shuoye_feidao";
 const SKILL_MARK = "shuoye_izayoi_feidao_mark";
-const SKILL_STOP = "shuoye_izayoi_stopdmg";
 const SKILL_BUFF = "shuoye_izayoi_dmgbuff";
 const CARD_FD = "shuoye_feidao_card";
 
@@ -35,7 +34,6 @@ Object.assign(lib.shuoyeIzayoi, {
 	shijiancaokong: SKILL_SHJ,
 	feidao: SKILL_FD,
 	mark: SKILL_MARK,
-	stopdmg: SKILL_STOP,
 	dmgbuff: SKILL_BUFF,
 	card: CARD_FD,
 	roundKey: "shuoye_izayoi_round",
@@ -449,48 +447,8 @@ function playShijianVoice() {
 	}, path);
 }
 
-// 时停里由引擎自己出牌（官方写法）：在 useResult 之前
-//  1) 把【飞刀】组的牌名换回视为牌（保住“飞刀”口径）；
-//  2) 给这次出牌挂上不可响应参数。
-// onresult 只在主机 useResult 里调用，但仍只引用 lib/game/get 与参数，不碰闭包。
-function izayoiStopOnResult(result) {
-	try {
-		if (!result || !result.bool) {
-			return;
-		}
-		const picked = result.card || (result.cards && result.cards[0]);
-		if (picked) {
-			const group = lib.shuoyeIzayoi.groupName(picked, null) || "";
-			if (group && group !== picked.name) {
-				result.card = get.autoViewAs(
-					{
-						name: group,
-						suit: get.suit(picked),
-						number: get.number(picked),
-						nature: get.nature(picked),
-					},
-					result.cards && result.cards.length ? result.cards : [picked]
-				);
-			}
-		}
-		result._apply_args = {
-			// 时停里是连打：跳过 useCard 的固定等待（否则每出一张牌要等 ~2s）
-			// 引擎认的键名是 noTargetDelay / nodelayx（content.js:2372/2375），旧写法没有效果。
-			// ！不要传 animate: false：event._playTargetAnimation 第一行就是
-			//   `if (event.animate == false || event.line === false || event.hideTargets) return;`
-			//   （library/element/content.js:9107-9111）—— 那样连「指定目标的指示线」也一并没了。
-			//   真正吃掉时间的是 targetDelay / delayx，上面两个键已经跳过。
-			noTargetDelay: true,
-			nodelayx: true,
-			nowuxie: true,
-			// 「不可响应」靠这个数组：引擎在 content.js:9575 会用 event.directHit.includes(target)
-			// 给每个目标的卡牌内容事件打上布尔 directHit=true（群体锦囊就是靠这个跳过响应）。
-			// ！不要再叠 customArgs.default.directHit=true：那是布尔值，一旦被哪层事件继承下去，
-			//   碰上引擎里把 directHit 当数组用的地方（card/standard.js:4571 等）就会抛异常。
-			directHit: (game.players || []).concat(game.dead || []),
-		};
-	} catch (e) {}
-}
+// ！原 izayoiStopOnResult 已删除：① 改成声明制（chooseToUse + nouse，收尾再真正 useCard），
+//   不再需要在 useResult 之前改牌名/挂参数；牌名与节奏都改由 pushStopRecord 与收尾那段处理。
 
 // ---------------------------------------------------------------- 飞刀投掷演出（只做视觉）
 // 用【飞刀】指定目标时：从咲夜武将牌飞出一把小飞刀，停在目标武将牌旁边悬停；
@@ -586,7 +544,7 @@ function findPlayerByID(pid) {
 // 时停在自己出牌阶段发动时，阶段自己的 chooseToUse 选框还挂着；此时再另开一个框会和它抢操作
 // （日志里会看到“时停里莫名其妙上了马”）。所以这种情况改成接管阶段那个框：
 //   · 同名牌锁 → 换掉它的 filterCard（闭包安全，客机也算得出来，用 lib 上的广播值）
-//   · 不可响应 → 在 onresult 里给引擎那一次出牌挂 _apply_args
+//   · 声明制 → 选牌不结算、只登记；收尾统一真正使用（本分支现已废弃，takeover 恒为 false）
 //   · 结束     → 玩家取消 / 结束出牌阶段（chooseToUseAfter / phaseUseEnd）时收时停
 const takeoverSession = {
 	pid: null,
@@ -854,6 +812,11 @@ function setStopGroup(group) {
 //     只要在出牌阶段已经出过一张，这里就会全部变灰 —— 就是玩家看到的“直接用不了牌了”。
 function izayoiStopFilterCard(card, player, event) {
 	try {
+		// 已声明过的牌不能再选：声明制下牌仍留在手里（nouse 没有真的使用），
+		// 不拦的话同一张牌可以被重复登记、收尾时被重复使用。
+		if (card && card._shjDeclared) {
+			return false;
+		}
 		const group =
 			(lib.shuoyeIzayoi && (lib.shuoyeIzayoi.stopGroup || lib.shuoyeIzayoi.takeoverGroup)) ||
 			(event && event.shjGroup) ||
@@ -909,7 +872,7 @@ function izayoiStopFilterCard(card, player, event) {
 	}
 }
 
-// 只在主机跑（useResult 里调用）：记同名牌分组 + 给引擎那次出牌挂不可响应参数
+// 只在主机跑（useResult 里调用）：记同名牌分组 + 给引擎那次出牌挂跳过等待的参数
 function izayoiTakeoverOnResult(result) {
 	try {
 		if (!result || !result.bool) {
@@ -952,7 +915,7 @@ const KNIFE_ICON =
 	'<path d="M10.2 10.9H17.6" stroke="#9fb4c9" stroke-width="0.9" stroke-linecap="round"></path>' +
 	"</svg>";
 
-const INFO_SHJ = `${TIP_SHUNFA}，每轮各限一次，你可①使用任意张同名牌，不可响应且伤害在结束后依次结算②令下一次出现的伤害+/-1③摸两张牌或移动场上一张牌。`;
+const INFO_SHJ = `${TIP_SHUNFA}，每轮各限一次，你可①使用任意张同名牌②令下一次出现的伤害+/-1③摸两张牌或移动场上一张牌。`;
 const INFO_FD = `锁定技，你的【杀】【闪】均视为${TIP_FD}。`;
 const INFO_FDCARD = `无距离限制的普通杀/闪，对一名角色使用后置于其武将牌上，其使用牌后需选择一项①弃置一张牌与武将牌上一张${TIP_FD}。②令你获得其武将牌上一张${TIP_FD}。`;
 
@@ -1272,13 +1235,13 @@ const skills = {
 				// 带 args：走 logAudio，只从 5 句发动语音里随机（技能介绍页面仍列出全部语音）
 				player.logSkill("shuoye_shijiancaokong", undefined, undefined, undefined, ["log"]);
 			} catch (e) {}
-			// ！必须在演出之前就把时停窗口 / 接管补丁就位：
+			// ！必须在演出之前就把声明窗口就位：
 			//   演出要 ~300ms，这段时间玩家（或流程）仍可从出牌阶段的框出牌；
-			//   晚设的话那一次出牌既没有 directHit（会被闪），又会被计入使用次数——
-			//   【飞刀】usable:1，计一次之后手里所有杀/闪就全灰了（“直接用不了牌了”）。
+			//   晚设的话那一次出牌会被计入使用次数——【飞刀】usable:1，计一次之后
+			//   手里所有杀/闪就全灰了（“直接用不了牌了”）。
 			if (pick.key === "opt1") {
 				try {
-					self.beginStopdmgWindow(player);
+					self.beginStopWindow(player);
 				} catch (e) {}
 				// 「时停语音」：从 1/2 里随机一句，与 logAudio 选中的 950 系列同时播放
 				try {
@@ -1314,9 +1277,9 @@ const skills = {
 			lib.shuoyeIzayoi.startStopBgm();
 			// 牌名分组在“用出去之前”记下来（用完后牌离开手牌，mod 的改名就取不到了）
 			let groupName = "";
-			// 使用时停窗口：先把伤害挂起，全部用完后按顺序结算。
-			// shuoye_izayoi_stopdmg 已常驻在技能表里（filter 靠这个数组开关），
-			// 不再依赖点击流程里临时 addSkill（之前经常没真挂上去，导致伤害直接结算）。
+			// 声明窗口：数组里存的是「牌 + 目标」（声明制），收尾时按顺序真正使用。
+			// 由 beginStopWindow 在演出之前就置好，这里兜底确保存在；
+			// 不再依赖点击流程里临时 addSkill。
 			if (!Array.isArray(_status.shuoyeIzayoiStop)) {
 				_status.shuoyeIzayoiStop = [];
 			}
@@ -1356,15 +1319,17 @@ const skills = {
 				createStopEndControl();
 			}
 			try {
-				// 直接用手牌正常使用（引擎的用牌界面，不需额外的选牌窗口）：
-				// 第一张随便用；用掉之后只剩同名牌可选；点取消就结束时停；同名牌用完也自动结束。
+				// ！① = 声明制：时停里只做「选牌 → 指定目标」，牌本身不结算（nouse），
+				//   所以期间谁都拿不到响应框；全部登记好，时停结束之后再逐张真正使用。
+				// 第一张随便选；选定后只能选同名牌；点取消就结束时停；同名牌用完也自动结束。
 				for (let step = 0; !takeover && step < 30; step++) {
 					if (typeof player.isAlive === "function" && !player.isAlive()) {
 						break;
 					}
 					if (groupName) {
+						// 已声明的牌不算「还能选」，同名牌全声明完就自动收尾
 						const remain = player.getCards("h").filter(function (card) {
-							return lib.shuoyeIzayoi.nameInGroup(card, groupName);
+							return !card._shjDeclared && lib.shuoyeIzayoi.nameInGroup(card, groupName);
 						});
 						if (!remain.length) {
 							break;
@@ -1372,21 +1337,23 @@ const skills = {
 					}
 					let result = null;
 					try {
-						// 交给引擎自己出牌（官方写法：clan.js 的【耀武】/【神军】就这样）：
-						// 选牌 + 选目标 + 结算全由 chooseToUse 一次做完，不再手动 useCard，
-						// 也就不会出现「点一次没反应、还要再点一次」的两段式体验。
+						// 第一步：选牌。
+						// ！nouse = true → 引擎只交出选择结果，**不使用**这张牌
+						//   （library/element/content.js:4809：`event.result.bool && !game.online && !event.nouse` 才会 useResult），
+						//   所以时停期间没有任何牌在结算，对方也就拿不到响应框。
 						const next = player.chooseToUse();
 						next.set("addCount", false); // 同名牌不限张数，也不计入使用次数
 						// 一定要有取消键：被同名牌锁全灰时，取消是玩家唯一的出口
 						next.set("forced", false);
 						next.set("fakeforce", false);
-						next.set("prompt", "###时间操控###使用一张牌");
-						next.set("prompt2", groupName ? "只能使用同名牌，取消则结束时停" : "取消则结束时停");
+						next.set("nouse", true);
+						next.set("prompt", "###时间操控###选择要使用的牌");
+						next.set("prompt2", groupName ? "只能选同名牌；结束后统一结算，取消则结束时停" : "结束后统一结算，取消则结束时停");
 						// 同名牌锁 + 不按「本阶段已用次数」变灰（详见 izayoiStopFilterCard）
 						next.set("shjGroup", groupName || null);
 						next.set("filterCard", izayoiStopFilterCard);
-						// 不可响应 + 保住【飞刀】牌名：在引擎 useResult 之前处理
-						next.set("onresult", izayoiStopOnResult);
+						// ！不再挂 onresult：声明制下引擎根本不会 useResult（nouse），
+						//   【飞刀】牌名与节奏参数都改到收尾真正使用那张牌时处理（pushStopRecord / 结算）。
 						// ！不要再把这个框「自立」（next.parent = null）：
 						//   doAction 现在跑在排队事件 shj_shunfa_exec 里，本身就在事件链上，正常挂到父事件即可，
 						//   引擎的 waitNext 会 await 它（流程就停在这里等玩家选牌）。
@@ -1400,11 +1367,25 @@ const skills = {
 					if (!result || !result.bool || !result.cards || !result.cards.length) {
 						break;
 					}
-					// 引擎已经把这张牌用掉了：这里只记分组（下一张开始锁同名牌）
+					// 目标：用牌框里已经选过的直接用（result.targets）；
+					// 只有引擎没给目标时，才按这张牌自己的口径补问一次（无目标牌自动跳过）。
+					// 取消目标 = 结束这次时停，已登记的照常结算。
+					let targets = [];
+					try {
+						targets = await self.pickStopTargets(player, result);
+					} catch (e) {
+						targets = null;
+					}
+					if (targets === null) {
+						break;
+					}
+					// 第一张牌决定本次时停的分组（之后只能选同名牌）
 					if (!groupName) {
 						groupName = lib.shuoyeIzayoi.groupName(result.cards[0], player) || "";
 						setStopGroup(groupName);
 					}
+					// 登记这次「牌 + 目标」：收尾时按登记顺序真正使用
+					await self.pushStopRecord(player, result, targets, groupName);
 					continue;
 				}
 				// 接管模式（不在出牌阶段发动）：等玩家在自己出牌阶段的框里出牌。
@@ -1513,83 +1494,101 @@ const skills = {
 			try {
 				await shjDelay(160);
 			} catch (e) {}
-				// ！快照必须放在「撤特效 + 160ms」之后：出牌事件（以及接管模式下引擎那次出牌）
-				// 可能在队列里晚到，这段时间记进来的伤害以前会被直接丢掉
-				// ——表现就是“打了五张飞刀却只有四点伤害”。
-				const list = Array.isArray(_status.shuoyeIzayoiStop) ? _status.shuoyeIzayoiStop.slice(0) : [];
-				// 快照拿完再关窗口：后面的回放不能再被自己拦截（技能是常驻的，不能 removeSkill）
-				delete _status.shuoyeIzayoiStop;
-				delete _status.shuoyeIzayoiStopOwner;
-				try {
-					self.setStopOpen(false);
-				} catch (e) {}
-				let playedDying = false;
-				// 时停结算窗口：【造成伤害】语音在这段窗口里只放一句（平时每次伤害都放）
-				_status.shuoyeIzayoiReplay = true;
-				_status.shuoyeIzayoiReplayPlayed = false;
-				try {
+			// 取快照并立即关窗口（声明制：快照里是「牌 + 目标」）
+			const list = Array.isArray(_status.shuoyeIzayoiStop) ? _status.shuoyeIzayoiStop.slice(0) : [];
+			delete _status.shuoyeIzayoiStop;
+			delete _status.shuoyeIzayoiStopOwner;
+			try {
+				self.setStopOpen(false);
+			} catch (e) {}
+			let playedDying = false;
+			// 时停结算窗口：【造成伤害】语音在这段窗口里只放一句（平时每次伤害都放）
+			_status.shuoyeIzayoiReplay = true;
+			_status.shuoyeIzayoiReplayPlayed = false;
+			// 标记「这次使用来自时停收尾」：飞刀在声明时已经抛过，这里不再重复抛
+			_status.shuoyeIzayoiSettleUse = true;
+			try {
 				for (const record of list) {
 					try {
-						const target = record && record.target;
-						if (!target || (typeof target.isAlive === "function" && !target.isAlive())) {
+						// 咲夜在声明后阵亡（极少见）：不再替她结算这些牌，直接跳过（后面的兜底会弃置）
+						if (typeof player.isAlive === "function" && !player.isAlive()) {
 							continue;
 						}
-						if (typeof record.num !== "number" || record.num <= 0) {
+						if (!record || !record.cards || !record.cards.length) {
 							continue;
 						}
-						const params = {
-							num: record.num,
-							source: record.source || player,
-						};
-						// 只有真正的属性伤害才传 nature（无属性伤害不能写成 "normal"）
-						if (record.nature && record.nature !== "normal") {
-							params.nature = record.nature;
+						const targets = (record.targets || []).filter(function (cur) {
+							if (!cur) {
+								return false;
+							}
+							if (typeof cur.isAlive === "function" && !cur.isAlive()) {
+								return false;
+							}
+							if (typeof cur.isIn === "function" && !cur.isIn()) {
+								return false;
+							}
+							return true;
+						});
+						// 声明时有目标、但结算前全都不在了 → 这条跳过
+						if ((record.targets || []).length && !targets.length) {
+							continue;
 						}
-						if (record.card && get.itemtype(record.card) === "card") {
-							params.card = record.card;
-						} else {
-							// 没有原牌时显式 nocard：否则 player.damage 会继承 _status.event.card
-							// （player.js:8668），给这次延迟伤害挂上一张不相干的牌。
-							params.nocard = true;
+						// 逐张真正使用：响应（闪/无懈）、结算、伤害都在这一刻正常进行
+						// ！没有目标时不要传空数组：get.itemtype([]) 也是 "cards"，会被当成「用 0 张牌」；
+						//   不传 targets 时引擎会按牌自己的口径（如万箭齐发的「所有其他角色」）自己算。
+						const useArgs = [record.card, record.cards];
+						if (targets.length) {
+							useArgs.push(targets);
 						}
-						// 时停延迟的伤害落地：让悬停在目标旁边的那把飞刀在这一刻命中
-						try {
-							hitFeidaoFx(target, record.card);
-						} catch (e) {}
-						await target.damage(params);
+						const next = player.useCard.apply(player, useArgs);
+						if (next && typeof next.set === "function") {
+							next.set("addCount", false);
+						}
+						await next;
 						// 时停结算把人打进滨死：一句专属语音（每次发动只放一次）
 						if (!playedDying) {
-							const dead = typeof target.isAlive === "function" ? !target.isAlive() : false;
-							if (dead || (typeof target.hp === "number" && target.hp <= 0)) {
-								playedDying = true;
-								lib.shuoyeIzayoi.playVoice("v_dying");
+							for (const target of targets) {
+								const dead = typeof target.isAlive === "function" && !target.isAlive();
+								if (dead || (typeof target.hp === "number" && target.hp <= 0)) {
+									playedDying = true;
+									lib.shuoyeIzayoi.playVoice("v_dying");
+									break;
+								}
 							}
 						}
 					} catch (e) {
-						console.error("[朔夜]【时间操控】伤害依次结算失败", e);
+						console.error("[朔夜]【时间操控】依次结算失败", e);
 					}
 				}
-				} finally {
-					delete _status.shuoyeIzayoiReplay;
-					delete _status.shuoyeIzayoiReplayPlayed;
-					// 时停收尾结束：还没命中的飞刀一律淡出（没造成伤害的刀不该一直挂着）
-					try {
-						clearFeidaoFxAll();
-					} catch (e) {}
-					// 保底：「时」标记全部清掉（不靠 ordered 回放也不会残留）
-					try {
-						const all = (game.players || []).concat(game.dead || []);
-						for (const cur of all) {
-							if (!cur || typeof cur.countMark !== "function") {
-								continue;
-							}
-							const mark = cur.countMark("shuoye_izayoi_stopdmg");
-							if (mark > 0) {
-								cur.removeMark("shuoye_izayoi_stopdmg", mark, false);
-							}
+			} finally {
+				delete _status.shuoyeIzayoiReplay;
+				delete _status.shuoyeIzayoiReplayPlayed;
+				delete _status.shuoyeIzayoiSettleUse;
+				// 收尾结束：还没命中的飞刀一律淡出
+				try {
+					clearFeidaoFxAll();
+				} catch (e) {}
+				// 清掉「已声明」标记；没来得及结算的牌（目标全没了 / 出错）也要从处理区送进弃牌堆，
+				// 否则会一直挂在处理区（position "o"）里。
+				try {
+					const leftovers = [];
+					for (const record of list) {
+						for (const current of (record && record.cards) || []) {
+							try {
+								delete current._shjDeclared;
+							} catch (e) {}
+							try {
+								if (get.position(current) === "o") {
+									leftovers.push(current);
+								}
+							} catch (e) {}
 						}
-					} catch (e) {}
-				}
+					}
+					if (leftovers.length) {
+						await game.cardsDiscard(leftovers);
+					}
+				} catch (e) {}
+			}
 		},
 		// 找到玩家当前挂着的「出牌阶段」选牌框（没有就返回 null）
 		findPhaseChooseToUse(player) {
@@ -1618,8 +1617,103 @@ const skills = {
 			} catch (e) {}
 			return null;
 		},
-		// 时停一开始就把「伤害延迟窗口」就位（演出之前！）
-		beginStopdmgWindow(player) {
+		// 声明阶段的第二步：按这张牌自己的口径选目标。
+		// 返回 targets 数组；不需要目标返回 []；玩家取消返回 null（调用方据此结束时停）。
+		async pickStopTargets(player, result) {
+			try {
+				// ！引擎的用牌框里已经选过目标了（ui.selected.targets → result.targets），
+				//   直接用，不要再让玩家选一遍。
+				if (result && result.targets && result.targets.length) {
+					return result.targets.slice(0);
+				}
+				const picked = (result && (result.card || (result.cards && result.cards[0]))) || null;
+				if (!picked) {
+					return null;
+				}
+				const info = get.info(picked) || {};
+				if (info.notarget) {
+					return [];
+				}
+				const range = get.select(lib.filter.selectTarget(picked, player));
+				if (!range || !(range[1] > 0)) {
+					return [];
+				}
+				const pickTarget = player.chooseTarget();
+				pickTarget.set("_get_card", picked);
+				// 与引擎 useCard 的目标选择口径一致（library/element/content.js:2308-2334）
+				pickTarget.set("filterTarget", function (card2, player2, target) {
+					return lib.filter.targetInRange(card2, player2, target) && lib.filter.targetEnabledx(card2, player2, target);
+				});
+				pickTarget.set("selectTarget", lib.filter.selectTarget);
+				pickTarget.set("ai", get.effect_use);
+				pickTarget.set("prompt", "选择" + get.translation(picked) + "的目标");
+				await pickTarget;
+				const chosen = pickTarget.result || null;
+				if (!chosen || !chosen.bool || !chosen.targets || !chosen.targets.length) {
+					return null;
+				}
+				return chosen.targets.slice(0);
+			} catch (e) {
+				return null;
+			}
+		},
+		// 登记一条「声明」：牌 + 目标；收尾时按顺序真正使用
+		async pushStopRecord(player, result, targets, groupName) {
+			try {
+				if (!Array.isArray(_status.shuoyeIzayoiStop)) {
+					_status.shuoyeIzayoiStop = [];
+				}
+				const cards = (result.cards || []).slice(0);
+				if (!cards.length) {
+					return;
+				}
+				let card = result.card || cards[0];
+				// 保住【飞刀】口径：杀/闪在时停里以「飞刀」这个牌名结算
+				try {
+					const group = groupName || lib.shuoyeIzayoi.groupName(cards[0], player) || "";
+					if (group && group !== (card && card.name)) {
+						card = get.autoViewAs(
+							{
+								name: group,
+								suit: get.suit(cards[0]),
+								number: get.number(cards[0]),
+								nature: get.nature(cards[0]),
+							},
+							cards
+						);
+					}
+				} catch (e) {}
+				// 标记为已声明：同名牌锁与收尾都靠它区分「已登记 / 还能选」
+				for (const current of cards) {
+					try {
+						current._shjDeclared = true;
+					} catch (e) {}
+				}
+				_status.shuoyeIzayoiStop.push({ cards, card, targets: (targets || []).slice(0) });
+				// 让牌「已经用出去」：移进处理区（position "o"）离开手牌；
+				// 真正的结算留到收尾（收尾那次 useCard 结束后引擎自己会把它送进弃牌堆）。
+				// ！用 player.lose(..., ui.ordering)，不要用 game.cardsGotoOrdering：
+				//   后者只是把节点搬到处理区（content.js:2612-2613 card.fix + appendChild），
+				//   手牌容器不重排，会在手里留下空位，直到结算才合拢；
+				//   lose 走正常的「失去牌→进入某区域」流程，手牌立刻合拢，也正常触发失去牌的时机。
+				try {
+					await player.lose(cards, ui.ordering);
+				} catch (e) {}
+				try {
+					game.log(player, "在时停中指定了", get.translation(card), "的目标");
+				} catch (e) {}
+				// 音效与飞刀都放在「声明」这一刻（= 玩家用牌的时候）；
+				// 收尾那次真正的 useCard 由 shuoye_feidao_voice 跳过，不重复。
+				try {
+					if (get.name(card) === "shuoye_feidao_card") {
+						lib.shuoyeIzayoi.playFeidaoVoice();
+						throwFeidaoFx(player, targets || [], card);
+					}
+				} catch (e) {}
+			} catch (e) {}
+		},
+		// 时停一开始就把「声明窗口」就位（演出之前！）
+		beginStopWindow(player) {
 			const self = lib.skill["shuoye_shijiancaokong"];
 			// ！有正在跑的时停时不要动窗口（第二场发动由 opt1 自己拒绝），
 			//   否则会把这个未跑完的窗口覆盖掉，记录全丢。
@@ -1644,7 +1738,8 @@ const skills = {
 				return false;
 			}
 			const stale = Array.isArray(_status.shuoyeIzayoiStop);
-			const count = stale ? _status.shuoyeIzayoiStop.length : 0;
+			const staleList = stale ? _status.shuoyeIzayoiStop.slice(0) : [];
+			const count = staleList.length;
 			delete _status.shuoyeIzayoiStop;
 			delete _status.shuoyeIzayoiStopOwner;
 			delete _status.shuoyeIzayoiReplay;
@@ -1654,7 +1749,26 @@ const skills = {
 					lib.skill["shuoye_shijiancaokong"].setStopOpen(false);
 				} catch (e) {}
 				try {
-					game.log("清除了残留的时停伤害窗口（" + (from || "") + "），丢弃 " + count + " 条待结算伤害");
+					game.log("清除了残留的时停声明窗口（" + (from || "") + "），丢弃 " + count + " 条未结算的声明");
+				} catch (e) {}
+				// 声明的牌可能还挂在处理区（position "o"）：清标记并送进弃牌堆
+				try {
+					const leftovers = [];
+					for (const record of staleList) {
+						for (const current of (record && record.cards) || []) {
+							try {
+								delete current._shjDeclared;
+							} catch (e) {}
+							try {
+								if (get.position(current) === "o") {
+									leftovers.push(current);
+								}
+							} catch (e) {}
+						}
+					}
+					if (leftovers.length) {
+						game.cardsDiscard(leftovers);
+					}
 				} catch (e) {}
 			}
 			return stale;
@@ -2091,6 +2205,10 @@ const skills = {
 		},
 		// ！必须 async：非 async 的 content 会被 StepCompiler 重建到隔离沙盒里（联机下取不到模块全局）
 		async content(event, trigger, player) {
+			// ！时停收尾那次使用不重复播音效 / 抛刀：声明阶段（真的“用牌”那一刻）已经放过了
+			if (_status.shuoyeIzayoiSettleUse) {
+				return;
+			}
 			try {
 				lib.shuoyeIzayoi.playFeidaoVoice();
 			} catch (e) {}
@@ -2309,57 +2427,6 @@ const skills = {
 	},
 //#noname-kit-end skill:shuoye_izayoi_feidao_mark
 	//【时间操控】①：时停窗口内先把伤害挂起
-//#noname-kit-begin skill:shuoye_izayoi_stopdmg
-	shuoye_izayoi_stopdmg: {
-		charlotte: true,
-		forced: true,
-		popup: false,
-		silent: true,
-		nopop: true,
-		// 照一中杀迪奥【世界】的写法：挂在 damageBefore（引擎对每个事件都会先发 xxxBefore，
-		// gameEvent.js:226），这是最早、最可靠的取消点；只拦自己造成的伤害（source）。
-		trigger: { source: "damageBefore" },
-		marktext: "时",
-		intro: { name: "时停", name2: "时停", content: "时间恢复流动时，将受到$点伤害" },
-		filter(event, player) {
-			if (!Array.isArray(_status.shuoyeIzayoiStop)) {
-				return false;
-			}
-			// 只拦「本次时停发动的那个咲夜」造成的伤害（场上有两个咲夜时不互相串）
-			const owner = _status.shuoyeIzayoiStopOwner;
-			if (owner != null && String(owner) !== String(player.playerid)) {
-				return false;
-			}
-			return true;
-		},
-		// async：避免被 StepCompiler 重建到沙盒里（跨域对象会把记录写坏，联机下还会报错）
-		async content(event, trigger, player) {
-			if (!Array.isArray(_status.shuoyeIzayoiStop)) {
-				return;
-			}
-			const num = typeof trigger.num === "number" ? trigger.num : 1;
-			_status.shuoyeIzayoiStop.push({
-				target: trigger.player,
-				source: trigger.source || null,
-				num,
-				nature: trigger.nature || null,
-				card: trigger.card || null,
-			});
-			try {
-				trigger.cancel();
-			} catch (e) {}
-			// 在受击者身上挂一个「时」标记，明置告知“时间恢复流动时要掉多少”
-			if (num > 0) {
-				try {
-					trigger.player.addMark("shuoye_izayoi_stopdmg", num, false);
-				} catch (e) {}
-			}
-			try {
-				game.log(trigger.player, "的伤害在时停中延后");
-			} catch (e) {}
-		},
-	},
-//#noname-kit-end skill:shuoye_izayoi_stopdmg
 //#noname-kit-begin skill:shuoye_izayoi_tinghu
 	shuoye_izayoi_tinghu: {
 		charlotte: true,
@@ -2397,50 +2464,6 @@ const skills = {
 	},
 //#noname-kit-end skill:shuoye_izayoi_tinghu
 	//【时间操控】②：下一次出现的伤害 ±1
-//#noname-kit-begin skill:shuoye_izayoi_nododge
-	// 【时停：不可响应】照一中杀迪奥【世界】、鸽府包等扩展的写法：
-	// 不在 useCard 参数上硬传，而是挂在 useCard 触发上把 target 推入 trigger.directHit。
-	// 这一步在牌的内容事件（step 12）之前，所以 content.js:9575 一定会把它转成
-	// 内容事件的 directHit=true，【杀】的闪询问（standard.js:155）必然跳过。
-	shuoye_izayoi_nododge: {
-		charlotte: true,
-		forced: true,
-		popup: false,
-		silent: true,
-		nopop: true,
-		trigger: { player: "useCard" },
-		filter(event, player) {
-			// 只在时停窗口内、且是“指定了目标”的使用
-			return Array.isArray(_status.shuoyeIzayoiStop) && !!event.targets && !!event.targets.length;
-		},
-		// async：避免被 StepCompiler 重建到沙盒里（联机下会报错）
-		async content(event, trigger, player) {
-			try {
-				if (!Array.isArray(trigger.directHit)) {
-					trigger.directHit = [];
-				}
-				const all = (game.players || []).concat(game.dead || []);
-				for (const cur of all) {
-					if (cur && !trigger.directHit.includes(cur)) {
-						trigger.directHit.push(cur);
-					}
-				}
-			} catch (e) {}
-			// 锦囊不可无懈：写牌自己的 storage（_wuxie 过滤最先看它，standard.js:3957）
-			try {
-				if (trigger.card) {
-					if (!trigger.card.storage) {
-						trigger.card.storage = {};
-					}
-					trigger.card.storage.nowuxie = true;
-				}
-			} catch (e) {}
-			try {
-				trigger.nowuxie = true;
-			} catch (e) {}
-		},
-	},
-//#noname-kit-end skill:shuoye_izayoi_nododge
 //#noname-kit-begin skill:shuoye_izayoi_dmgbuff
 	shuoye_izayoi_dmgbuff: {
 		charlotte: true,
@@ -2731,14 +2754,12 @@ const characters = {
 		maxHp: 3,
 		hujia: 0,
 		group: "wei",
-		// shuoye_izayoi_dmgbuff（②的伤害±1）平常就在身上、没标记时 filter 直接 false，
-		// 不再依赖点击流程里临时 addSkill（那个在部分引擎快照里容易卡）
-		// shuoye_izayoi_dmgbuff（②的伤害±1）与 shuoye_izayoi_stopdmg（①的伤害延后）都常驻：
-		// 平常 filter 直接 false，不依赖点击流程里临时 addSkill（那个经常没真挂上去）
+		// shuoye_izayoi_dmgbuff（②的伤害±1）常驻在身上：没标记时 filter 直接 false，
+		// 不依赖点击流程里临时 addSkill（那个经常没真挂上去）
 		// 【已回退】临时把隐藏技重新放回表里：把技能从武将表拿掉、改由 init() 挂上后，
 		// 手机端当房主时客机会整体失联（技能/按钮全失效，用两次瞬发技就死），
 		// 症状指向各端技能状态不同步。先保证联机可用，隐藏显示另找 UI 层的做法。
-		skills: ["shuoye_shijiancaokong", "shuoye_feidao", "shuoye_izayoi_dmgbuff", "shuoye_izayoi_stopdmg", "shuoye_izayoi_nododge", "shuoye_izayoi_v_hurt", "shuoye_izayoi_v_firsthit", "shuoye_izayoi_v_source"],
+		skills: ["shuoye_shijiancaokong", "shuoye_feidao", "shuoye_izayoi_dmgbuff", "shuoye_izayoi_v_hurt", "shuoye_izayoi_v_firsthit", "shuoye_izayoi_v_source"],
 		img: "extension/朔夜/image/shuoye_izayoi.jpg",
 		trashBin: [],
 	},
@@ -2858,9 +2879,7 @@ const translates = {
 	// 辅助技能（不展示，但标记名要用）
 	shuoye_izayoi_feidao_mark: "飞刀",
 	shuoye_izayoi_feidao_mark_info: INFO_FDCARD,
-	shuoye_izayoi_stopdmg: "时停",
 	shuoye_izayoi_tinghu: "时停",
-	shuoye_izayoi_nododge: "时停",
 	// ！隐藏辅助技不能写 <id>_info：武将详情面板是「有 _info 才会列出来」的，
 	//   一写就会像普通技能一样挂在技能列表里（之前【时之滞】【时停】就是这么冒出来的）。
 	//   标记自身的说明走 lib.skill[<id>].intro，不靠 _info。
