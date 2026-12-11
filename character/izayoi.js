@@ -915,7 +915,7 @@ const KNIFE_ICON =
 	'<path d="M10.2 10.9H17.6" stroke="#9fb4c9" stroke-width="0.9" stroke-linecap="round"></path>' +
 	"</svg>";
 
-const INFO_SHJ = `${TIP_SHUNFA}，每轮各限一次，你可①使用任意张同名牌②令下一次出现的伤害+/-1③摸两张牌或移动场上一张牌。`;
+const INFO_SHJ = `${TIP_SHUNFA}，每回合限一次，选择本轮未选择过一项：①使用任意张同名牌②令下一次出现的伤害+/-1③摸两张牌或移动场上一张牌。`;
 const INFO_FD = `锁定技，你的【杀】【闪】均视为${TIP_FD}。`;
 const INFO_FDCARD = `无距离限制的普通杀/闪，对一名角色使用后置于其武将牌上，其使用牌后需选择一项①弃置一张牌与武将牌上一张${TIP_FD}。②令你获得其武将牌上一张${TIP_FD}。`;
 
@@ -964,8 +964,24 @@ const skills = {
 				return [];
 			}
 		},
+		// 本回合是否已经发动过（每回合限一次）。
+		// game.phaseNumber 在**每个回合开始时** +1（content.js:2910 / 4175，伴随“回合开始”提示），
+		// 所以它天然就是全场的「回合序号」：自己的回合、别人的回合各算一个序号。
+		usedThisTurn(player) {
+			try {
+				const turn = typeof game.phaseNumber === "number" ? game.phaseNumber : -1;
+				const st = player.storage && player.storage["shuoye_izayoi_turn"];
+				return !!(st && st.turn === turn);
+			} catch (e) {
+				return false;
+			}
+		},
 		optionList(player) {
 			const self = lib.skill["shuoye_shijiancaokong"];
+			// ！每回合限一次：本回合已经发动过就不再给选项（按钮随之置灰）
+			if (self && typeof self.usedThisTurn === "function" && self.usedThisTurn(player)) {
+				return [];
+			}
 			const used = self && typeof self.getUsed === "function" ? self.getUsed(player) : [];
 			const list = [];
 			// ①在任何时点都提供（出牌阶段以内/以外都要能用）。
@@ -1043,6 +1059,11 @@ const skills = {
 				used.push(key);
 			}
 			setFlag(player, "shuoye_izayoi_round", { round, used });
+			// 每回合限一次：记下本回合的序号（game.phaseNumber，每回合开始 +1）
+			try {
+				const turn = typeof game.phaseNumber === "number" ? game.phaseNumber : -1;
+				setFlag(player, "shuoye_izayoi_turn", { turn });
+			} catch (e) {}
 		},
 		// ---- 演出：切时停立绘 + 全端放缩/色散/抖动 ----
 		// key：本次选的是哪一项（只有选项①带全场变灰 + 透明背景 + BGM 替换）
