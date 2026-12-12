@@ -1,6 +1,6 @@
 {
   "version": "0.1.64",
-  "update": "新增：光之惩戒英卡洛斯，战之狂热英卡洛斯，圣光莫妮卡",
+  "update": "修复bug",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -419,7 +419,7 @@
     "character/intro.js": "ed14cfe281ea4571b8fc36047717fc3f7dde1018",
     "character/izayoi.js": "621b062ec26497b2e926280d89c814a3cba3b4cb",
     "character/pinyin.js": "f3d9d1965ce4ea5d0340f211d34bd0b4c20b1688",
-    "character/skill.js": "e56e1b115f098abd8db972e9741d7ca2076e4430",
+    "character/skill.js": "282123343fe887c40406b6a426212e67c65790a1",
     "character/skill.js.bak-nilu-anim": "0ca573b31e2359403c692043b2a9d7cf996476cb",
     "character/skill.js.bak-nilu-anim2": "67cabbd602699bc5dd1f19dc9f2c4e5f9313343d",
     "character/skillPatch.js": "f6b50867d3c162a8f824ef1f4b2fbed067574be2",
@@ -577,7 +577,7 @@
     "image/shuoye_sanlun_falun.png": "2ecebac3dc0335a0a1e6d3dd7ad305ed618f6687",
     "image/shuoye_shebengnainyin.jpg": "ade8dfe61e5abcf96c21b967995b83e483d14d43",
     "image/shuoye_shenganning.jpg": "28901637416c147d5a97e86bdb53daf7f32d3553",
-    "image/shuoye_shengguangmonika.png": "0f15772aefbd18827aa584bbbdc1aef8845aac59",
+    "image/shuoye_shengguangmonika.png": "ee438ce631fcf1f0dc84cfc7604974fa7611240b",
     "image/shuoye_shenguojia.jpg": "1c66a39d4dc4df19f124eaa0d0d79f5845a555e4",
     "image/shuoye_shenguojia.webp": "2bfc25dafd59ab50253107458c3bbaad4414dd70",
     "image/shuoye_shi_nutaocanglan.png": "f39f619011420eebe3e96fbee055a17f8b722990",

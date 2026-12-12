@@ -10363,6 +10363,10 @@ shuoye_weituan: {
             });
             const result = await next.forResult();
             const control = result.control || (typeof result.bool == "string" ? result.bool : controls[0]);
+            // 【临时排查日志】看看到底是谁选的、选了哪一项
+            try {
+                game.log("#y【劫营·排查】", target, "选择了：", control);
+            } catch (e) {}
             if (control == controls[0]) {
                 // ①观看其手牌，并逐张以你的身份使用（遵守距离/次数/目标限制，随时可停）
                 await player.viewHandcards(target);
@@ -10398,18 +10402,37 @@ shuoye_weituan: {
                 }
             } else {
                 // ②获得其区域内某一种类型（基本/锦囊/装备）的所有牌，类型由你选择
+                // 类型归类：【影】这类牌在部分牌包里没写 type，get.type2 会返回 undefined，
+                // 那样它既进不了选项、也永远筛不出来 —— 按牌名兜底归到基本牌，不认识的就归“其他牌”。
+                const shuoyeTypeOf = function (card) {
+                    const type = get.type2(card, target);
+                    if (type) return type;
+                    if (get.name(card, target) == "ying") return "basic";
+                    return "other";
+                };
+                const shuoyeTypeLabel = function (type) {
+                    if (type == "basic") return "基本牌";
+                    if (type == "trick") return "锦囊牌";
+                    if (type == "equip") return "装备牌";
+                    return "其他牌";
+                };
                 const types = [];
                 for (const card of target.getCards("hej")) {
-                    const type = get.type2(card, target);
-                    if (type && !types.includes(type)) types.push(type);
+                    const type = shuoyeTypeOf(card);
+                    if (!types.includes(type)) types.push(type);
                 }
-                if (!types.length) return;
-                const controls2 = types.map(function (type) {
-                    return get.translation(type) + "牌";
-                });
+                if (!types.length) {
+                    // 【临时排查日志】
+                    try {
+                        game.log("#y【劫营·排查】", target, "区域内没有带类型的牌，②直接结束");
+                    } catch (e) {}
+                    return;
+                }
+                const controls2 = types.map(shuoyeTypeLabel);
                 const next4 = player.chooseControl(controls2).set("dialogcontrol", true).set("prompt", "劫营：选择一种类型（获得其区域内该类型的所有牌）");
                 next4.set("shuoyeTarget", target);
                 next4.set("ai", function () {
+                    // 这个函数会被序列化到客机，里面只能引用全局（不能引用 content 里的 const）
                     const targetx = _status.event.shuoyeTarget;
                     const list = _status.event.controls || [];
                     if (!targetx) return 0;
@@ -10417,7 +10440,9 @@ shuoye_weituan: {
                     let bestNum = -1;
                     for (let i = 0; i < list.length; i++) {
                         const num = targetx.getCards("hej").filter(function (card) {
-                            return get.translation(get.type2(card, targetx)) + "牌" == list[i];
+                            const type = get.type2(card, targetx) || (get.name(card, targetx) == "ying" ? "basic" : "other");
+                            const label = type == "basic" ? "基本牌" : type == "trick" ? "锦囊牌" : type == "equip" ? "装备牌" : "其他牌";
+                            return label == list[i];
                         }).length;
                         if (num > bestNum) {
                             bestNum = num;
@@ -10431,9 +10456,41 @@ shuoye_weituan: {
                 const index = Math.max(0, controls2.indexOf(control4));
                 const type = types[index] || types[0];
                 const cards = target.getCards("hej").filter(function (card) {
-                    return get.type2(card, target) == type;
+                    return shuoyeTypeOf(card) == type;
                 });
-                if (cards.length) await player.gain(cards, target, "gain2");
+                // 【临时排查日志】区域里的牌名/类型、选项、将要拿的牌全部打出来
+                try {
+                    const detail = target.getCards("hej").map(function (card) {
+                        return get.name(card, target) + "→" + get.type2(card, target);
+                    });
+                    game.log("#y【劫营·排查】", target, "区域：", detail.join("，"));
+                    game.log("#y【劫营·排查】类型选项：", controls2.join("、"), "；选中：", type);
+                    game.log(
+                        "#y【劫营·排查】将获得",
+                        cards.length,
+                        "张：",
+                        cards
+                            .map(function (card) {
+                                return get.name(card, target);
+                            })
+                            .join("，")
+                    );
+                } catch (e) {}
+                if (cards.length) {
+                    await player.gain(cards, target, "gain2");
+                    // 【临时排查日志】拿完之后手上到底有没有影
+                    try {
+                        const ying = player.getCards("h").filter(function (card) {
+                            return get.name(card, false) == "ying";
+                        });
+                        game.log("#y【劫营·排查】", player, "获得后手牌含影：", ying.length, "张");
+                    } catch (e) {}
+                } else {
+                    // 【临时排查日志】
+                    try {
+                        game.log("#y【劫营·排查】该类型没有牌，未获得任何牌");
+                    } catch (e) {}
+                }
             }
         },
         async content(event, trigger, player) {
@@ -28498,6 +28555,9 @@ shuoye_weiyan_enter: {
             player: "changeHp",
         },
         filter(event, player) {
+            // 结算中就不再重复触发：一次体力变化只跑一条结算，
+            // 避免联机下两个 chooseCardTarget 弹窗叠在一起把流程卡死
+            if (player.storage.shuoye_chidan_busy) return false;
             if (typeof event.originalHp !== "number" || !player.isAlive() || player.removed) {
                 return false;
             }
@@ -28514,33 +28574,49 @@ shuoye_weiyan_enter: {
             return game.hasPlayer((current) => current !== player && current.isIn());
         },
         async content(event, trigger, player) {
-            const num = Math.abs(player.hp - trigger.originalHp);
-            for (let i = 0; i < num; i++) {
-                if (!player.isAlive() || player.removed || !player.countCards("h")) {
-                    break;
+            // 结算锁：同一时间只跑一条赤胆（体力变化可能在结算途中再次触发到本技能）
+            if (player.storage.shuoye_chidan_busy) return;
+            player.storage.shuoye_chidan_busy = true;
+            try {
+                const num = Math.abs(player.hp - trigger.originalHp);
+                for (let i = 0; i < num; i++) {
+                    if (!player.isAlive() || player.removed || !player.countCards("h")) {
+                        break;
+                    }
+                    if (!game.hasPlayer((current) => current !== player && current.isIn())) {
+                        break;
+                    }
+                    const result = await player
+                        .chooseCardTarget({
+                            position: "h",
+                            selectCard: 1,
+                            selectTarget: 1,
+                            prompt: "赤胆：可交给一名角色一张手牌",
+                            prompt2: "然后你摸一张牌",
+                            // 联机客机：只传“两边都有”的库函数引用，不传自定义闭包，避免客机上 filter 失效导致选牌框出不来
+                            filterCard: lib.filter.cardDiscardable,
+                            filterTarget: lib.filter.notMe,
+                            // 显式给 AI 评分，不依赖引擎默认值
+                            ai1(card) {
+                                return ui.selected.cards && ui.selected.cards.length ? 0 : 8 - get.value(card);
+                            },
+                            ai2(target) {
+                                return get.attitude(get.player(), target);
+                            },
+                        })
+                        .forResult();
+                    if (!result.bool || !result.cards || !result.cards.length || !result.targets || !result.targets.length) {
+                        break;
+                    }
+                    const target = result.targets[0];
+                    player.logSkill("shuoye_chidan", target);
+                    await player.give(result.cards[0], target);
+                    await player.draw();
+                    // 联机：两次请求之间留一点缓冲，避免客户端上一次还没收尾就又收到新弹窗
+                    if (_status.connectMode) await game.delayx();
                 }
-                if (!game.hasPlayer((current) => current !== player && current.isIn())) {
-                    break;
-                }
-                const result = await player
-                    .chooseCardTarget({
-                        position: "h",
-                        selectCard: 1,
-                        selectTarget: 1,
-                        prompt: "赤胆：可交给一名角色一张手牌",
-                        prompt2: "然后你摸一张牌",
-                        // 联机客机：只传“两边都有”的库函数引用，不传自定义闭包，避免客机上 filter 失效导致选牌框出不来
-                        filterCard: lib.filter.cardDiscardable,
-                        filterTarget: lib.filter.notMe,
-                    })
-                    .forResult();
-                if (!result.bool || !result.cards || !result.cards.length || !result.targets || !result.targets.length) {
-                    break;
-                }
-                const target = result.targets[0];
-                player.logSkill("shuoye_chidan", target);
-                await player.give(result.cards[0], target);
-                await player.draw();
+            } finally {
+                delete player.storage.shuoye_chidan_busy;
             }
         },
     },
@@ -39072,12 +39148,14 @@ try {
             {
                 key: "光",
                 names: ["shuoye_guangyingkaluosi"],
-                style: "color:#3FAF5F;-webkit-text-stroke:0.5px #FFD75E;text-shadow:0 0 2px rgba(255,215,94,.5);font-weight:700;",
+                // 恢复：淡黄字＋绿描边（上一版把颜色对调后偏暗，已调回）
+                style: "color:#FFF3A8;-webkit-text-stroke:0.5px #4CBF6A;text-shadow:0 0 2px rgba(76,191,106,.6);font-weight:700;",
             },
             {
                 key: "圣光",
                 names: ["shuoye_shengguangmonika"],
-                style: "color:#3FAF5F;-webkit-text-stroke:0.5px #FFD75E;text-shadow:0 0 2px rgba(255,215,94,.5);font-weight:700;",
+                // 恢复：淡黄字＋绿描边（上一版把颜色对调后偏暗，已调回）
+                style: "color:#FFF3A8;-webkit-text-stroke:0.5px #4CBF6A;text-shadow:0 0 2px rgba(76,191,106,.6);font-weight:700;",
             },
         ];
         for (const item of shuoyeSaiPrefixList) {
