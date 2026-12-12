@@ -1891,6 +1891,71 @@ shuoye_kuanggu: "狂骨",
     // domain_cd = 领域对拼失败的冷却（神秘农家乐 / 无量空处 共用）
     shuoye_hzyr_shouxian_dn: "手牌上限-X",
     shuoye_domain_cd: "领域·冷却",
+    // =====【战英卡洛斯 / 光英卡洛斯 / 圣光莫妮卡】赛尔号 =====
+//#noname-kit-begin translate:shuoye_zhanyingkaluosi
+    shuoye_zhanyingkaluosi: "战英卡洛斯",
+    // 名字前缀：引擎会把「战」从名字里拆出来走 lib.namePrefix（红字＋金描边，只对本人生效）
+    shuoye_zhanyingkaluosi_prefix: "战",
+//#noname-kit-end translate:shuoye_zhanyingkaluosi
+//#noname-kit-begin translate:shuoye_guangyingkaluosi
+    shuoye_guangyingkaluosi: "光英卡洛斯",
+    shuoye_guangyingkaluosi_prefix: "光",
+//#noname-kit-end translate:shuoye_guangyingkaluosi
+//#noname-kit-begin translate:shuoye_shengguangmonika
+    shuoye_shengguangmonika: "圣光莫妮卡",
+    // 前缀可以是多字：「圣光」整段拆出后单独上色
+    shuoye_shengguangmonika_prefix: "圣光",
+//#noname-kit-end translate:shuoye_shengguangmonika
+//#noname-kit-begin translate:shuoye_nuetao
+    shuoye_nuetao: "虐饕",
+    shuoye_nuetao_info: "你非因此法体力值变化后若不小于1，可视为使用一张无距离限制[杀]，指定目标时令其体力调整至与你相同，若相同弃置其一张牌。",
+//#noname-kit-end translate:shuoye_nuetao
+//#noname-kit-begin translate:shuoye_shengzhan
+    shuoye_shengzhan: "圣战",
+    shuoye_shengzhan_info: "每回合限一次，你造成伤害时可令目标失去一点体力，若其因此死亡，你下次濒死时回复一点体力。否则你失去一点体力。",
+//#noname-kit-end translate:shuoye_shengzhan
+//#noname-kit-begin translate:shuoye_shengzhan_dying
+    // 内部触发技：濒死时回复（不给玩家直接看到，charlotte）
+    shuoye_shengzhan_dying: "圣战",
+//#noname-kit-end translate:shuoye_shengzhan_dying
+//#noname-kit-begin translate:shuoye_tianheshengmangzhan
+    shuoye_tianheshengmangzhan: "天河圣芒斩",
+    shuoye_tianheshengmangzhan_info: "出牌阶段限一次，你可将手牌数与体力值调整至体力上限。本回合你使用前X（摸牌数）张牌无任何限制且伤害+Y（回复量）。你的下两回合开始时失去一点体力将一张红色手牌当作乐不思蜀对自己使用。",
+//#noname-kit-end translate:shuoye_tianheshengmangzhan
+//#noname-kit-begin translate:shuoye_thsmz_buff
+    shuoye_thsmz_buff: "天河圣芒斩",
+//#noname-kit-end translate:shuoye_thsmz_buff
+//#noname-kit-begin translate:shuoye_thsmz_punish
+    shuoye_thsmz_punish: "天河圣芒斩",
+//#noname-kit-end translate:shuoye_thsmz_punish
+//#noname-kit-begin translate:shuoye_shengyukongxin
+    shuoye_shengyukongxin: "王·圣语空心",
+    shuoye_shengyukongxin_info: "每轮开始时，你声明一种类型的牌，所有角色明置之。每名角色出牌阶段限一次，其可重复此流程至多体力上限次：失去一点体力①无明置牌，摸两张牌②有明置牌，重铸任意张牌。",
+//#noname-kit-end translate:shuoye_shengyukongxin
+//#noname-kit-begin translate:shuoye_sykx_use
+    // 全体角色可用的主动技（莫妮卡存活时挂全局技），按钮上显示的名字与主技能一致
+    shuoye_sykx_use: "王·圣语空心",
+//#noname-kit-end translate:shuoye_sykx_use
+//#noname-kit-begin translate:shuoye_sykx_keep
+    // 内部触发技：本轮内新获得的该类牌立刻明置
+    shuoye_sykx_keep: "王·圣语空心",
+//#noname-kit-end translate:shuoye_sykx_keep
+//#noname-kit-begin translate:shuoye_sykx_clear
+    // 内部全局触发技（王·圣语空心的残留明置收尾），不靠它显示，只防内部 id 意外露出
+    shuoye_sykx_clear: "王·圣语空心",
+//#noname-kit-end translate:shuoye_sykx_clear
+//#noname-kit-begin translate:visible_shuoye_shengyukongxin
+    // 明置手牌的角标：引擎的 Card.addGaintag 用 get.translation(gaintag) 渲染牌面角标，
+    // 不写这条就会把 visible_shuoye_shengyukongxin 整串内部 id 直接印在牌上
+    visible_shuoye_shengyukongxin: "明置",
+//#noname-kit-end translate:visible_shuoye_shengyukongxin
+//#noname-kit-begin translate:shuoye_zaijian_taohuayuan
+    shuoye_zaijian_taohuayuan: "王·再见桃花源",
+    shuoye_zaijian_taohuayuan_info: "每轮限一次，一名角色进入濒死时，你可令其本轮免疫死亡且体力不大于0时技能失效。下一轮开始时若其体力值不大于0，其死亡。",
+//#noname-kit-end translate:shuoye_zaijian_taohuayuan
+//#noname-kit-begin translate:shuoye_taohua_state
+    shuoye_taohua_state: "王·再见桃花源",
+//#noname-kit-end translate:shuoye_taohua_state
 };
 // 【虎杖悠仁】描述里的技能名超链接：用独立的词条 id（skill 类词条会被引擎自动加上〖〗，
 // 与原文的【】写法不一致），名字与解释直接复用技能自身的 translate，不重复维护文案。

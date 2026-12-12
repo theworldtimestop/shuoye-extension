@@ -74,6 +74,12 @@ const quModeAllow = [
 	"shuoye_shenganning",
 	// 【十六夜咲夜】（阳间模式白名单；本角色在阳间模式下技能效果与描述都不改）
 	"shuoye_izayoi",
+	// 【战英卡洛斯】赛尔号（阳间模式白名单；技能效果与描述都不改）
+	"shuoye_zhanyingkaluosi",
+	// 【光英卡洛斯】赛尔号（阳间模式白名单；技能效果与描述都不改）
+	"shuoye_guangyingkaluosi",
+	// 【圣光莫妮卡】赛尔号（阳间模式白名单；技能效果与描述都不改）
+	"shuoye_shengguangmonika",
 ];
 
 const characterFilters = {};

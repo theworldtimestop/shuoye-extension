@@ -794,6 +794,46 @@ shuoye_weiyan: {
         trashBin: [],
     },
 //#noname-kit-end character:shuoye_huzhangyuren
+//#noname-kit-begin character:shuoye_zhanyingkaluosi
+    // 【战英卡洛斯】赛尔号 · 称号「战之狂热」 · 男 · 蜀 · 4/4 · 初始护甲 0 · 评级 S
+    // 名字的「战」由 lib.namePrefix 单独上色（红字＋金描边，见 skill.js 模块级注册）
+    shuoye_zhanyingkaluosi: {
+        sex: "male",
+        hp: 4,
+        maxHp: 4,
+        hujia: 0,
+        group: "shu",
+        skills: ["shuoye_nuetao", "shuoye_shengzhan"],
+        img: "extension/朔夜/image/shuoye_zhanyingkaluosi.png",
+        trashBin: [],
+    },
+//#noname-kit-end character:shuoye_zhanyingkaluosi
+//#noname-kit-begin character:shuoye_guangyingkaluosi
+    // 【光英卡洛斯】赛尔号 · 称号「光之惩戒」 · 男 · 吴 · 4/4 · 初始护甲 0 · 评级 S
+    shuoye_guangyingkaluosi: {
+        sex: "male",
+        hp: 4,
+        maxHp: 4,
+        hujia: 0,
+        group: "wu",
+        skills: ["shuoye_tianheshengmangzhan"],
+        img: "extension/朔夜/image/shuoye_guangyingkaluosi.png",
+        trashBin: [],
+    },
+//#noname-kit-end character:shuoye_guangyingkaluosi
+//#noname-kit-begin character:shuoye_shengguangmonika
+    // 【圣光莫妮卡】赛尔号 · 称号「自然之灵」 · 女 · 群 · 4/4 · 初始护甲 0 · 评级 S · 简介留空
+    shuoye_shengguangmonika: {
+        sex: "female",
+        hp: 4,
+        maxHp: 4,
+        hujia: 0,
+        group: "qun",
+        skills: ["shuoye_shengyukongxin", "shuoye_zaijian_taohuayuan"],
+        img: "extension/朔夜/image/shuoye_shengguangmonika.png",
+        trashBin: [],
+    },
+//#noname-kit-end character:shuoye_shengguangmonika
 };
 for (let i in characters) {
     characters[i].img = characters[i].img || `extension/朔夜/image/character/${i}.jpg`;

@@ -597,6 +597,10 @@ export async function content(config, pack) {
             "shuoye_shenganning",
             // 【势怒涛沧岚】评级 S（千幻的 S 对应引擎 rare 档）
             "shuoye_shi_nutaocanglan",
+            // 【战英卡洛斯】/【光英卡洛斯】/【圣光莫妮卡】评级 S（千幻的 S 对应引擎 rare 档）
+            "shuoye_zhanyingkaluosi",
+            "shuoye_guangyingkaluosi",
+            "shuoye_shengguangmonika",
         ],
         junk: ["shuoye_xingti", "shuoye_weiershi", "shuoye_ruolian", "shuoye_sp_chanliuzi"],
     };

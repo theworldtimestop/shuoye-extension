@@ -36794,6 +36794,612 @@ _shuoye_domain_yzs_guard: {
         },
     },
 //#noname-kit-end skill:_shuoye_domain_yzs_guard
+//#noname-kit-begin skill:shuoye_nuetao
+    // 【战英卡洛斯】虐饕（不限次数；视为使用的【杀】无距离限制、无出杀次数限制且不计入出杀次数）
+    // 你的体力值变化后（非因本技能自身的调整），若体力值不小于1，可视为使用一张无距离限制的【杀】；
+    // 指定目标时：目标体力值与你不同→调整至与你相同（低则回复、高则失去）；原本相同→弃置其一张牌。
+    // 联机：filter / ai 会被序列化下发客机，里面只读全局与 player.storage，不引用模块闭包变量。
+    shuoye_nuetao: {
+        trigger: {
+            player: "changeHp",
+        },
+        filter(event, player) {
+            if (!Number(event.changedHp)) return false;
+            if (player.hp < 1) return false;
+            if (player.storage && player.storage.shuoye_nuetao_lock) return false;
+            // 无次数限制：不看出杀次数（且下面的 useCard 传 addCount=false，也不计入次数）
+            return game.hasPlayer(function (current) {
+                return current != player && !current.isOut() && player.canUse({ name: "sha", isCard: true }, current, false);
+            });
+        },
+        async cost(event, trigger, player) {
+            const result = await player
+                .chooseTarget(
+                    get.prompt("shuoye_nuetao"),
+                    "你可视为使用一张无距离限制的【杀】。指定目标时，令其体力值调整至与你相同；若原本相同，弃置其一张牌。",
+                    function (card, player2, target) {
+                        return target != player2 && !target.isOut() && player2.canUse({ name: "sha", isCard: true }, target, false);
+                    },
+                    function (target) {
+                        const player2 = get.player();
+                        let eff = get.effect(target, { name: "sha" }, player2, player2);
+                        const gap = player2.hp - target.hp;
+                        if (gap < 0) {
+                            eff += Math.min(4, -gap) * 0.6;
+                        } else if (gap == 0) {
+                            eff += Math.min(2, target.countDiscardableCards(player2, "he")) * 0.5;
+                        }
+                        return eff;
+                    }
+                )
+                .forResult();
+            if (result.bool && result.targets && result.targets.length) {
+                // targets 同时给结果自身：引擎会拿它写「发动了【虐饕】」的日志目标
+                event.result = { bool: true, targets: result.targets, cost_data: { targets: result.targets } };
+            }
+        },
+        async content(event, trigger, player) {
+            const target = event.cost_data && event.cost_data.targets ? event.cost_data.targets[0] : null;
+            if (!target) return;
+            // 本次调整不再触发本技能（“非因此法”）
+            game.broadcastAll(function (p) {
+                if (!p.storage) p.storage = {};
+                p.storage.shuoye_nuetao_lock = true;
+            }, player);
+            try {
+                if (target.isAlive() && target.isIn()) {
+                    if (target.hp != player.hp) {
+                        const num = player.hp - target.hp;
+                        if (num > 0) await target.recover(num);
+                        else await target.loseHp(-num);
+                    } else if (target.countDiscardableCards(player, "he") > 0) {
+                        await player.discardPlayerCard(target, "he", true);
+                    }
+                }
+            } finally {
+                game.broadcastAll(function (p) {
+                    if (p.storage) delete p.storage.shuoye_nuetao_lock;
+                }, player);
+            }
+            // 防御：目标因调整体力而离场（理论上不会，此处只是保底）就不再出【杀】
+            if (!target.isAlive() || target.isOut()) return;
+            // 第三个参数 false = addCount=false：这张视为使用的【杀】不计入出杀次数
+            // （引擎依据：content.js:9179 只在 addCount !== false 时才累加 stat.card[name]）
+            await player.useCard({ name: "sha", isCard: true }, target, false);
+        },
+    },
+//#noname-kit-end skill:shuoye_nuetao
+//#noname-kit-begin skill:shuoye_shengzhan
+    // 【战英卡洛斯】圣战：每回合限一次（usable 对触发技即为每回合一次），你造成伤害时……
+    shuoye_shengzhan: {
+        usable: 1,
+        forced: false,
+        trigger: {
+            source: "damageSource",
+        },
+        group: ["shuoye_shengzhan_dying"],
+        filter(event, player) {
+            const target = event.player;
+            return !!(target && target.isAlive() && target.isIn());
+        },
+        async cost(event, trigger, player) {
+            const target = trigger.player;
+            const result = await player
+                .chooseBool(
+                    get.prompt("shuoye_shengzhan", target),
+                    "是否令" + get.translation(target) + "失去1点体力？若其因此死亡，你下次濒死时回复1点体力；否则你失去1点体力。"
+                )
+                .set("ai", function () {
+                    const player2 = get.player();
+                    const target2 = get.event().getTrigger().player;
+                    if (!target2 || get.attitude(player2, target2) >= 0) return false;
+                    if (target2.hp <= 1 && target2.countCards("hs") == 0) return true;
+                    return player2.hp > 2;
+                })
+                .forResult();
+            if (result.bool) event.result = { bool: true };
+        },
+        async content(event, trigger, player) {
+            const target = trigger.player;
+            if (!target || !target.isAlive()) return;
+            await target.loseHp(1);
+            if (!target.isAlive()) {
+                // 其因此死亡：记下“下次濒死时回复1点体力”（标记给玩家看）
+                game.broadcastAll(function (p) {
+                    if (!p.storage) p.storage = {};
+                    p.storage.shuoye_shengzhan_heal = true;
+                }, player);
+                player.markSkill("shuoye_shengzhan_dying");
+            } else {
+                await player.loseHp(1);
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_shengzhan
+//#noname-kit-begin skill:shuoye_shengzhan_dying
+    // 圣战的后续（顶层触发技，不走 group 展开出来的子技，避免失效机制踩坑）：
+    // 下次濒死时回复1点体力，触发后即消耗
+    shuoye_shengzhan_dying: {
+        charlotte: true,
+        forced: true,
+        popup: false,
+        // 不写 mark: true（否则开局就会挂标记）；由【圣战】记下后手动 markSkill，消耗时 unmarkSkill
+        marktext: "战",
+        intro: {
+            content: "你下次濒死时回复1点体力。",
+        },
+        trigger: {
+            player: "dying",
+        },
+        filter(event, player) {
+            return !!(player.storage && player.storage.shuoye_shengzhan_heal);
+        },
+        async content(event, trigger, player) {
+            game.broadcastAll(function (p) {
+                if (p.storage) delete p.storage.shuoye_shengzhan_heal;
+            }, player);
+            player.unmarkSkill("shuoye_shengzhan_dying");
+            await player.recover(1);
+        },
+    },
+//#noname-kit-end skill:shuoye_shengzhan_dying
+//#noname-kit-begin skill:shuoye_tianheshengmangzhan
+    // 【光英卡洛斯】天河圣芒斩（出牌阶段限一次）
+    // X = 本次调整手牌实际摸到的牌数，Y = 本次调整体力实际回复的体力值（已满则为 0）
+    // “本回合前 X 张牌”：从发动后开始计算（发动前已使用过的牌不计入）
+    shuoye_tianheshengmangzhan: {
+        // 多字技能名：不写 nobracket 会被引擎截成【前两字】（get/index.js:5059）
+        nobracket: true,
+        enable: "phaseUse",
+        usable: 1,
+        async content(event, trigger, player) {
+            // ① 手牌数 → 体力上限：不足摸牌、超出弃牌
+            const handBefore = player.countCards("h");
+            const gap = player.maxHp - handBefore;
+            if (gap > 0) await player.drawTo(player.maxHp);
+            else if (gap < 0) await player.chooseToDiscard(-gap, true);
+            const drawNum = Math.max(0, player.countCards("h") - handBefore);
+            // ② 体力值 → 体力上限
+            const hpBefore = player.hp;
+            if (player.hp < player.maxHp) await player.recoverTo(player.maxHp);
+            const recoverNum = Math.max(0, player.hp - hpBefore);
+            // ③ 记录本回合的 X / Y（联机三端一致）
+            game.broadcastAll(function (p, x, y) {
+                if (!p.storage) p.storage = {};
+                p.storage.shuoye_thsmz_x = x;
+                p.storage.shuoye_thsmz_y = y;
+                p.storage.shuoye_thsmz_used = 0;
+            }, player, drawNum, recoverNum);
+            if (drawNum > 0) player.addTempSkill("shuoye_thsmz_buff", "phaseAfter");
+            // ④ 下两个回合开始时的代价
+            game.broadcastAll(function (p) {
+                if (!p.storage) p.storage = {};
+                p.storage.shuoye_thsmz_turns = 2;
+            }, player);
+            player.addSkill("shuoye_thsmz_punish");
+        },
+        ai: {
+            order: 9,
+            result: {
+                player(player) {
+                    if (player.hp <= 1) return -2;
+                    if (player.storage && Number(player.storage.shuoye_thsmz_turns) > 0) return 0;
+                    const drawNum = Math.max(0, player.maxHp - player.countCards("h"));
+                    const recoverNum = Math.max(0, player.maxHp - player.hp);
+                    // 收益先减去“下两个回合开始时失去体力并向自己乐”的代价
+                    const value = drawNum + recoverNum * 1.5 - 3;
+                    return value > 0 ? 1.5 : 0;
+                },
+            },
+        },
+    },
+//#noname-kit-end skill:shuoye_tianheshengmangzhan
+//#noname-kit-begin skill:shuoye_thsmz_buff
+    // 天河圣芒斩的“本回合前 X 张牌”：无距离限制 + 无使用次数限制 + 伤害/回复量 +Y
+    shuoye_thsmz_buff: {
+        nobracket: true,
+        charlotte: true,
+        mark: true,
+        marktext: "芒",
+        intro: {
+            content(storage, player) {
+                const st = player.storage || {};
+                const x = Number(st.shuoye_thsmz_x) || 0;
+                const y = Number(st.shuoye_thsmz_y) || 0;
+                const used = Number(st.shuoye_thsmz_used) || 0;
+                return "本回合剩余" + Math.max(0, x - used) + "张牌无距离与使用次数限制，且这些牌造成的伤害与回复量+" + y + "。";
+            },
+        },
+        mod: {
+            cardUsable(card, player, num) {
+                const st = player.storage || {};
+                if ((Number(st.shuoye_thsmz_used) || 0) < (Number(st.shuoye_thsmz_x) || 0)) return Infinity;
+            },
+            targetInRange(card, player, target) {
+                const st = player.storage || {};
+                if ((Number(st.shuoye_thsmz_used) || 0) < (Number(st.shuoye_thsmz_x) || 0)) return true;
+            },
+        },
+        trigger: {
+            player: ["useCard", "useCardAfter", "recoverBegin"],
+            source: "damageBegin1",
+        },
+        forced: true,
+        popup: false,
+        filter(event, player, name) {
+            const st = player.storage || {};
+            const x = Number(st.shuoye_thsmz_x) || 0;
+            const used = Number(st.shuoye_thsmz_used) || 0;
+            if (name == "useCard" || name == "useCardAfter") return used < x;
+            if ((Number(st.shuoye_thsmz_y) || 0) <= 0) return false;
+            const use = event.getParent("useCard");
+            return !!(use && use.shuoye_thsmz_on);
+        },
+        async content(event, trigger, player) {
+            const name = event.triggername;
+            const st = player.storage || {};
+            if (name == "useCard") {
+                trigger.set("shuoye_thsmz_on", true);
+                return;
+            }
+            if (name == "useCardAfter") {
+                const x = Number(st.shuoye_thsmz_x) || 0;
+                const used = (Number(st.shuoye_thsmz_used) || 0) + 1;
+                game.broadcastAll(function (p, n) {
+                    if (!p.storage) p.storage = {};
+                    p.storage.shuoye_thsmz_used = n;
+                }, player, used);
+                if (x > 0 && used >= x) player.removeSkill("shuoye_thsmz_buff");
+                return;
+            }
+            trigger.num += Number(st.shuoye_thsmz_y) || 0;
+        },
+    },
+//#noname-kit-end skill:shuoye_thsmz_buff
+//#noname-kit-begin skill:shuoye_thsmz_punish
+    // 天河圣芒斩的代价：你的下两个回合开始时失去1点体力，再将一张红色手牌当作【乐不思蜀】对自己使用
+    shuoye_thsmz_punish: {
+        nobracket: true,
+        charlotte: true,
+        forced: true,
+        popup: false,
+        mark: true,
+        marktext: "斩",
+        intro: {
+            content: "下两个回合开始时，你失去1点体力，然后将一张红色手牌当作【乐不思蜀】对自己使用。",
+        },
+        trigger: {
+            player: "phaseBeforeStart",
+        },
+        filter(event, player) {
+            return Number(player.storage && player.storage.shuoye_thsmz_turns) > 0;
+        },
+        async content(event, trigger, player) {
+            const left = (Number(player.storage && player.storage.shuoye_thsmz_turns) || 0) - 1;
+            game.broadcastAll(function (p, n) {
+                if (!p.storage) p.storage = {};
+                p.storage.shuoye_thsmz_turns = n;
+            }, player, left);
+            if (left <= 0) player.removeSkill("shuoye_thsmz_punish");
+            await player.loseHp(1);
+            if (!player.isAlive()) return;
+            const red = player.getCards("h", function (card) {
+                return get.color(card, player) === "red";
+            });
+            if (!red.length) return;
+            if (!player.canAddJudge({ name: "lebu" })) return;
+            const result = await player
+                .chooseCard("将一张红色手牌当作【乐不思蜀】对自己使用", "h", [1, 1], true, function (card) {
+                    return get.color(card, get.player()) === "red";
+                })
+                .forResult();
+            if (result.bool && result.cards && result.cards.length) {
+                await player.useCard({ name: "lebu", isCard: true }, result.cards, player);
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_thsmz_punish
+//#noname-kit-begin skill:shuoye_shengyukongxin
+    // 【圣光莫妮卡】王·圣语空心（每轮开始时，强制）
+    // 先取消上一轮的明置 → 声明一种牌的类别 → 全体角色手牌中该类别全部明置（本轮内获得的也明置，见 shuoye_sykx_keep）。
+    // 状态：_status.shuoyeSykxType / _status.shuoyeSykxRound（broadcastAll 写三端）
+    shuoye_shengyukongxin: {
+        // 多字技能名：不写 nobracket 会被截成【王·】
+        nobracket: true,
+        forced: true,
+        trigger: {
+            global: "roundStart",
+        },
+        group: ["shuoye_sykx_keep"],
+        async content(event, trigger, player) {
+            // ① 取消上一轮的明置（只动本技能加的 gaintag）
+            for (const current of game.players.slice(0)) {
+                if (!current.isAlive() || typeof current.getShownCards != "function") continue;
+                const cards = current.getCards("h", function (card) {
+                    return !!(card.hasGaintag && card.hasGaintag("visible_shuoye_shengyukongxin"));
+                });
+                if (cards.length) await current.hideShownCards({ cards: cards, gaintag: ["visible_shuoye_shengyukongxin"] });
+            }
+            // ② 声明一种牌的类型
+            const names = ["基本牌", "锦囊牌", "装备牌"];
+            const types = ["basic", "trick", "equip"];
+            const result = await player
+                .chooseControl(names)
+                .set("prompt", get.prompt("shuoye_shengyukongxin"))
+                .set("prompt2", "请声明一种牌的类型：本轮所有角色出牌阶段限一次，可重复至多体力上限次失去1点体力，然后无明置牌则摸两张牌、有明置牌则重铸任意张手牌。")
+                .set("ai", function () {
+                    const me = get.player();
+                    const list = ["basic", "trick", "equip"];
+                    let index = 0, best = -1;
+                    for (let i = 0; i < list.length; i++) {
+                        const num = me.countCards("h", function (card) {
+                            return get.type2(card, false) == list[i];
+                        });
+                        if (num > best) {
+                            best = num;
+                            index = i;
+                        }
+                    }
+                    return index;
+                })
+                .forResult();
+            let index = -1;
+            if (typeof result.control == "string") index = names.indexOf(result.control);
+            if (index < 0) index = Number(result.index);
+            if (!(index >= 0 && index <= 2)) index = 0;
+            const type = types[index];
+            game.broadcastAll(function (t, r) {
+                _status.shuoyeSykxType = t;
+                _status.shuoyeSykxRound = r;
+            }, type, game.roundNumber);
+            game.log(player, "声明了：", "#y" + names[index]);
+            // ③ 全体角色明置该类型的牌
+            for (const current of game.players.slice(0)) {
+                if (!current.isAlive()) continue;
+                const cards = current.getCards("h", function (card) {
+                    return get.type2(card, false) === _status.shuoyeSykxType;
+                });
+                if (cards.length) await current.addShownCards({ cards: cards, gaintag: ["visible_shuoye_shengyukongxin"] });
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_shengyukongxin
+//#noname-kit-begin skill:shuoye_sykx_keep
+    // 王·圣语空心：本轮内新获得的该类型牌也立刻明置（摸牌/获得/重铸摸牌都算）
+    shuoye_sykx_keep: {
+        nobracket: true,
+        charlotte: true,
+        forced: true,
+        popup: false,
+        trigger: {
+            global: "gainAfter",
+        },
+        filter(event, player) {
+            if (!_status.shuoyeSykxType) return false;
+            if (Number(_status.shuoyeSykxRound) !== game.roundNumber) return false;
+            const target = event.player;
+            if (!target || !target.isAlive()) return false;
+            if (!target.countCards("h")) return false;
+            const gained = typeof event.getg == "function" ? event.getg(target) : [];
+            return !!(gained && gained.length);
+        },
+        async content(event, trigger, player) {
+            const target = trigger.player;
+            if (!target || !target.isAlive()) return;
+            let gained = [];
+            try {
+                gained = trigger.getg(target) || [];
+            } catch (e) {
+                gained = [];
+            }
+            const hs = target.getCards("h");
+            const cards = gained.filter(function (card) {
+                return hs.includes(card) && !get.is.shownCard(card) && get.type2(card, false) === _status.shuoyeSykxType;
+            });
+            if (cards.length) await target.addShownCards({ cards: cards, gaintag: ["visible_shuoye_shengyukongxin"] });
+        },
+    },
+//#noname-kit-end skill:shuoye_sykx_keep
+//#noname-kit-begin skill:shuoye_sykx_use
+    // 王·圣语空心第二段：每名角色出牌阶段限一次（莫妮卡存活期间挂全局技，见模块末尾的 arenaReady 注册）
+    shuoye_sykx_use: {
+        nobracket: true,
+        charlotte: true,
+        enable: "phaseUse",
+        usable: 1,
+        filter(event, player) {
+            if (!player.isAlive()) return false;
+            return game.hasPlayer(function (current) {
+                return current.isAlive() && current.hasSkill("shuoye_shengyukongxin");
+            });
+        },
+        async content(event, trigger, player) {
+            const max = Math.max(0, player.maxHp);
+            let times = 0;
+            while (times < max && player.isAlive()) {
+                const hasShown = player.countCards("h", function (card) {
+                    return get.is.shownCard(card);
+                }) > 0;
+                const result = await player
+                    .chooseBool(
+                        "王·圣语空心（第" + (times + 1) + "/" + max + "次）：是否失去1点体力？" +
+                            (hasShown ? "此后你可重铸任意张手牌。" : "此后你摸两张牌。")
+                    )
+                    .set("shuoye_sykx_shown", hasShown)
+                    .set("ai", function () {
+                        const me = get.player();
+                        if (me.hp <= 1) return false;
+                        return !!get.event().shuoye_sykx_shown;
+                    })
+                    .forResult();
+                if (!result.bool) break;
+                times++;
+                await player.loseHp(1);
+                if (!player.isAlive()) break;
+                const shown = player.getCards("h", function (card) {
+                    return get.is.shownCard(card);
+                });
+                if (!shown.length) {
+                    await player.draw(2);
+                    continue;
+                }
+                const pool = player.getCards("h");
+                if (!pool.length) continue;
+                const result2 = await player
+                    .chooseCard("王·圣语空心：重铸任意张手牌（点取消则跳过）", "h", [1, Infinity], false, function (card) {
+                        const list = _status.event.cards;
+                        return Array.isArray(list) && list.includes(card);
+                    })
+                    .set("cards", pool)
+                    .set("ai", function (card) {
+                        return 7 - get.value(card);
+                    })
+                    .forResult();
+                if (result2.bool && result2.cards && result2.cards.length) await player.recast(result2.cards);
+            }
+        },
+        ai: {
+            order: 4,
+            result: {
+                player(player) {
+                    return player.hp > 2 ? 1.5 : 0;
+                },
+            },
+        },
+    },
+//#noname-kit-end skill:shuoye_sykx_use
+//#noname-kit-begin skill:shuoye_sykx_clear
+    // 王·圣语空心的收尾：莫妮卡不在场（阵亡/失去技能）后，下一轮开始时取消残留的明置
+    // 否则她死后被明置的牌会永久露牌。全局技，见模块末尾的 arenaReady 注册。
+    shuoye_sykx_clear: {
+        nobracket: true,
+        charlotte: true,
+        forced: true,
+        popup: false,
+        trigger: {
+            global: "roundStart",
+        },
+        filter(event, player) {
+            if (!_status.shuoyeSykxType) return false;
+            return !game.hasPlayer(function (current) {
+                return current.isAlive() && current.hasSkill("shuoye_shengyukongxin");
+            });
+        },
+        async content(event, trigger, player) {
+            for (const current of game.players.slice(0)) {
+                if (!current.isAlive() || typeof current.getShownCards != "function") continue;
+                const cards = current.getCards("h", function (card) {
+                    return !!(card.hasGaintag && card.hasGaintag("visible_shuoye_shengyukongxin"));
+                });
+                if (cards.length) await current.hideShownCards({ cards: cards, gaintag: ["visible_shuoye_shengyukongxin"] });
+            }
+            game.broadcastAll(function () {
+                _status.shuoyeSykxType = null;
+                _status.shuoyeSykxRound = 0;
+            });
+        },
+    },
+//#noname-kit-end skill:shuoye_sykx_clear
+//#noname-kit-begin skill:shuoye_zaijian_taohuayuan
+    // 【圣光莫妮卡】王·再见桃花源（每轮限一次）
+    // 一名角色进入濒死时，可令其本轮免疫死亡且体力不大于0时技能失效；下一轮开始时若体力不大于0，其死亡。
+    shuoye_zaijian_taohuayuan: {
+        // 多字技能名：不写 nobracket 会被截成【王·】
+        nobracket: true,
+        round: 1,
+        forced: false,
+        trigger: {
+            global: "dying",
+        },
+        filter(event, player) {
+            const target = event.player;
+            return !!(target && target.isAlive() && target.hp <= 0);
+        },
+        async cost(event, trigger, player) {
+            const target = trigger.player;
+            const result = await player
+                .chooseBool(
+                    get.prompt("shuoye_zaijian_taohuayuan", target),
+                    "是否令" + get.translation(target) + "本轮免疫死亡（体力值不大于0时其技能失效）？下一轮开始时若其体力值不大于0，其死亡。"
+                )
+                .set("ai", function () {
+                    const player2 = get.player();
+                    const target2 = get.event().getTrigger().player;
+                    if (!target2 || get.attitude(player2, target2) <= 0) return false;
+                    return true;
+                })
+                .forResult();
+            if (result.bool) event.result = { bool: true, cost_data: { target: trigger.player } };
+        },
+        async content(event, trigger, player) {
+            const target = event.cost_data ? event.cost_data.target : null;
+            if (!target || !target.isAlive()) return;
+            // 本次濒死直接结束：不进入求桃、不死亡（不受本轮免疫的死亡在这里被挡下）
+            trigger.set("nodying", true);
+            game.broadcastAll(function (p, r) {
+                p.nodying = true;
+                if (!p.storage) p.storage = {};
+                p.storage.shuoye_taohua_round = r;
+            }, target, game.roundNumber);
+            target.addSkill("shuoye_taohua_state");
+            // 「技能失效」的封印条目：引擎的 addSkillBlocker 不广播，官方【封印】因此在客机不生效，
+            // 这里改成 broadcastAll 写三端 storage，保证主机/客机的 filterSkills 结果一致
+            game.broadcastAll(function (p) {
+                if (!p.storage) p.storage = {};
+                if (!Array.isArray(p.storage.skill_blocker)) p.storage.skill_blocker = [];
+                if (!p.storage.skill_blocker.includes("shuoye_taohua_state")) p.storage.skill_blocker.push("shuoye_taohua_state");
+            }, target);
+        },
+    },
+//#noname-kit-end skill:shuoye_zaijian_taohuayuan
+//#noname-kit-begin skill:shuoye_taohua_state
+    // 王·再见桃花源的免疫状态（顶层技，带 skillBlocker）：
+    // 体力不大于0时其技能失效；下一轮开始时体力不大于0则死亡。
+    shuoye_taohua_state: {
+        nobracket: true,
+        charlotte: true,
+        mark: true,
+        marktext: "源",
+        intro: {
+            content: "本轮免疫死亡；体力值不大于0时你的技能失效。下一轮开始时若体力值不大于0，你死亡。",
+        },
+        // 不进 init（init 只在主机上跑）：封印条目由【王·再见桃花源】用 broadcastAll 写三端，
+        // 移除时这里再 broadcastAll 摘掉 + 解除“免疫死亡”标记
+        onremove(player, skill) {
+            game.broadcastAll(function (p, s) {
+                if (p.storage && Array.isArray(p.storage.skill_blocker)) {
+                    p.storage.skill_blocker = p.storage.skill_blocker.filter(function (v) {
+                        return v != s;
+                    });
+                    if (!p.storage.skill_blocker.length) delete p.storage.skill_blocker;
+                }
+                p.nodying = false;
+                if (p.storage) p.storage.shuoye_taohua_round = 0;
+            }, player, skill);
+            player.removeSkillBlocker(skill);
+        },
+        // 联机：由 get.is.blocked 直接调用，只读全局与玩家状态
+        skillBlocker(skill, player) {
+            if (player.hp > 0) return false;
+            const info = lib.skill[skill];
+            return !(info && info.charlotte);
+        },
+        trigger: {
+            global: "roundStart",
+        },
+        forced: true,
+        popup: false,
+        filter(event, player) {
+            return game.roundNumber > (Number(player.storage && player.storage.shuoye_taohua_round) || 0);
+        },
+        async content(event, trigger, player) {
+            const hp = player.hp;
+            player.removeSkill("shuoye_taohua_state");
+            if (!player.isAlive()) return;
+            if (hp <= 0) await player.die();
+        },
+    },
+//#noname-kit-end skill:shuoye_taohua_state
 };
 
 // ===== 【神郭嘉】公共小工具 / 局内表现（蓝色前缀 / 动态立绘） =====
@@ -38447,6 +39053,78 @@ try {
                 if (lib.skill.global.includes(skill)) continue;
                 game.addGlobalSkill(skill);
             }
+        });
+    }
+} catch (e) {}
+
+// ===== 三新作（赛尔号）：名字前缀配色 + 王·圣语空心挂全局技 =====
+// 1. 名字前缀：仿神郭嘉的 lib.namePrefix.set + getSpan，只对本人生效；
+//    其它角色即使也有同名前缀，也会回到引擎原来的颜色风格。
+// 2. getSpan 只在本机渲染名字时调用（不广播、不下发客机），所以可以引模块闭包。
+try {
+    if (lib.namePrefix && typeof lib.namePrefix.set === "function") {
+        const shuoyeSaiPrefixList = [
+            {
+                key: "战",
+                names: ["shuoye_zhanyingkaluosi"],
+                style: "color:#ff2b2b;-webkit-text-stroke:0.5px #E8C25A;text-shadow:0 0 2px rgba(232,194,90,.5);font-weight:700;",
+            },
+            {
+                key: "光",
+                names: ["shuoye_guangyingkaluosi"],
+                style: "color:#3FAF5F;-webkit-text-stroke:0.5px #FFD75E;text-shadow:0 0 2px rgba(255,215,94,.5);font-weight:700;",
+            },
+            {
+                key: "圣光",
+                names: ["shuoye_shengguangmonika"],
+                style: "color:#3FAF5F;-webkit-text-stroke:0.5px #FFD75E;text-shadow:0 0 2px rgba(255,215,94,.5);font-weight:700;",
+            },
+        ];
+        for (const item of shuoyeSaiPrefixList) {
+            const old = lib.namePrefix.get(item.key) || null;
+            if (old && old._shuoyeSai) continue;
+            lib.namePrefix.set(item.key, {
+                _shuoyeSai: true,
+                getSpan(text, name) {
+                    if (item.names.includes(name) && lib.config.buttoncharacter_prefix != "simple") {
+                        try {
+                            const span = document.createElement("span");
+                            span.setAttribute("style", item.style);
+                            span.innerHTML = text;
+                            return span.outerHTML;
+                        } catch (e) {}
+                    }
+                    if (old && typeof old.getSpan === "function") return old.getSpan(text, name);
+                    const span = document.createElement("span");
+                    if (old) {
+                        if (old.color) span.style.color = old.color;
+                        if (old.nature) span.dataset.nature = old.nature;
+                        if (old.showName) text = old.showName;
+                    } else {
+                        // 引擎对未登记前缀的默认颜色
+                        span.style.color = "#ffffff";
+                    }
+                    span.innerHTML = text;
+                    return span.outerHTML;
+                },
+            });
+        }
+    }
+} catch (e) {}
+
+// 王·圣语空心第二段“每名角色出牌阶段限一次”要所有角色都能用：
+// 挂成全局技，由技能自己的 filter 判定“莫妮卡是否还在场”。
+try {
+    if (lib.arenaReady) {
+        lib.arenaReady.push(function () {
+            try {
+                if (!lib.skill || !lib.skill.shuoye_sykx_use || !lib.skill.global) return;
+                for (const skill of ["shuoye_sykx_use", "shuoye_sykx_clear"]) {
+                    if (!lib.skill[skill]) continue;
+                    if (lib.skill.global.includes(skill)) continue;
+                    game.addGlobalSkill(skill);
+                }
+            } catch (e) {}
         });
     }
 } catch (e) {}

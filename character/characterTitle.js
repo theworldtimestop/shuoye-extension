@@ -58,5 +58,11 @@ const characterTitles = {
 	shuoye_tianxundao: "魂帝",
 	// 【幻·天将士】忧愁的希望
 	shuoye_huan_tianjiangshi: "忧愁的希望",
+	// 【战英卡洛斯】战之狂热
+	shuoye_zhanyingkaluosi: "战之狂热",
+	// 【光英卡洛斯】光之惩戒
+	shuoye_guangyingkaluosi: "光之惩戒",
+	// 【圣光莫妮卡】自然之灵
+	shuoye_shengguangmonika: "自然之灵",
 };
 export default characterTitles;
