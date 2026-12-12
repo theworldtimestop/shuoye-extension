@@ -7600,23 +7600,35 @@ const skills = {
             if (result.bool) {
                 event.list = ["lebu", "bingliang", "shandian"];
                 event.target = result.targets[0];
-                event.list2 = event.list.randomGet(1);
+                event.list2 = event.list.randomGet();
                 game.log(player, "令", event.target, "进行【", get.translation(event.list2), "】的判定");
-                event.target.judge(true);
+                event.target.judge();
             }
             else {
                 event.finish();
             }
             "step 2"
-            if (result.suit != "heart" && event.target) {
-                if (event.list2 == "lebu") event.target.skip("phaseUse");
-                if (event.list2 == "bingliang") event.target.skip("phaseDraw");
-                if (event.list2 == "shandian") event.target.damage(3, "thunder", "nosource");
+            // 判定是否“生效”要按各自牌的规则（引擎 card/standard.js 乐不思蜀、闪电；card/extra.js 兵粮寸断）：
+            //   乐不思蜀：判定牌不为红桃 → 生效（跳过出牌阶段）
+            //   兵粮寸断：判定牌不为梅花 → 生效（跳过摸牌阶段）
+            //   闪电：判定牌为黑桃2~9 → 生效（受到3点雷伤）
+            // 旧代码统一用“不为红桃”，导致兵粮寸断/闪电的判定结果判错。
+            if (!event.target || !event.target.isAlive()) return;
+            var shuoyeMengyaSuccess = false;
+            if (event.list2 == "lebu") shuoyeMengyaSuccess = result.suit != "heart";
+            else if (event.list2 == "bingliang") shuoyeMengyaSuccess = result.suit != "club";
+            else if (event.list2 == "shandian") shuoyeMengyaSuccess = result.suit == "spade" && result.number >= 2 && result.number <= 9;
+            if (!shuoyeMengyaSuccess) return;
+            if (event.list2 == "lebu") event.target.skip("phaseUse");
+            if (event.list2 == "bingliang") event.target.skip("phaseDraw");
+            if (event.list2 == "shandian") event.target.damage(3, "thunder", "nosource");
+            // 【闪电】可能直接把目标打死：死了就不再动体力上限和护甲
+            if (event.target.isAlive()) {
                 event.target.loseMaxHp(event.target.maxHp - event.target.hp);
                 event.target.changeHujia(-event.target.hujia);
-                player.removeSkill("shuoye_mengya");
-                player.addSkill("shuoye_fenzheng");
             }
+            player.removeSkill("shuoye_mengya");
+            player.addSkill("shuoye_fenzheng");
         },
     },
 //#noname-kit-end skill:shuoye_mengya

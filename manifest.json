@@ -1,6 +1,6 @@
 {
   "version": "0.1.64",
-  "update": "修复bug",
+  "update": "修复bug，新增英卡洛斯，圣光莫妮卡",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -419,7 +419,7 @@
     "character/intro.js": "ed14cfe281ea4571b8fc36047717fc3f7dde1018",
     "character/izayoi.js": "621b062ec26497b2e926280d89c814a3cba3b4cb",
     "character/pinyin.js": "f3d9d1965ce4ea5d0340f211d34bd0b4c20b1688",
-    "character/skill.js": "282123343fe887c40406b6a426212e67c65790a1",
+    "character/skill.js": "ff74b97e7625ed5474ba6079f7a848b528ee0dd9",
     "character/skill.js.bak-nilu-anim": "0ca573b31e2359403c692043b2a9d7cf996476cb",
     "character/skill.js.bak-nilu-anim2": "67cabbd602699bc5dd1f19dc9f2c4e5f9313343d",
     "character/skillPatch.js": "f6b50867d3c162a8f824ef1f4b2fbed067574be2",
