@@ -772,6 +772,15 @@ export async function precontent() {
         }
         let video = document.createElement("video");
         video.setAttribute("autoplay", "autoplay");
+        // 内联播放 + 透明 poster：Safari / 微信 X5 在视频还没解出第一帧时会把 <video>
+        // 画成「播放键」占位图标，给了 poster 才不画（同【乙骨忧太】的 primeVideo）。
+        video.setAttribute("playsinline", "");
+        video.setAttribute("webkit-playsinline", "");
+        video.setAttribute("x5-playsinline", "");
+        video.setAttribute("x5-video-player-type", "h5-page");
+        video.setAttribute("disablepictureinpicture", "");
+        video.setAttribute("poster", "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7");
+        video.controls = false;
         if (mute) {
             video.muted = true;
             video.volume = 0;
@@ -787,10 +796,19 @@ export async function precontent() {
         video.style.zIndex = 6;
         video.style.backgroundSize = "cover";
         video.style.objectFit = 'fill';
+        // 先透明，真的出画面（readyState>=3 / canplay / playing）之后再显示，避免闪一帧占位图标
+        video.style.opacity = "0";
+        video.style.transition = "opacity .16s linear";
         let closed = false;
+        let revealed = false;
+        let revealTimer = null;
         const closeVideo = () => {
             if (closed) return;
             closed = true;
+            if (revealTimer) {
+                clearTimeout(revealTimer);
+                revealTimer = null;
+            }
             if (video.parentNode) video.parentNode.removeChild(video);
             if (gameOn) game.resume();
             // 动画结束后恢复原本的背景音乐
@@ -800,6 +818,30 @@ export async function precontent() {
                 } catch (e) {}
             }
         };
+        const revealVideo = () => {
+            if (revealed || closed) return;
+            revealed = true;
+            if (revealTimer) {
+                clearTimeout(revealTimer);
+                revealTimer = null;
+            }
+            try {
+                video.style.opacity = "1";
+            } catch (e) {}
+        };
+        try {
+            if (video.readyState >= 3) {
+                revealVideo();
+            } else {
+                video.addEventListener("canplay", revealVideo, { once: true });
+                video.addEventListener("loadeddata", revealVideo, { once: true });
+                video.addEventListener("playing", revealVideo, { once: true });
+            }
+        } catch (e) {}
+        // 兜底：2.5 秒还没出首帧就撤掉，不留一个看不见却挡着的 <video>
+        revealTimer = setTimeout(() => {
+            if (!revealed) closeVideo();
+        }, 2500);
         let time1 = null;
         if (time) {
             time1 = setTimeout(closeVideo, time + 300);

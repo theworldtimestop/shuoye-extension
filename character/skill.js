@@ -9964,8 +9964,11 @@ shuoye_diedai: {
         mod: {
             canBeReplaced(card, player) {
                 if (!card) return;
-                if (typeof card.hasGaintag == "function" && card.hasGaintag("shuoye_geming")) return false;
-                if (Array.isArray(card.cards) && card.cards.some(cardx => typeof cardx.hasGaintag == "function" && cardx.hasGaintag("shuoye_geming"))) return false;
+                // 装备区里是虚拟牌，gaintag 不一定读得到；统一走 lib.shuoyeGeming.isTagged（tag / storage / cardSymbol 三重判定）
+                const tagged = lib.shuoyeGeming && typeof lib.shuoyeGeming.isTagged == "function"
+                    ? lib.shuoyeGeming.isTagged(card)
+                    : typeof card.hasGaintag == "function" && card.hasGaintag("shuoye_geming");
+                if (tagged) return false;
                 return;
             },
         },
@@ -9996,12 +9999,26 @@ shuoye_diedai: {
             if (bool) {
                 await target.give(cards, player);
                 player.addGaintag(cards, 'shuoye_geming');
+                // 双保险：实体牌上再留一份标记（虚拟牌会拷 storage），
+                // 万一装备区里的虚拟牌读不到 gaintag，也能靠它认出“这张装备是【革命】拿到的”
+                for (const cardx of cards) {
+                    if (!cardx) continue;
+                    cardx.storage = cardx.storage || {};
+                    cardx.storage.shuoye_geming = true;
+                }
             } else {
                 target.addTempSkill('fengyin');
                 target.damage('fire');
             }
         },
-        group: "shuoye_geming_use",
+        // 注意：引擎的 expandSkills 默认 subSkill=false，finishSkill 也只把子技登记进 lib.skill，
+        // 不会自动挂进父技能的 group；而 lib.filter.filterTrigger 要求技能在展开列表里。
+        // 所以子技必须在这里显式列出：只写 use 时，equip（开额外栏）与 reconcile（收栏）
+        // 的 trigger 永远不会触发 —— 表现就是「革命装备牌照样把原装备顶掉」。
+        // reconcile（按装备区反算栏位）不挂：它会在使用途中把刚开的格子收回去。
+        // 真正的权威逻辑在 main/content.js 对引擎 replaceEquip 的补丁里：用【革命】装备牌时
+        // 先取消本次顶牌，栏位满了就开一格；equip 子技只是同一逻辑的技能侧兜底。
+        group: ["shuoye_geming_use", "shuoye_geming_equip", "shuoye_geming_shrink"],
         subSkill: {
             use: {
                 enable: ["chooseToUse", "chooseToRespond"],
@@ -10094,8 +10111,12 @@ shuoye_diedai: {
                 "_priority": 0,
             },
             equip: {
+                // 双时机：useCard（用牌那一瞬间，最早）+ equipBefore（装备事件开始前）。
+                // 只挂 equipBefore 不够稳：【革命】自己就是把牌“当做装备牌”用出去的，
+                // 一旦 equip 事件的来源/时序与预期不同，额外栏就来不及开，replaceEquip 会直接把原装备顶掉。
+                // 所以提前到 useCard，并用事件标记保证同一次使用只开一次栏。
                 trigger: {
-                    player: "equipBefore",
+                    player: ["useCard", "equipBefore"],
                 },
                 forced: true,
                 firstDo: true,
@@ -10103,15 +10124,31 @@ shuoye_diedai: {
                 popup: false,
                 charlotte: true,
                 filter(event, player) {
-                    if (!event.card || get.type2(event.card, false) != "equip") return false;
-                    if (!get.subtype(event.card, false)) return false;
                     const cards = event.cards || [];
                     if (!cards.length) return false;
-                    return cards.every(card => typeof card.hasGaintag == "function" && card.hasGaintag("shuoye_geming"));
+                    const isTagged = (card) => lib.shuoyeGeming && typeof lib.shuoyeGeming.isTagged == "function"
+                        ? lib.shuoyeGeming.isTagged(card)
+                        : card && typeof card.hasGaintag == "function" && card.hasGaintag("shuoye_geming");
+                    if (!cards.every(isTagged)) return false;
+                    // 虚拟牌可能解析不出类型/子类型，退回实体牌判断
+                    const base = get.subtype(event.card, false) ? event.card : cards[0];
+                    if (get.type2(base, false) != "equip") return false;
+                    if (!get.subtype(base, false)) return false;
+                    // 同一次使用只开一次栏：useCard 已经开过，equipBefore 不再重复
+                    if (event.name == "equip") {
+                        const use = event.getParent("useCard");
+                        if (use && use._shuoye_geming_expanded) return false;
+                    }
+                    return true;
                 },
                 async content(event, trigger, player) {
-                    const slot = get.subtype(trigger.card, false);
+                    const base = get.subtype(trigger.card, false) ? trigger.card : (trigger.cards || [])[0];
+                    const slot = get.subtype(base, false);
                     if (!slot) return;
+                    // 拿到【革命】时已经每种栏位 +1，这里只是兜底：
+                    // 只有该栏位确实满了才再开一格，避免无限扩张 / 与普通装备抢位
+                    if (player.countEmptySlot(slot) > 0) return;
+                    if (trigger.name == "useCard") trigger._shuoye_geming_expanded = true;
                     const key = get.is.mountCombined() && (slot == "equip3" || slot == "equip4") ? "equip3" : slot;
                     await player.expandEquip(slot);
                     const storage = Object.assign({}, player.getStorage("shuoye_geming_expanded", {}));
@@ -10120,6 +10157,27 @@ shuoye_diedai: {
                 },
                 sub: true,
                 "_priority": 0,
+            },
+            // 【革命】装备离场：多出来的装备栏回缩一格（只缩不扩）
+            shrink: {
+                trigger: {
+                    player: ["loseAfter"],
+                },
+                forced: true,
+                silent: true,
+                popup: false,
+                charlotte: true,
+                filter(event, player) {
+                    const storage = player.getStorage("shuoye_geming_expanded", {});
+                    if (!Object.keys(storage).some((key) => (storage[key] || 0) > 0)) return false;
+                    // 只在“装备区的牌离开”时回算，掉手牌之类直接跳过
+                    return event.loseEquip === true || (Array.isArray(event.es) && event.es.length > 0);
+                },
+                async content(event, trigger, player) {
+                    if (lib.shuoyeGeming && typeof lib.shuoyeGeming.shrinkAfterEquipLeave === "function") {
+                        lib.shuoyeGeming.shrinkAfterEquipLeave(player);
+                    }
+                },
             },
             reconcile: {
                 trigger: {
@@ -10133,6 +10191,9 @@ shuoye_diedai: {
                 charlotte: true,
                 filter(event, player) {
                     if (event.getParent("equip")) return false;
+                    // 革命装备牌从「使用」到「装备完成」之间不要回缩，
+                    // 否则会在 replaceEquip 之前把额外栏收掉，原装备又被顶掉。
+                    if (event.getParent("useCard")) return false;
                     const storage = player.getStorage("shuoye_geming_expanded", {});
                     if (Object.keys(storage).some(key => storage[key] > 0)) return true;
                     return player.getVCards("e").some(card => {
@@ -10150,6 +10211,19 @@ shuoye_diedai: {
                         if (!slot) continue;
                         const key = get.is.mountCombined() && (slot == "equip3" || slot == "equip4") ? "equip3" : slot;
                         desired[key] = (desired[key] || 0) + 1;
+                    }
+                    // 兜底：如果虚拟装备的标记解析不出来（VCard 的 card.cards 结构随版本变），
+                    // 上面数出来会是 0，直接回缩就会把刚扩出的栏位收回去、下一张装备又被顶。
+                    // 这里以“该栏位实际装了几张牌”给一个下限：栏位里有 n 张牌，就至少保留 n-1 个额外栏。
+                    const equipped = {};
+                    for (const vcard of player.getVCards("e")) {
+                        const slot = get.subtype(vcard, false);
+                        if (!slot) continue;
+                        const key = get.is.mountCombined() && (slot == "equip3" || slot == "equip4") ? "equip3" : slot;
+                        equipped[key] = (equipped[key] || 0) + 1;
+                    }
+                    for (const key in equipped) {
+                        desired[key] = Math.max(desired[key] || 0, equipped[key] - 1);
                     }
                     const storage = Object.assign({}, player.getStorage("shuoye_geming_expanded", {}));
                     let changed = false;
@@ -37703,6 +37777,8 @@ _shuoye_domain_yzs_guard: {
     // 离场/技能被移除时把残留的扣置牌送进弃牌堆，不留孤儿牌。
     shuoye_sp_leyuan_return: {
         charlotte: true,
+        // 隐藏技不进技能栏：原版（ui/create/index.js 的技能列表）与十周年UI 都只认 nopop
+        nopop: true,
         forced: true,
         silent: true,
         popup: false,
@@ -37773,6 +37849,8 @@ _shuoye_domain_yzs_guard: {
     // 补牌不带动画（animate:false）：否则每出一张牌都会插一段摸牌动画，手感上就是「卡」。
     shuoye_sp_qiyuan_floor: {
         charlotte: true,
+        // 隐藏技不进技能栏（同 shuoye_sp_leyuan_return）
+        nopop: true,
         forced: true,
         silent: true,
         popup: false,
