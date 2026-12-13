@@ -834,6 +834,22 @@ shuoye_weiyan: {
         trashBin: [],
     },
 //#noname-kit-end character:shuoye_shengguangmonika
+//#noname-kit-begin character:shuoye_sp_weiershi
+    // 【SP薇尔诗】赛尔号 · 称号「世界意志X」 · 女 · 神 · 体力 3/3 · 初始护甲 0 · 评级 SS
+    // 简介：星球意志的化身！
+    // 立绘：按【神郭嘉】同款做法，img 直接指向动画 webp（浏览器自己循环画帧，选将框/图鉴/局内都自动是动的）。
+    // 素材 image/shuoye_sp_weiershi.webp 尚未提供，放入后立即生效；缺失时走引擎默认图，不影响任何结算。
+    shuoye_sp_weiershi: {
+        sex: "female",
+        hp: 3,
+        maxHp: 3,
+        hujia: 0,
+        group: "shen",
+        skills: ["shuoye_sp_leyuan", "shuoye_sp_qiyuan"],
+        img: "extension/朔夜/image/shuoye_sp_weiershi.webp",
+        trashBin: [],
+    },
+//#noname-kit-end character:shuoye_sp_weiershi
 };
 for (let i in characters) {
     characters[i].img = characters[i].img || `extension/朔夜/image/character/${i}.jpg`;

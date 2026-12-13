@@ -9722,7 +9722,7 @@ shuoye_weituan: {
 //#noname-kit-end skill:shuoye_nupao
 
 //#noname-kit-begin skill:shuoye_diedai
-    shuoye_diedai: {
+shuoye_diedai: {
         derivation: "shuoye_geming",
         trigger: {
             global: "damageEnd",
@@ -9762,6 +9762,137 @@ shuoye_weituan: {
             }, player);
         },
         group: ["shuoye_diedai_init", "shuoye_diedai_achieve", "shuoye_diedai_fail"],
+        // 使命成功的全屏演出：沿用乙骨忧太 showVideo / playVideo 的做法——
+        // <video> 一律 opacity:0，canplay 之后才插进 DOM 并淡入，
+        // 避开 Safari / 微信 X5 在未解出首帧时给 <video> 画的播放键占位图标。
+        // 播完（或出错 / 超时）后 resolve，调用方 await 之后再换立绘、回体力。
+        playMissionVideo() {
+            const src = "extension/朔夜/video/shuoye_luxi_mission.mp4";
+            // 该函数会被 game.broadcast 序列化下发到局域网客机，函数体只能用参数与全局
+            const fx = function (src2) {
+                return new Promise(function (resolve) {
+                    let settled = false;
+                    const finish = function () {
+                        if (settled) return;
+                        settled = true;
+                        resolve();
+                    };
+                    try {
+                        if (typeof document === "undefined" || !document.body) {
+                            finish();
+                            return;
+                        }
+                        // 手机端 body 会被 scale 缩小，按文档尺寸铺满；全屏 / 缩放切换后重算
+                        const fit = function (video) {
+                            try {
+                                const zoom = (typeof game !== "undefined" && game.documentZoom) || 1;
+                                video.style.width = Math.max(1, (document.documentElement.clientWidth || window.innerWidth || 0) / zoom) + "px";
+                                video.style.height = Math.max(1, (document.documentElement.clientHeight || window.innerHeight || 0) / zoom) + "px";
+                            } catch (e) {}
+                        };
+                        const video = document.createElement("video");
+                        video.autoplay = true;
+                        video.loop = false;
+                        video.muted = false;
+                        video.volume = 1;
+                        video.playsInline = true;
+                        video.setAttribute("playsinline", "");
+                        video.setAttribute("webkit-playsinline", "");
+                        video.preload = "auto";
+                        video.style.cssText = "position:fixed;left:0;top:0;object-fit:cover;background:#000;z-index:2147483647;pointer-events:none;opacity:0;transition:opacity .16s linear;";
+                        fit(video);
+                        const resize = function () {
+                            fit(video);
+                        };
+                        try {
+                            if (Array.isArray(lib.onresize)) lib.onresize.push(resize);
+                        } catch (e) {}
+                        const dropResize = function () {
+                            try {
+                                if (Array.isArray(lib.onresize)) {
+                                    const idx = lib.onresize.indexOf(resize);
+                                    if (idx >= 0) lib.onresize.splice(idx, 1);
+                                }
+                            } catch (e) {}
+                        };
+                        // 演出期间暂停背景音乐，播完恢复（同乙骨忧太 showVideo 的默认行为）
+                        const bgm = typeof ui !== "undefined" ? ui.backgroundMusic : null;
+                        const bgmPlaying = !!(bgm && !bgm.paused);
+                        if (bgmPlaying) {
+                            try {
+                                bgm.pause();
+                            } catch (e) {}
+                        }
+                        let closed = false;
+                        const close = function () {
+                            if (closed) return;
+                            closed = true;
+                            dropResize();
+                            try {
+                                if (video.parentNode) video.parentNode.removeChild(video);
+                            } catch (e) {}
+                            if (bgmPlaying) {
+                                try {
+                                    Promise.resolve(bgm.play()).catch(function () {});
+                                } catch (e) {}
+                            }
+                            finish();
+                        };
+                        let started = false;
+                        const start = function () {
+                            if (started || closed) return;
+                            started = true;
+                            try {
+                                if (!video.parentNode) document.body.appendChild(video);
+                                fit(video);
+                                const p = video.play();
+                                if (p && typeof p.catch === "function") {
+                                    p.catch(function () {
+                                        // 有声自动播放被拦截时退回静音重播（同乙骨忧太 showVideo）
+                                        try {
+                                            video.muted = true;
+                                            const p2 = video.play();
+                                            if (p2 && typeof p2.catch === "function") p2.catch(close);
+                                        } catch (e) {
+                                            close();
+                                        }
+                                    });
+                                }
+                                video.style.opacity = "1";
+                            } catch (e) {
+                                close();
+                            }
+                        };
+                        video.addEventListener("canplay", start, { once: true });
+                        video.addEventListener("loadedmetadata", function () {
+                            setTimeout(close, Math.max(3000, (video.duration || 0) * 1000 + 1500));
+                        });
+                        video.addEventListener("ended", close);
+                        video.addEventListener("error", close);
+                        // 兜底：2.5 秒还没解出首帧就放弃（不留透明元素），最长 20 秒强制清理
+                        setTimeout(function () {
+                            if (!started) close();
+                        }, 2500);
+                        setTimeout(close, 20000);
+                        video.src = lib.assetURL + src2;
+                        try {
+                            video.load();
+                        } catch (e) {}
+                    } catch (e) {
+                        finish();
+                    }
+                });
+            };
+            try {
+                // 局域网客机：广播过去只播不阻塞；本机下面再跑一次并等待
+                game.broadcast(fx, src);
+            } catch (e) {}
+            try {
+                return fx(src);
+            } catch (e) {
+                return Promise.resolve();
+            }
+        },
         subSkill: {
             achieve: {
                 trigger: {
@@ -9776,6 +9907,12 @@ shuoye_weituan: {
                 async content(event, trigger, player) {
                     player.awakenSkill('shuoye_diedai');
                     game.log(player, '成功完成使命');
+                    // 使命成功演出：全屏视频，播完（或出错 / 超时）再换立绘、回体力、给技能
+                    try {
+                        await lib.skill.shuoye_diedai.playMissionVideo();
+                    } catch (e) {}
+                    // 成功后立绘（characterSubstitute 里的 shuoye_luxi_achieve）
+                    player.changeSkin({ characterName: "shuoye_luxi" }, "shuoye_luxi_achieve");
                     player.recover();
                     player.addSkills('shuoye_geming');
                 },
@@ -9832,8 +9969,8 @@ shuoye_weituan: {
                 return;
             },
         },
+        usable: 2,
         filter(event, player) {
-            if (player.getHistory('useSkill', evt => evt.skill == 'shuoye_geming').length >= player.getAllHistory('useSkill', evt => evt.skill == 'shuoye_diedai').length) return false;
             return event.target != player;
         },
         async cost(event, trigger, player) {
@@ -37488,6 +37625,188 @@ _shuoye_domain_yzs_guard: {
         },
     },
 //#noname-kit-end skill:shuoye_taohua_state
+//#noname-kit-begin skill:shuoye_sp_leyuan
+    // 【SP薇尔诗】乐园
+    // 任意一名受伤角色的摸牌阶段结束时，由该角色自己选择一项（效果自带，不向技能拥有者确认）：
+    // ①回复一点体力，然后把其所有手牌与装备区的牌扣置到其武将牌上，于其下回合开始时全部收回手牌；
+    // ②失去一点体力，然后把手牌数双向调整至其体力上限（不足摸牌补齐、超出自行弃置）。
+    // 扣置走 addToExpansion（武将牌上的 x 区），gaintag 与回收技同名（shuoye_sp_leyuan_return），
+    // 期间这些牌不能使用/打出/弃置/被获得，装备效果同时失效；死亡时引擎自带的 die 流程会把 hejsx 全部弃置。
+    shuoye_sp_leyuan: {
+        forced: true,
+        logTarget: "player",
+        trigger: {
+            global: "phaseDrawAfter",
+        },
+        filter(event, player) {
+            const target = event.player;
+            return !!(target && target.isAlive() && target.isDamaged());
+        },
+        async content(event, trigger, player) {
+            const target = trigger.player;
+            if (!target || !target.isAlive() || !target.isDamaged()) return;
+            const result = await target
+                .chooseControl(["选项一", "选项二"])
+                .set("choiceList", ["回复一点体力，然后扣置你的所有牌至你的下回合开始时", "失去一点体力，然后将你的手牌数调整至你的体力上限"])
+                .set("prompt", "乐园：请选择一项")
+                .set("ai", function () {
+                    const me = get.player();
+                    const hand = me.countCards("h");
+                    const miss = Math.max(0, me.maxHp - hand);
+                    // 命比牌重要
+                    if (me.hp <= 1) return "选项一";
+                    // 手牌已经到体力上限时，选项二只会掉血再弃牌
+                    if (hand >= me.maxHp) return "选项一";
+                    // 牌少、缺牌多：补牌几乎白赚
+                    if (me.countCards("he") <= 2 && miss >= 2) return "选项二";
+                    if (miss >= 3) return "选项二";
+                    return "选项一";
+                })
+                .forResult();
+            const choice = result && typeof result.control == "string" ? result.control : "选项一";
+            if (choice == "选项二") {
+                await target.loseHp();
+                if (!target.isAlive()) return;
+                const num = target.maxHp;
+                const hand = target.countCards("h");
+                if (hand < num) {
+                    await target.drawTo(num);
+                } else if (hand > num) {
+                    const numx = hand - num;
+                    const result2 = await target.chooseToDiscard("h", numx, true, "乐园：请弃置" + numx + "张手牌").forResult();
+                    if (!result2.bool) await target.discard(target.getCards("h").randomRemove(numx));
+                }
+            } else {
+                await target.recover();
+                const cards = target.getCards("he");
+                if (cards.length) {
+                    if (!target.hasSkill("shuoye_sp_leyuan_return")) target.addSkill("shuoye_sp_leyuan_return");
+                    await target.addToExpansion({
+                        cards: cards.slice(0),
+                        source: target,
+                        animate: "gain2",
+                        gaintag: ["shuoye_sp_leyuan_return"],
+                        log: false,
+                    });
+                    target.markSkill("shuoye_sp_leyuan_return");
+                    // 扣置＝对其他人隐藏牌面：复用包内的暗置辅助（只在各端本地加 infohidden，不改任何结算状态）
+                    if (lib.shuoyeMou && typeof lib.shuoyeMou.hide == "function") lib.shuoyeMou.hide(target, cards.slice(0));
+                    game.log(target, "将", cards.slice(0), "扣置于武将牌上");
+                }
+            }
+        },
+    },
+//#noname-kit-end skill:shuoye_sp_leyuan
+//#noname-kit-begin skill:shuoye_sp_leyuan_return
+    // 【乐园】的扣置状态与回收：技能挂在被扣置的角色身上，其下回合开始时把扣置牌全部收回手牌。
+    // 技能名同时充当扣置牌的 gaintag（getExpansions/countExpansions 按 gaintag 取牌）。
+    // 离场/技能被移除时把残留的扣置牌送进弃牌堆，不留孤儿牌。
+    shuoye_sp_leyuan_return: {
+        charlotte: true,
+        forced: true,
+        silent: true,
+        popup: false,
+        trigger: {
+            player: "phaseBegin",
+        },
+        filter(event, player) {
+            return player.countExpansions("shuoye_sp_leyuan_return") > 0;
+        },
+        async content(event, trigger, player) {
+            const cards = player.getExpansions("shuoye_sp_leyuan_return");
+            // 收回时把牌面恢复（清掉暗置时加的 infohidden）
+            if (cards.length && lib.shuoyeMou && typeof lib.shuoyeMou.show == "function") lib.shuoyeMou.show(cards);
+            if (cards.length) await player.gain(cards, "gain2");
+            player.unmarkSkill("shuoye_sp_leyuan_return");
+            player.removeSkill("shuoye_sp_leyuan_return");
+            if (cards.length) game.log(player, "收回了扣置的", cards);
+        },
+        intro: {
+            content: "expansion",
+            markcount: "expansion",
+        },
+        onremove(player) {
+            const cards = player.getExpansions("shuoye_sp_leyuan_return");
+            if (cards.length) player.loseToDiscardpile(cards);
+        },
+    },
+//#noname-kit-end skill:shuoye_sp_leyuan_return
+//#noname-kit-begin skill:shuoye_sp_qiyuan
+    // 【SP薇尔诗】祈愿（锁定技）
+    // ①手牌下限：你的手牌数不小于「场上其他受伤角色中手牌数最少者」的手牌数，低于就摸牌补足（见 shuoye_sp_qiyuan_floor）；
+    // ②每轮开始时，令一名角色（含自己）的体力上限+1。
+    shuoye_sp_qiyuan: {
+        forced: true,
+        popup: false,
+        trigger: {
+            global: "roundStart",
+        },
+        group: ["shuoye_sp_qiyuan_floor"],
+        async content(event, trigger, player) {
+            const result = await player
+                .chooseTarget(get.prompt("shuoye_sp_qiyuan"), "令一名角色的体力上限+1", true)
+                .set("ai", function (target) {
+                    const me = get.player();
+                    if (!target || !target.isAlive()) return 0;
+                    const att = get.attitude(me, target);
+                    if (att <= 0) return 0;
+                    let num = att + 2;
+                    if (target == me) num += 4;
+                    if (target.isDamaged()) num += 1;
+                    return num;
+                })
+                .forResult();
+            const target = result && result.bool && result.targets && result.targets[0] ? result.targets[0] : player;
+            if (!target || !target.isAlive()) return;
+            player.logSkill("shuoye_sp_qiyuan", target == player ? false : target);
+            await target.gainMaxHp();
+        },
+    },
+//#noname-kit-end skill:shuoye_sp_qiyuan
+//#noname-kit-begin skill:shuoye_sp_qiyuan_floor
+    // 【SP薇尔诗】祈愿·手牌下限（锁定，自动补足，不弹窗）
+    // 判定值 X = 场上「其他」受伤角色中手牌数最少者的手牌数（没有其他受伤角色时 X=0，即不补）。
+    // X 只可能在「别人手牌变多」或「原本手牌最少的受伤角色不再受伤/离场」时变大，所以只监听：
+    //   · 任何角色获得牌（gainAfter）、回复体力（recoverAfter，可能脱离受伤）、阵亡（dieAfter）
+    //   · 你自己失去牌（loseAfter / loseAsyncAfter）、以及你的回合开始时兜底（phaseBegin）
+    // 其他受伤角色「手牌变少 / 变得更伤 / 新增受伤者」只会让 X 下降，不需要补牌，因此不监听，避免高频触发拖慢对局。
+    // 补牌不带动画（animate:false）：否则每出一张牌都会插一段摸牌动画，手感上就是「卡」。
+    shuoye_sp_qiyuan_floor: {
+        charlotte: true,
+        forced: true,
+        silent: true,
+        popup: false,
+        trigger: {
+            global: ["gainAfter", "recoverAfter", "dieAfter"],
+            player: ["loseAfter", "loseAsyncAfter", "phaseBegin"],
+        },
+        filter(event, player) {
+            if (!player.isAlive() || _status.over) return false;
+            const players = game.players;
+            let num = -1;
+            for (let i = 0; i < players.length; i++) {
+                const current = players[i];
+                if (current == player || !current.isAlive() || !current.isDamaged()) continue;
+                const count = current.countCards("h");
+                if (num < 0 || count < num) num = count;
+            }
+            return num > 0 && player.countCards("h") < num;
+        },
+        async content(event, trigger, player) {
+            if (!player.isAlive()) return;
+            const players = game.players;
+            let num = -1;
+            for (let i = 0; i < players.length; i++) {
+                const current = players[i];
+                if (current == player || !current.isAlive() || !current.isDamaged()) continue;
+                const count = current.countCards("h");
+                if (num < 0 || count < num) num = count;
+            }
+            const need = num - player.countCards("h");
+            if (need > 0) await player.draw({ num: need, animate: false });
+        },
+    },
+//#noname-kit-end skill:shuoye_sp_qiyuan_floor
 };
 
 // ===== 【神郭嘉】公共小工具 / 局内表现（蓝色前缀 / 动态立绘） =====

@@ -98,6 +98,8 @@ const characterIntro = {
 	shuoye_zhanyingkaluosi: "战刀只需要一直150就好了，对面要思考的就很多了",
 	// 【光英卡洛斯】赛尔号
 	shuoye_guangyingkaluosi: "怕挡伤的，怕控的，怕断回合的，怕免伤的，怕挡暴的，叽里咕噜说什么呢？天河圣芒斩！",
+	// 【SP薇尔诗】赛尔号 · 星球意志的化身！
+	shuoye_sp_weiershi: "星球意志的化身！",
 	// 【圣光莫妮卡】赛尔号（简介留空，不写条目）
 };
 export default characterIntro;

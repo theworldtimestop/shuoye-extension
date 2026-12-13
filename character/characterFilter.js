@@ -80,6 +80,16 @@ const quModeAllow = [
 	"shuoye_guangyingkaluosi",
 	// 【圣光莫妮卡】赛尔号（阳间模式白名单；技能效果与描述都不改）
 	"shuoye_shengguangmonika",
+	// 【SP薇尔诗】赛尔号（阳间模式白名单；技能效果与描述都不改）
+	"shuoye_sp_weiershi",
+	// 【露西】/【冲田总司】/【圣谕邪魇】/【无为觉者】/【莱茵哈特】/【黄泉】
+	// 按需求一并加入阳间模式：本模式下技能效果与描述都不改
+	"shuoye_luxi",
+	"shuoye_chongtiansiling",
+	"shuoye_shengyuxieyan",
+	"shuoye_wuweijuezhe",
+	"shuoye_leinhaite",
+	"shuoye_huangquan",
 ];
 
 const characterFilters = {};

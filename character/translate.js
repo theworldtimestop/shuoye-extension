@@ -732,7 +732,7 @@ const translates = {
 //#noname-kit-end translate:shuoye_diedai
 //#noname-kit-begin translate:shuoye_geming
     "shuoye_geming": "革命",
-    "shuoye_geming_info": `每回合限X次(X等于你${get.poptip("shuoye_diedai")}层数)，你使用牌指定其他角色为目标时，你可令其中一名目标选择一项:1本回合内非锁定技失效，且受到一点火焰伤害。2:交给你一张牌。你以此法获得的牌可以当做任意同种类牌使用或打出。若为装备牌，则使用时不会占据装备栏。`,
+    "shuoye_geming_info": `每回合限两次，你使用牌指定其他角色为目标时，你可令其中一名目标选择一项:1本回合内非锁定技失效，且受到一点火焰伤害。2:交给你一张牌。你以此法获得的牌可以当做任意同种类牌使用或打出。若为装备牌，则使用时不会占据装备栏。`,
 //#noname-kit-end translate:shuoye_geming
 //#noname-kit-begin translate:shuoye_shouheng
     "shuoye_shouheng": "守恒",
@@ -1956,6 +1956,21 @@ shuoye_kuanggu: "狂骨",
 //#noname-kit-begin translate:shuoye_taohua_state
     shuoye_taohua_state: "王·再见桃花源",
 //#noname-kit-end translate:shuoye_taohua_state
+//#noname-kit-begin translate:shuoye_sp_weiershi
+    shuoye_sp_weiershi: "SP薇尔诗",
+//#noname-kit-end translate:shuoye_sp_weiershi
+//#noname-kit-begin translate:shuoye_sp_leyuan
+    shuoye_sp_leyuan: "乐园",
+    shuoye_sp_leyuan_info: "受伤角色的摸牌阶段结束时选择一项：①恢复一点体力，扣置所有牌至下回合开始时；②失去一点体力将手牌数调整至体力上限。",
+//#noname-kit-end translate:shuoye_sp_leyuan
+//#noname-kit-begin translate:shuoye_sp_leyuan_return
+    shuoye_sp_leyuan_return: "乐园",
+    shuoye_sp_leyuan_return_info: "被【乐园】扣置的牌会在你下回合开始时全部收回手牌。",
+//#noname-kit-end translate:shuoye_sp_leyuan_return
+//#noname-kit-begin translate:shuoye_sp_qiyuan
+    shuoye_sp_qiyuan: "祈愿",
+    shuoye_sp_qiyuan_info: "锁定技，你的手牌数不小于场上其他受伤角色中手牌数最少者。每轮开始时你令一名角色体力上限+1。",
+//#noname-kit-end translate:shuoye_sp_qiyuan
 };
 // 【虎杖悠仁】描述里的技能名超链接：用独立的词条 id（skill 类词条会被引擎自动加上〖〗，
 // 与原文的【】写法不一致），名字与解释直接复用技能自身的 translate，不重复维护文案。

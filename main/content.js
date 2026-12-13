@@ -167,6 +167,40 @@ export async function content(config, pack) {
     if (lib.arenaReady) {
         lib.arenaReady.push(patchWuxie);
     }
+    // 【虚解】把“能否救人”放宽到任何牌（机制保留：人控本来就点不出无目标牌）。
+    // 但 AI 会把【无懈可击】这类无目标牌当成救助牌选中，引擎随后按这张牌自己的效果结算，
+    // 而求桃链上没有“询问无懈可击”的父事件（lib.card.wuxie.content 取 event.getParent(2)._trigger），
+    // 会直接抛 Cannot read properties of undefined (reading 'name')。
+    // 这里只约束 AI：无目标牌不再算“可救人”；人控与非无目标牌完全沿用原逻辑。
+    const patchCardSavable = () => {
+        const origin = lib.filter && lib.filter.cardSavable;
+        if (typeof origin !== "function" || origin._shuoyeAiSavable) {
+            return;
+        }
+        const patched = function (card, player, target) {
+            const result = origin.apply(this, arguments);
+            if (!result) {
+                return result;
+            }
+            try {
+                // 人控（本机自己、联机远端玩家）保持原逻辑，只约束 AI 的选择
+                if (!player || typeof player.isMine != "function" || player.isMine() || player.isOnline()) {
+                    return result;
+                }
+                const info = get.info(card, false);
+                if (info && info.notarget) {
+                    return false;
+                }
+            } catch (e) {}
+            return result;
+        };
+        patched._shuoyeAiSavable = true;
+        lib.filter.cardSavable = patched;
+    };
+    patchCardSavable();
+    if (lib.arenaReady) {
+        lib.arenaReady.push(patchCardSavable);
+    }
     // 【尼禄】千幻的阵亡按钮只取 dieAudios 第一句，这里改成随机播两句之一
     const patchQhlyDie = () => {
         try {
@@ -582,7 +616,7 @@ export async function content(config, pack) {
     // 评级：SSS -> legend，SS -> epic，S -> rare，A -> junk
     const shuoyeRarity = {
         legend: ["shuoye_weijier", "shuoye_u_aoerjiamali", "shuoye_taikongyishitaer", "shuoye_shuoye", "shuoye_zhenshiqiaotelude", "shuoye_yiguyoutai", "shuoye_lixin", "shuoye_shengyuxieyan", "shuoye_nilu", "shuoye_cuige", "shuoye_chanliuzi", "shuoye_sunhanhua"],
-        epic: ["shuoye_ifwutiaowu", "shuoye_weiyan", "shuoye_chengjinji", "shuoye_miaoshitiannv", "shuoye_tianqixinghun", "shuoye_xituo", "shuoye_qiaolienide", "shuoye_chongtiansiling", "shuoye_luxi", "shuoye_wuweijuezhe", "shuoye_kongyuanxingzhe", "shuoye_wuxinchan", "shuoye_shenguojia", "shuoye_dilutianfeng", "shuoye_lx_guang", "shuoye_lx_an", "shuoye_richekuanjian", "shuoye_mankanshizhenzi", "shuoye_bojiaoyang", "shuoye_leidianyayi", "shuoye_nuolan", "shuoye_dihuangzhirong", "shuoye_mou_nutaocanglan", "shuoye_leiyi", "shuoye_huan_tianjiangshi"],
+        epic: ["shuoye_ifwutiaowu", "shuoye_weiyan", "shuoye_chengjinji", "shuoye_miaoshitiannv", "shuoye_tianqixinghun", "shuoye_xituo", "shuoye_qiaolienide", "shuoye_chongtiansiling", "shuoye_luxi", "shuoye_wuweijuezhe", "shuoye_kongyuanxingzhe", "shuoye_wuxinchan", "shuoye_shenguojia", "shuoye_dilutianfeng", "shuoye_lx_guang", "shuoye_lx_an", "shuoye_richekuanjian", "shuoye_mankanshizhenzi", "shuoye_bojiaoyang", "shuoye_leidianyayi", "shuoye_nuolan", "shuoye_dihuangzhirong", "shuoye_mou_nutaocanglan", "shuoye_leiyi", "shuoye_huan_tianjiangshi", "shuoye_sp_weiershi"],
         rare: [
             "shuoye_zuguoren", "shuoye_ailisi", "shuoye_feiniaomashi", "shuoye_fengchuanxiangzi",
             "shuoye_nutaocanglan", "shuoye_sp_nutaocanglan", "shuoye_wujishengwu", "shuoye_wutiaowu", "shuoye_xier",

@@ -64,5 +64,7 @@ const characterTitles = {
 	shuoye_guangyingkaluosi: "光之惩戒",
 	// 【圣光莫妮卡】自然之灵
 	shuoye_shengguangmonika: "自然之灵",
+	// 【SP薇尔诗】世界意志X
+	shuoye_sp_weiershi: "世界意志X",
 };
 export default characterTitles;
