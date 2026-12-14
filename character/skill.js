@@ -9988,6 +9988,225 @@ shuoye_diedai: {
         async content(event, trigger, player) {
             const target = event.targets[0];
             player.logSkill(event.name, target);
+            if (player.name1 === "shuoye_luxi" || player.name2 === "shuoye_luxi") {
+                var showQueenFx = function (targetId) {
+                    try {
+                        if (typeof document === "undefined" || !document.body || targetId == null) return;
+                        var allTargets = (game.players || []).concat(game.dead || []);
+                        var currentTarget = null;
+                        for (var targetIndex = 0; targetIndex < allTargets.length; targetIndex++) {
+                            if (allTargets[targetIndex] && allTargets[targetIndex].playerid == targetId) {
+                                currentTarget = allTargets[targetIndex];
+                                break;
+                            }
+                        }
+                        if (!currentTarget || !currentTarget.node) return;
+                        // 逐端按当前可见的武将头像定位；body 上的 fixed 特效使用视口坐标除以 body zoom。
+                        var rect = null;
+                        var avatar = currentTarget.node.avatar;
+                        try {
+                            if (avatar && typeof avatar.getBoundingClientRect === "function") rect = avatar.getBoundingClientRect();
+                        } catch (e) {}
+                        if (!rect || !(rect.width > 0) || !(rect.height > 0)) {
+                            try {
+                                avatar = currentTarget.node.avatar2;
+                                if (avatar && typeof avatar.getBoundingClientRect === "function") rect = avatar.getBoundingClientRect();
+                            } catch (e) {}
+                        }
+                        if (!rect || !(rect.width > 0) || !(rect.height > 0)) {
+                            try {
+                                if (typeof currentTarget.getBoundingClientRect === "function") rect = currentTarget.getBoundingClientRect();
+                            } catch (e) {}
+                        }
+                        if (!rect || !(rect.width > 0) || !(rect.height > 0)) return;
+                        var zoom = typeof game !== "undefined" && typeof game.documentZoom === "number" && isFinite(game.documentZoom) && game.documentZoom > 0 ? game.documentZoom : 1;
+                        var centerX = (rect.left + rect.width / 2) / zoom;
+                        // 落点取武将牌自上而下 2/3 处（距底部约 1/3），较牌面中心下移约 1/6 高度。
+                        var impactY = (rect.top + rect.height * 2 / 3) / zoom;
+                        var queenWidth = Math.max(56, Math.min(112, rect.width * 0.68 / zoom));
+                        var queenHeight = queenWidth * 1.8;
+                        var impactSize = Math.max(120, Math.min(270, rect.width * 1.55 / zoom));
+                        var shakeDistance = Math.max(16, Math.min(28, rect.width * 0.18 / zoom));
+                        var hitY = impactY - queenHeight / 2;
+                        var startY = hitY - 88 / zoom;
+                        var queen = document.createElement("div");
+                        var queenId = "shuoyeLuxiQueen" + Date.now() + Math.floor(Math.random() * 10000);
+                        queen.style.cssText = "position:fixed;left:" + centerX + "px;top:" + startY + "px;width:" + queenWidth + "px;height:" + queenHeight + "px;z-index:2147483647;pointer-events:none;transform:translate(-50%,-50%) scale(1.12);filter:drop-shadow(0 8px 8px rgba(0,0,0,.45));";
+                        queen.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 180" aria-hidden="true" style="display:block;width:100%;height:100%;overflow:visible">
+                            <defs>
+                                <linearGradient id="${queenId}Metal" x1="0" y1="0" x2="1" y2="0">
+                                    <stop offset="0" stop-color="#70420d"/><stop offset=".16" stop-color="#d99c27"/><stop offset=".36" stop-color="#fff0a0"/><stop offset=".55" stop-color="#d5981d"/><stop offset=".78" stop-color="#ffe58c"/><stop offset="1" stop-color="#70420d"/>
+                                </linearGradient>
+                                <linearGradient id="${queenId}Dark" x1="0" y1="0" x2="0" y2="1">
+                                    <stop offset="0" stop-color="#f5d875"/><stop offset=".52" stop-color="#b87916"/><stop offset="1" stop-color="#56330b"/>
+                                </linearGradient>
+                            </defs>
+                            <ellipse cx="50" cy="174" rx="37" ry="5" fill="#34220b" opacity=".55"/>
+                            <path d="M14 153 C15 148 29 145 50 145 C71 145 85 148 86 153 L83 165 C81 171 66 175 50 175 C34 175 19 171 17 165 Z" fill="url(#${queenId}Metal)" stroke="#70470e" stroke-width="2" stroke-linejoin="round"/>
+                            <path d="M14 162 C25 168 38 170 50 170 C62 170 75 168 86 162 L84 170 C80 176 65 179 50 179 C35 179 20 176 16 170 Z" fill="url(#${queenId}Dark)" stroke="#67420d" stroke-width="1.5" stroke-linejoin="round"/>
+                            <path d="M19 153 C28 149 39 148 50 148 C61 148 72 149 81 153" fill="none" stroke="#fff0a5" stroke-width="2" opacity=".72"/>
+                            <path d="M27 145 C31 139 35 135 36 127 C37 117 32 107 32 96 C32 82 37 69 39 57 L61 57 C63 69 68 82 68 96 C68 107 63 117 64 127 C65 135 69 139 73 145 C66 151 34 151 27 145 Z" fill="url(#${queenId}Metal)" stroke="#70470e" stroke-width="2" stroke-linejoin="round"/>
+                            <path d="M28 136 C35 132 42 131 50 131 C58 131 65 132 72 136 L77 143 C68 150 32 150 23 143 Z" fill="url(#${queenId}Dark)" stroke="#70470e" stroke-width="1.5" stroke-linejoin="round"/>
+                            <path d="M30 139 C39 143 61 143 70 139" fill="none" stroke="#fff0a5" stroke-width="1.5" opacity=".75"/>
+                            <ellipse cx="50" cy="97" rx="17" ry="4.5" fill="url(#${queenId}Dark)" stroke="#75490f" stroke-width="1.4"/>
+                            <path d="M39 61 C37 78 35 91 37 103 C39 114 40 121 38 128" fill="none" stroke="#fff2bd" stroke-width="2" opacity=".55"/>
+                            <path d="M61 61 C63 78 65 91 63 103 C61 114 60 121 62 128" fill="none" stroke="#68420e" stroke-width="2" opacity=".55"/>
+                            <path d="M35 55 C37 50 43 48 50 48 C57 48 63 50 65 55 L63 63 C58 67 42 67 37 63 Z" fill="url(#${queenId}Dark)" stroke="#71470e" stroke-width="1.7" stroke-linejoin="round"/>
+                            <path d="M24 43 L27 25 L38 33 L42 12 L50 27 L58 12 L62 33 L73 25 L76 43 C74 50 65 54 50 55 C35 54 26 50 24 43 Z" fill="url(#${queenId}Metal)" stroke="#70470e" stroke-width="2" stroke-linejoin="round"/>
+                            <path d="M26 42 C33 47 41 49 50 49 C59 49 67 47 74 42 L73 49 C67 55 58 57 50 57 C42 57 33 55 27 49 Z" fill="url(#${queenId}Dark)" stroke="#70470e" stroke-width="1.5" stroke-linejoin="round"/>
+                            <path d="M50 3 V13 M45 7 H55" fill="none" stroke="url(#${queenId}Metal)" stroke-width="3.5" stroke-linecap="round"/>
+                            <circle cx="50" cy="3" r="3" fill="#ffe58c" stroke="#70470e" stroke-width="1"/>
+                            <circle cx="27" cy="23" r="3" fill="#ffe58c" stroke="#70470e" stroke-width="1"/><circle cx="42" cy="10" r="3" fill="#fff0a0" stroke="#70470e" stroke-width="1"/><circle cx="58" cy="10" r="3" fill="#fff0a0" stroke="#70470e" stroke-width="1"/><circle cx="73" cy="23" r="3" fill="#ffe58c" stroke="#70470e" stroke-width="1"/>
+                            <path d="M29 29 L32 41 M39 35 L42 45 M71 29 L68 41 M61 35 L58 45" fill="none" stroke="#fff0a0" stroke-width="1.5" opacity=".6"/>
+                        </svg>`;
+                        document.body.appendChild(queen);
+                        var hitDone = false;
+                        var hit = function () {
+                            if (hitDone) return;
+                            hitDone = true;
+                            // 先在武将牌中央启动大范围冲击效果。
+                            try {
+                                var impact = document.createElement("div");
+                                impact.style.cssText = "position:fixed;left:" + centerX + "px;top:" + impactY + "px;width:" + impactSize + "px;height:" + impactSize + "px;z-index:2147483646;pointer-events:none;transform:translate(-50%,-50%);";
+                                document.body.appendChild(impact);
+                                setTimeout(function () {
+                                    try {
+                                        if (impact.parentNode) impact.parentNode.removeChild(impact);
+                                    } catch (e) {}
+                                }, 700);
+                                var flash = document.createElement("div");
+                                flash.style.cssText = "position:absolute;left:50%;top:50%;width:88%;height:88%;clip-path:polygon(50% 0%,60% 31%,86% 12%,70% 40%,100% 50%,71% 61%,88% 90%,59% 71%,50% 100%,41% 71%,12% 90%,29% 61%,0% 50%,30% 39%,14% 12%,40% 30%);background:radial-gradient(circle,#fffbe0 0%,#ffe082 26%,rgba(255,171,47,.88) 52%,rgba(255,120,0,0) 78%);filter:drop-shadow(0 0 14px rgba(255,218,94,.98));transform:translate(-50%,-50%) scale(.1);opacity:1;";
+                                impact.appendChild(flash);
+                                var ring = document.createElement("div");
+                                ring.style.cssText = "position:absolute;left:50%;top:50%;width:44%;height:44%;box-sizing:border-box;border:5px solid rgba(255,241,172,.98);border-radius:50%;box-shadow:0 0 20px rgba(255,208,75,.95),inset 0 0 10px rgba(255,239,166,.85);transform:translate(-50%,-50%) scale(.16);opacity:1;";
+                                impact.appendChild(ring);
+                                var ring2 = document.createElement("div");
+                                ring2.style.cssText = "position:absolute;left:50%;top:50%;width:48%;height:48%;box-sizing:border-box;border:3px solid rgba(255,180,61,.9);border-radius:50%;box-shadow:0 0 18px rgba(255,174,43,.85);transform:translate(-50%,-50%) scale(.1);opacity:.9;";
+                                impact.appendChild(ring2);
+                                var innerRadius = impactSize * 0.13;
+                                var outerRadius = impactSize * 0.56;
+                                for (var s = 0; s < 10; s++) {
+                                    var angle = s * 36;
+                                    var from = "translate(-50%,-50%) rotate(" + angle + "deg) translateY(-" + innerRadius + "px)";
+                                    var to = "translate(-50%,-50%) rotate(" + angle + "deg) translateY(-" + outerRadius + "px)";
+                                    var spark = document.createElement("div");
+                                    spark.style.cssText = "position:absolute;left:50%;top:50%;width:" + Math.max(4, impactSize * 0.03) + "px;height:" + Math.max(12, impactSize * 0.14) + "px;border-radius:999px;background:linear-gradient(180deg,#fff9d6,#f3bd35);box-shadow:0 0 10px rgba(255,220,112,.98);transform:" + from + ";opacity:1;";
+                                    impact.appendChild(spark);
+                                    if (typeof spark.animate === "function") {
+                                        spark.animate(
+                                            [{ transform: from, opacity: 1 }, { transform: to, opacity: 0 }],
+                                            { duration: 520, easing: "ease-out" }
+                                        );
+                                    }
+                                }
+                                if (typeof flash.animate === "function") {
+                                    flash.animate(
+                                        [
+                                            { transform: "translate(-50%,-50%) scale(.1)", opacity: 1 },
+                                            { transform: "translate(-50%,-50%) scale(1.48)", opacity: 0 },
+                                        ],
+                                        { duration: 420, easing: "ease-out" }
+                                    );
+                                }
+                                if (typeof ring.animate === "function") {
+                                    ring.animate(
+                                        [
+                                            { transform: "translate(-50%,-50%) scale(.16)", opacity: 1 },
+                                            { transform: "translate(-50%,-50%) scale(2.7)", opacity: 0 },
+                                        ],
+                                        { duration: 580, easing: "cubic-bezier(.1,.65,.3,1)" }
+                                    );
+                                }
+                                if (typeof ring2.animate === "function") {
+                                    ring2.animate(
+                                        [
+                                            { transform: "translate(-50%,-50%) scale(.1)", opacity: .9 },
+                                            { transform: "translate(-50%,-50%) scale(3.1)", opacity: 0 },
+                                        ],
+                                        { duration: 640, easing: "cubic-bezier(.1,.65,.3,1)" }
+                                    );
+                                }
+                            } catch (e) {}
+                            // 撞击特效已先启动，抖动动画在同一命中回调中立即开始。
+                            try {
+                                var avatars = [currentTarget.node.avatar, currentTarget.node.avatar2];
+                                    for (var i = 0; i < avatars.length; i++) {
+                                        var node = avatars[i];
+                                        if (!node || (i > 0 && node === avatars[0]) || typeof node.animate !== "function") continue;
+                                        node.animate(
+                                            [
+                                                { transform: "translateX(0px) rotate(0deg) scale(1)" },
+                                                { transform: "translateX(-" + shakeDistance + "px) rotate(-8deg) scale(1.06)" },
+                                                { transform: "translateX(" + shakeDistance + "px) rotate(8deg) scale(1.06)" },
+                                                { transform: "translateX(-" + shakeDistance * 0.82 + "px) rotate(-6deg) scale(1.04)" },
+                                                { transform: "translateX(" + shakeDistance * 0.65 + "px) rotate(5deg) scale(1.03)" },
+                                                { transform: "translateX(-" + shakeDistance * 0.4 + "px) rotate(-3deg) scale(1.01)" },
+                                                { transform: "translateX(0px) rotate(0deg) scale(1)" },
+                                            ],
+                                            { duration: 540, easing: "cubic-bezier(.36,.07,.19,.97)" }
+                                        );
+                                    }
+                            } catch (e) {}
+                            setTimeout(function () {
+                                try {
+                                    if (queen.parentNode) queen.parentNode.removeChild(queen);
+                                } catch (e) {}
+                            }, 120);
+                        };
+                        if (typeof queen.animate === "function") {
+                            var flight = queen.animate(
+                                [
+                                    { offset: 0, top: startY + "px", opacity: 0.18, transform: "translate(-50%,-50%) scale(1.12)" },
+                                    { offset: 0.94, top: (hitY - 2 / zoom) + "px", opacity: 1, transform: "translate(-50%,-50%) scale(1.04)" },
+                                    { offset: 1, top: hitY + "px", opacity: 1, transform: "translate(-50%,-50%) scale(1)" },
+                                ],
+                                { duration: 850, easing: "cubic-bezier(.42,0,.7,1)", fill: "forwards" }
+                            );
+                            flight.onfinish = hit;
+                        } else {
+                            queen.style.transition = "top 850ms cubic-bezier(.42,0,.7,1), opacity 850ms ease, transform 850ms ease";
+                            void queen.offsetWidth;
+                            queen.style.top = hitY + "px";
+                            queen.style.transform = "translate(-50%,-50%) scale(1)";
+                            setTimeout(hit, 880);
+                        }
+                        setTimeout(hit, 900);
+                        setTimeout(function () {
+                            try {
+                                if (queen.parentNode) queen.parentNode.removeChild(queen);
+                            } catch (e) {}
+                        }, 1300);
+                    } catch (e) {}
+                };
+                if (!game.online) {
+                    var sent = false;
+                    try {
+                        if (lib.node && Array.isArray(lib.node.clients) && lib.node.clients.length) {
+                            game.broadcast(showQueenFx, target.playerid);
+                            sent = true;
+                        }
+                    } catch (e) {}
+                    if (!sent) {
+                        try {
+                            var allPlayers = (game.players || []).concat(game.dead || []);
+                            for (var index = 0; index < allPlayers.length; index++) {
+                                var remote = allPlayers[index];
+                                if (!remote || !remote.ws || typeof remote.ws.send !== "function") continue;
+                                if (typeof remote.isMine == "function" && remote.isMine()) continue;
+                                try {
+                                    remote.ws.send(showQueenFx, target.playerid);
+                                } catch (e) {}
+                            }
+                        } catch (e) {}
+                    }
+                    try {
+                        showQueenFx(target.playerid);
+                    } catch (e) {}
+                }
+                await new Promise(function (resolve) {
+                    setTimeout(resolve, 1650);
+                });
+            }
             const { bool, cards } = await target.chooseCard('he', `将一张牌交给${get.translation(player)}，否则你本回合非锁定技失效并受到1点火焰伤害`)
                 .set('shuoye_geming_owner', player)
                 .set('ai', card => {
