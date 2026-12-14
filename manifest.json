@@ -1,6 +1,6 @@
 {
   "version": "0.1.65",
-  "update": "新增SP薇尔诗，新增特效，修复bug",
+  "update": "修复bug",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -624,7 +624,7 @@
     "info.json": "f3d0da0be5f1ec1c5b7c5a563a9d4a4cfd187604",
     "LICENSE": "7713a1753ce88f2c7e6b054ecc8e4c786df76300",
     "main/config.js": "d35395966b6942cb35a43360a6c1ac10b4515bc1",
-    "main/content.js": "bedb489031014b644af86232461c6f23e5820611",
+    "main/content.js": "b609fdd2b9c008fc6751dff28776ced1ffb95a0f",
     "main/izayoi_fx.js": "88e04a669988cc6dcd985047002fa66ee7ba4f81",
     "main/lixinfx.js": "cd77bf8dccbe22c7ea8bb77f040509e15b1a2122",
     "main/package.js": "507519d13fd04ac018ca427d7b9f6fea7f14126f",

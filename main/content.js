@@ -201,32 +201,9 @@ export async function content(config, pack) {
     if (lib.arenaReady) {
         lib.arenaReady.push(patchCardSavable);
     }
-    // 隐藏技（charlotte）在技能列表里仍会被列出：十周年UI 只认 nopop，原版（ui/create/index.js 的技能列表）
-    // 也只认 nopop；本包辅助技大多带 _info 翻译，于是会以「【技能名】+描述」出现在技能栗。
-    // 这里给本包所有 charlotte 隐藏技补 nopop；但跳过被其它技能挂成衍生技（derivation）的条目，
-    // 免得反而把它们塞进衍生技列表。标记（mark）与触发不受影响：nopop 只管技能列表展示。
-    const hidePackSkills = () => {
-        try {
-            const derived = new Set();
-            for (const id in lib.skill) {
-                const info = lib.skill[id];
-                if (!info || !info.derivation) continue;
-                const list = Array.isArray(info.derivation) ? info.derivation : [info.derivation];
-                for (const one of list) derived.add(one);
-            }
-            for (const id in lib.skill) {
-                if (!id.startsWith("shuoye_") && !id.startsWith("dybl_")) continue;
-                if (derived.has(id)) continue;
-                const info = lib.skill[id];
-                if (!info || !info.charlotte) continue;
-                if (info.nopop === undefined) info.nopop = true;
-            }
-        } catch (e) {}
-    };
-    hidePackSkills();
-    if (lib.arenaReady) {
-        lib.arenaReady.push(hidePackSkills);
-    }
+    // 之前这里有一条“本包所有 charlotte 隐藏技一律补 nopop”的规则，范围太大：
+    // 把【秤金次】坐杀博徒抽到、本来就要显示给玩家看的效果技也一起藏掉了。已撤销。
+    // 现在只保留各个辅助技自己在技能对象里写的 nopop（例如 shuoye_sp_leyuan_return / shuoye_sp_qiyuan_floor）。
     // 【革命】“装备牌不占装备槽”的兜底补丁（不再依赖技能 trigger）：
     //   · 子技要写进父技能 group 才会注册钩子；而钩子是角色“获得技能那一刻”建的，
     //     热重载不会重建旧对局的钩子；
