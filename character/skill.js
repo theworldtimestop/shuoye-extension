@@ -1,5 +1,588 @@
 import { lib, game, ui, get, ai, _status } from "noname";
 
+// ===== 【英卡洛斯】目标视觉特效（纯展示：不改技能结算、不弹技能名） =====
+// 技能处只调用 lib.shuoyeYingkaluosiVfx(目标, 类型)：经 game.broadcastAll 下发，各端按本机座位与缩放自行绘制，结束后自动清理。
+// 类型：battle=虐饕（猩红三连爪痕 + 月牙斩 + 血色碎屑）；drain=圣战（血色涡旋吸入后爆裂）；
+//       blessing=圣战祝福（金色光柱 + 星辉上升）；light=天河圣芒斩（白金星河斩 + 放射光芒）。
+lib.shuoyeYingkaluosiVfx = function (players, kind) {
+    const list = Array.isArray(players) ? players : [players];
+    const keys = list
+        .map(function (current) {
+            if (!current) return null;
+            if (current.playerid != null) return "p:" + current.playerid;
+            const pos = current.dataset ? current.dataset.position : null;
+            return pos == null ? null : "s:" + pos;
+        })
+        .filter(function (key) {
+            return !!key;
+        });
+    if (!keys.length) return;
+    game.broadcastAll(
+        function (keys2, kind2) {
+            if (lib.shuoyeYkPlay) lib.shuoyeYkPlay(keys2, kind2);
+        },
+        keys,
+        kind
+    );
+};
+lib.shuoyeYkPlay = function (keys, kind) {
+    try {
+        if (typeof document === "undefined" || !document.body) return;
+        if (lib.config && lib.config.animation === false) return;
+        const doc = document;
+        const parent = game.chess && ui.chess ? ui.chess : ui.arena;
+        if (!parent || typeof parent.appendChild !== "function") return;
+        const NS = "http://www.w3.org/2000/svg";
+        const low = !!(lib.config && lib.config.low_performance);
+        const aw = parent.offsetWidth || 1600;
+        const EASE_OUT = "cubic-bezier(.12,.72,.2,1)";
+        const EASE_IN = "cubic-bezier(.55,0,.9,.45)";
+        const rnd = function (a, b) {
+            return a + Math.random() * (b - a);
+        };
+        const pick = function (arr) {
+            return arr[Math.floor(Math.random() * arr.length)];
+        };
+        const play = function (el, frames, dur, delay, easing) {
+            try {
+                el.animate(frames, { duration: dur, delay: delay || 0, easing: easing || "linear", fill: "both" });
+            } catch (e) {}
+        };
+        const makeDiv = function (box, css) {
+            const el = doc.createElement("div");
+            el.style.cssText = css || "";
+            box.appendChild(el);
+            return el;
+        };
+        if (!doc.getElementById("shuoye-yk-style-v2")) {
+            const old = doc.getElementById("shuoye-yingkaluosi-vfx-style");
+            if (old && old.parentNode) old.parentNode.removeChild(old);
+            const style = doc.createElement("style");
+            style.id = "shuoye-yk-style-v2";
+            style.textContent = [
+                ".shuoye-yk-box{position:absolute;left:0;top:0;width:0;height:0;overflow:visible;pointer-events:none;z-index:45;}",
+                ".shuoye-yk-box>*{position:absolute;left:0;top:0;pointer-events:none;}",
+                ".shuoye-yk-screen{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:44;}",
+            ].join("");
+            (doc.head || doc.body).appendChild(style);
+        }
+        // 全屏色调：只做一层淡入淡出，不遮挡操作
+        const screenFlash = function (bg, peak, dur) {
+            const s = doc.createElement("div");
+            s.className = "shuoye-yk-screen";
+            s.style.background = bg;
+            s.style.opacity = "0";
+            parent.appendChild(s);
+            play(s, [{ opacity: 0 }, { opacity: peak, offset: 0.18 }, { opacity: 0 }], dur, 0, "ease-out");
+            setTimeout(function () {
+                if (s.parentNode) s.parentNode.removeChild(s);
+            }, dur + 200);
+        };
+        // 头像受击抖动 / 圣战祝福的脉冲（只在动画期间生效，结束后恢复原样）
+        const shake = function (target, cfg) {
+            try {
+                const av = target && target.node ? target.node.avatar : null;
+                if (!av || typeof av.animate !== "function") return;
+                let frames;
+                if (cfg.pulse) {
+                    frames = [{ transform: "scale(1)" }, { transform: "scale(1.09)", offset: 0.4 }, { transform: "scale(1)" }];
+                } else {
+                    const a = cfg.amp;
+                    frames = [
+                        { transform: "translate(0px,0px)" },
+                        { transform: "translate(" + -a + "px," + a * 0.4 + "px)", offset: 0.2 },
+                        { transform: "translate(" + a * 0.8 + "px," + -a * 0.5 + "px)", offset: 0.45 },
+                        { transform: "translate(" + -a * 0.5 + "px," + a * 0.3 + "px)", offset: 0.7 },
+                        { transform: "translate(0px,0px)" },
+                    ];
+                }
+                av.animate(frames, { duration: cfg.dur, delay: cfg.delay || 0, easing: "ease-out" });
+            } catch (e) {}
+        };
+        // 冲击环：从小到大扩散，边框随之变细变亮
+        const ring = function (box, size, color, dur, delay, bw, s0) {
+            const el = makeDiv(
+                box,
+                "opacity:0;border-radius:50%;box-sizing:border-box;width:" + size + "px;height:" + size + "px;border:" + (bw || 4) + "px solid " + color + ";box-shadow:0 0 14px " + color + ",inset 0 0 12px " + color + ";"
+            );
+            const k0 = s0 || 0.15;
+            play(
+                el,
+                [
+                    { opacity: 0, transform: "translate(-50%,-50%) scale(" + k0 * 0.8 + ")" },
+                    { opacity: 0.95, offset: 0.1, transform: "translate(-50%,-50%) scale(" + k0 + ")" },
+                    { opacity: 0, transform: "translate(-50%,-50%) scale(1)" },
+                ],
+                dur,
+                delay,
+                EASE_OUT
+            );
+        };
+        // 刀光：两端收尖的弧形刃面（刃背渐隐→刃身饱和→刃线亮白）+ 沿刃向残影，不是粗线条
+        const blade = function (box, o) {
+            const len = Math.max(60, o.len);
+            const thick = Math.max(4, o.thick != null ? o.thick : len * 0.13);
+            const bow = Math.abs(o.curve != null ? o.curve : len * 0.16);
+            const flip = o.curve < 0 ? -1 : 1;
+            const half = len / 2;
+            const oY = bow + thick;
+            const iY = bow - thick;
+            const pad = thick * 2.4 + 30;
+            const vbW = len + pad * 2;
+            const vbH = oY * 2 + pad * 2;
+            const tx = (o.dx || 0) - vbW / 2;
+            const ty = (o.dy || 0) - vbH / 2;
+            const ang = o.ang || 0;
+            const svg = doc.createElementNS(NS, "svg");
+            svg.setAttribute("viewBox", -vbW / 2 + " " + -vbH / 2 + " " + vbW + " " + vbH);
+            svg.setAttribute("width", String(vbW));
+            svg.setAttribute("height", String(vbH));
+            svg.style.width = vbW + "px";
+            svg.style.height = vbH + "px";
+            svg.style.overflow = "visible";
+            svg.style.opacity = "0";
+            svg.style.transformOrigin = "50% 50%";
+            box.appendChild(svg);
+            const T = function (a, s) {
+                return "translate(" + tx + "px," + ty + "px) rotate(" + a + "deg) scaleY(" + flip + ") scale(" + s + ")";
+            };
+            svg.style.transform = T(ang, 1);
+            const uid = "shuoye-yk-b" + Math.random().toString(36).slice(2, 9);
+            const defs = doc.createElementNS(NS, "defs");
+            svg.appendChild(defs);
+            const filter = doc.createElementNS(NS, "filter");
+            filter.setAttribute("id", uid + "f");
+            filter.setAttribute("x", "-40%");
+            filter.setAttribute("y", "-90%");
+            filter.setAttribute("width", "180%");
+            filter.setAttribute("height", "280%");
+            const blur = doc.createElementNS(NS, "feGaussianBlur");
+            blur.setAttribute("stdDeviation", String(Math.max(2.2, thick * 0.5)));
+            filter.appendChild(blur);
+            defs.appendChild(filter);
+            // 刃面渐变（沿垂直刃向）：刃背透明 → 刃身饱和 → 刃线亮白
+            const grad = doc.createElementNS(NS, "linearGradient");
+            grad.setAttribute("id", uid + "g");
+            grad.setAttribute("gradientUnits", "userSpaceOnUse");
+            grad.setAttribute("x1", "0");
+            grad.setAttribute("y1", String(-iY));
+            grad.setAttribute("x2", "0");
+            grad.setAttribute("y2", String(-oY));
+            [["0", o.glow, 0], ["0.2", o.glow, 0.45], ["0.55", o.color, 0.95], ["0.85", o.edge, 1], ["1", "#ffffff", 1]].forEach(function (s) {
+                const st = doc.createElementNS(NS, "stop");
+                st.setAttribute("offset", s[0]);
+                st.setAttribute("stop-color", s[1]);
+                st.setAttribute("stop-opacity", String(s[2]));
+                grad.appendChild(st);
+            });
+            defs.appendChild(grad);
+            const crescentD = function (t, c, xShift, yShift) {
+                const a = c + t;
+                const b = c - t;
+                return "M " + (-half + xShift) + " " + yShift + " Q " + xShift + " " + (yShift - a * 2) + " " + (half + xShift) + " " + yShift + " Q " + xShift + " " + (yShift - b * 2) + " " + (-half + xShift) + " " + yShift + " Z";
+            };
+            const arcD = function (which, xShift, yShift) {
+                const k = which === "outer" ? bow + thick : bow - thick;
+                return "M " + (-half + xShift) + " " + yShift + " Q " + xShift + " " + (yShift - k * 2) + " " + (half + xShift) + " " + yShift;
+            };
+            const P = function (d, attrs) {
+                const p = doc.createElementNS(NS, "path");
+                p.setAttribute("d", d);
+                for (const k in attrs) p.setAttribute(k, attrs[k]);
+                svg.appendChild(p);
+                return p;
+            };
+            // 残影：沿刃向拖在刀光后方
+            const trailN = o.trail != null ? o.trail : 3;
+            for (let i = trailN; i >= 1; i--) {
+                P(crescentD(thick * (1 - i * 0.12), bow * (1 + i * 0.05), -i * len * 0.055, i * thick * 0.35), {
+                    fill: o.glow,
+                    opacity: String(0.5 / (i + 0.6)),
+                    filter: "url(#" + uid + "f)",
+                });
+            }
+            // 刃背辉光
+            P(crescentD(thick * 1.08, bow, 0, 0), { fill: o.glow, opacity: "0.75", filter: "url(#" + uid + "f)" });
+            // 刃面主体（渐变填充）
+            P(crescentD(thick * 0.88, bow, 0, 0), { fill: "url(#" + uid + "g)", opacity: "0.97" });
+            // 锋利刃线（外弧）
+            P(arcD("outer", 0, 0), {
+                fill: "none",
+                stroke: "#ffffff",
+                "stroke-width": String(Math.max(1, thick * 0.13)),
+                "stroke-linecap": "round",
+                opacity: "0.95",
+            });
+            // 挥出：轻微摆角 + 由小到大亮起，随后消散
+            play(svg, [
+                { opacity: 0, transform: T(ang - 6, 0.62) },
+                { opacity: 1, offset: 0.18, transform: T(ang, 1) },
+                { opacity: 1, offset: 0.58, transform: T(ang + 3, 1.07) },
+                { opacity: 0, transform: T(ang + 8, 1.14) },
+            ], (o.dur || 300) + 420, o.delay, "cubic-bezier(.16,.8,.28,1)");
+        };
+        // 火星碎屑：从中心向外飞散，可带重力下坠
+        const spark = function (box, o) {
+            const shard = o.shape === "shard";
+            const w = shard ? rnd(3, 5) : rnd(4, 7);
+            const h = shard ? rnd(10, 20) : w;
+            const el = makeDiv(box, "opacity:0;width:" + w + "px;height:" + h + "px;background:" + o.color + ";border-radius:" + (shard ? "2px" : "50%") + ";box-shadow:0 0 7px " + o.color + ";");
+            const a = rnd(0, Math.PI * 2);
+            const r0 = o.r0 || 8;
+            const dist = rnd(o.dmin, o.dmax);
+            const sx = Math.cos(a) * r0;
+            const sy = Math.sin(a) * r0;
+            const ex = Math.cos(a) * dist;
+            const ey = Math.sin(a) * dist + (o.gy || 0);
+            const rot0 = rnd(0, 180);
+            const rot1 = rot0 + rnd(-300, 300);
+            play(
+                el,
+                [
+                    { opacity: 0, transform: "translate(" + (sx - w / 2) + "px," + (sy - h / 2) + "px) rotate(" + rot0 + "deg) scale(.6)" },
+                    { opacity: 1, offset: 0.12, transform: "translate(" + (sx - w / 2) + "px," + (sy - h / 2) + "px) rotate(" + rot0 + "deg) scale(1)" },
+                    { opacity: 0, transform: "translate(" + (ex - w / 2) + "px," + (ey - h / 2) + "px) rotate(" + rot1 + "deg) scale(.25)" },
+                ],
+                o.dur,
+                o.delay,
+                o.ease || EASE_OUT
+            );
+        };
+        // 吸入的血色光点：从四周向中心收拢
+        const mote = function (box, o) {
+            const size = rnd(3, 6);
+            const el = makeDiv(box, "opacity:0;width:" + size + "px;height:" + size + "px;border-radius:50%;background:" + o.color + ";box-shadow:0 0 6px " + o.color + ";");
+            const a = rnd(0, Math.PI * 2);
+            const r0 = rnd(o.rmin, o.rmax);
+            const x0 = Math.cos(a) * r0;
+            const y0 = Math.sin(a) * r0;
+            const xm = x0 * 0.14;
+            const ym = y0 * 0.14;
+            play(
+                el,
+                [
+                    { opacity: 0, transform: "translate(" + (x0 - size / 2) + "px," + (y0 - size / 2) + "px) scale(1)" },
+                    { opacity: 1, offset: 0.15, transform: "translate(" + (x0 - size / 2) + "px," + (y0 - size / 2) + "px) scale(1)" },
+                    { opacity: 0.9, offset: 0.8, transform: "translate(" + (xm - size / 2) + "px," + (ym - size / 2) + "px) scale(.8)" },
+                    { opacity: 0, transform: "translate(" + (-size / 2) + "px," + (-size / 2) + "px) scale(.2)" },
+                ],
+                o.dur,
+                o.delay,
+                EASE_IN
+            );
+        };
+        // 虐饕：猩红爆闪 → 三连爪痕 → 月牙大斩 → 冲击波 → 血色碎屑
+        const fxBattle = function (box, W, H) {
+            const R = Math.max(W, H);
+            const flash = makeDiv(
+                box,
+                "opacity:0;border-radius:50%;width:" + R * 3 + "px;height:" + R * 3 + "px;background:radial-gradient(circle,rgba(255,250,236,.98) 0%,rgba(255,70,44,.88) 18%,rgba(170,0,14,.45) 42%,rgba(60,0,0,0) 70%);"
+            );
+            play(
+                flash,
+                [
+                    { opacity: 0, transform: "translate(-50%,-50%) scale(.12)" },
+                    { opacity: 1, offset: 0.22, transform: "translate(-50%,-50%) scale(1)" },
+                    { opacity: 0, transform: "translate(-50%,-50%) scale(1.3)" },
+                ],
+                640,
+                0,
+                EASE_OUT
+            );
+            // 三连爪痕：依次划过，形成爪击
+            [
+                [-24, -30, 0],
+                [-17, 0, 90],
+                [-10, 30, 180],
+            ].forEach(function (c) {
+                blade(box, {
+                    len: Math.min(W * 2.9, aw * 0.8),
+                    ang: c[0],
+                    dy: c[1],
+                    curve: 22,
+                    thick: 11,
+                    glow: "#ff1a1a",
+                    color: "#ff7a2a",
+                    edge: "#ffe08a",
+                    trail: 3,
+                    delay: c[2],
+                    dur: 260,
+                });
+            });
+            // 月牙大斩：紧随爪痕之后的弧刃
+            blade(box, {
+                len: Math.min(W * 3.4, aw * 0.9),
+                ang: -34,
+                dy: 6,
+                curve: 54,
+                thick: 22,
+                glow: "#ff0b2b",
+                color: "#ff6a20",
+                edge: "#ffe6a0",
+                trail: 3,
+                delay: 240,
+                dur: 420,
+            });
+            ring(box, R * 3.2, "#ff3b2e", 680, 240, 6, 0.12);
+            ring(box, R * 2.2, "#ffd45b", 520, 320, 3, 0.2);
+            const ns = low ? 14 : 30;
+            for (let i = 0; i < ns; i++) {
+                spark(box, { shape: "shard", color: pick(["#ff2a2a", "#ff6a3a", "#ffd45b", "#ffffff"]), r0: 12, dmin: R * 0.5, dmax: R * 1.4, dur: rnd(520, 860), delay: rnd(120, 260) });
+            }
+            const nd = low ? 6 : 12;
+            for (let i = 0; i < nd; i++) {
+                spark(box, { shape: "dot", color: pick(["#8f0010", "#c40018", "#ff3344"]), r0: 6, dmin: 40, dmax: 150, gy: rnd(60, 160), ease: EASE_IN, dur: rnd(700, 1000), delay: rnd(180, 340) });
+            }
+        };
+        // 圣战：血色涡旋收缩吸入 → 光点向中心收拢 → 爆裂出双刃与冲击波
+        const fxDrain = function (box, W, H) {
+            const R = Math.max(W, H);
+            const vortex = makeDiv(
+                box,
+                "opacity:0;border-radius:50%;width:" + R * 2.8 + "px;height:" + R * 2.8 + "px;background:conic-gradient(from 0deg,rgba(255,40,40,0),rgba(255,70,70,.95),rgba(30,0,0,.2),rgba(255,40,40,.95),rgba(255,40,40,0),rgba(255,70,70,.85),rgba(30,0,0,.2),rgba(255,40,40,.9),rgba(255,40,40,0));"
+            );
+            play(
+                vortex,
+                [
+                    { opacity: 0, transform: "translate(-50%,-50%) rotate(0deg) scale(1.5)" },
+                    { opacity: 0.95, offset: 0.5, transform: "translate(-50%,-50%) rotate(260deg) scale(1)" },
+                    { opacity: 0, transform: "translate(-50%,-50%) rotate(560deg) scale(.22)" },
+                ],
+                780,
+                0,
+                "cubic-bezier(.4,0,.6,1)"
+            );
+            const core = makeDiv(
+                box,
+                "opacity:0;border-radius:50%;width:" + R * 0.9 + "px;height:" + R * 0.9 + "px;background:radial-gradient(circle,rgba(0,0,0,.95) 0%,rgba(60,0,8,.9) 40%,rgba(160,0,20,.5) 62%,rgba(160,0,20,0) 72%);"
+            );
+            play(
+                core,
+                [
+                    { opacity: 0, transform: "translate(-50%,-50%) scale(1.6)" },
+                    { opacity: 1, offset: 0.7, transform: "translate(-50%,-50%) scale(.6)" },
+                    { opacity: 0, transform: "translate(-50%,-50%) scale(.2)" },
+                ],
+                600,
+                0,
+                EASE_IN
+            );
+            const nm = low ? 12 : 28;
+            for (let i = 0; i < nm; i++) {
+                mote(box, { color: pick(["#ff3344", "#ff8a6a", "#ffd45b", "#ffffff"]), rmin: R * 0.75, rmax: R * 1.25, dur: rnd(520, 700), delay: rnd(0, 180) });
+            }
+            ring(box, R * 3, "#ff2a3a", 600, 560, 5, 0.12);
+            ring(box, R * 2, "#ffd45b", 460, 620, 3, 0.2);
+            blade(box, { len: Math.min(W * 2.7, aw * 0.8), ang: 22, dy: 0, curve: 40, thick: 18, glow: "#c4001c", color: "#ff4a4a", edge: "#ffe6e0", trail: 3, delay: 560, dur: 360 });
+            blade(box, { len: Math.min(W * 2.4, aw * 0.8), ang: -58, dy: 0, curve: -30, thick: 15, glow: "#7a0010", color: "#ff3b3b", edge: "#fff0ea", trail: 2, delay: 640, dur: 340 });
+            const nb = low ? 12 : 26;
+            for (let i = 0; i < nb; i++) {
+                spark(box, { shape: "shard", color: pick(["#ff2a2a", "#ff6a6a", "#ffd45b", "#ffffff"]), r0: 10, dmin: R * 0.4, dmax: R * 1.3, dur: rnd(520, 820), delay: 560 + rnd(0, 80) });
+            }
+        };
+        // 圣战祝福：金红光柱升起 → 双层光环 → 星辉上升
+        const fxBless = function (box, W, H) {
+            const R = Math.max(W, H);
+            const pillar = makeDiv(
+                box,
+                "opacity:0;left:0;top:" + H / 2 + "px;width:" + Math.max(60, W * 0.36) + "px;height:" + H * 2.8 + "px;transform-origin:50% 100%;border-radius:46px 46px 10px 10px;background:linear-gradient(to top,rgba(255,248,200,.98) 0%,rgba(255,206,92,.85) 34%,rgba(255,120,50,.38) 72%,rgba(255,80,40,0) 100%);box-shadow:0 0 26px rgba(255,205,90,.75),0 0 60px rgba(255,120,60,.45);"
+            );
+            play(
+                pillar,
+                [
+                    { opacity: 0, transform: "translate(-50%,-100%) scaleY(0)" },
+                    { opacity: 1, offset: 0.3, transform: "translate(-50%,-100%) scaleY(1)" },
+                    { opacity: 0, transform: "translate(-50%,-100%) scaleY(1.05)" },
+                ],
+                1500,
+                0,
+                "cubic-bezier(.2,.8,.2,1)"
+            );
+            const halo = function (dur, delay, color, sx, sy, ex, ey) {
+                const e = makeDiv(
+                    box,
+                    "opacity:0;border-radius:50%;box-sizing:border-box;width:" + R * 1.8 + "px;height:" + R * 1.8 + "px;border:3px solid " + color + ";box-shadow:0 0 14px " + color + ";"
+                );
+                play(
+                    e,
+                    [
+                        { opacity: 0, transform: "translate(-50%,-50%) scale(" + sx + "," + sy + ")" },
+                        { opacity: 1, offset: 0.3, transform: "translate(-50%,-50%) scale(" + (sx + ex) / 2 + "," + (sy + ey) / 2 + ")" },
+                        { opacity: 0, transform: "translate(-50%,-50%) scale(" + ex + "," + ey + ")" },
+                    ],
+                    dur,
+                    delay,
+                    EASE_OUT
+                );
+            };
+            halo(900, 0, "#ffd970", 0.35, 0.12, 1.35, 0.42);
+            halo(1100, 200, "#ff9e38", 0.3, 0.1, 1.15, 0.36);
+            ring(box, R * 2.6, "#ffd970", 700, 0, 4, 0.2);
+            const ns = low ? 10 : 22;
+            for (let i = 0; i < ns; i++) {
+                const size = rnd(9, 20);
+                const star = makeDiv(
+                    box,
+                    "opacity:0;width:" + size + "px;height:" + size + "px;background:" + pick(["#ffe27a", "#fff3b0", "#ffb347", "#ffffff"]) + ";clip-path:polygon(50% 0%,61% 39%,100% 50%,61% 61%,50% 100%,39% 61%,0% 50%,39% 39%);"
+                );
+                const x = rnd(-W * 0.8, W * 0.8);
+                const y = -rnd(H * 0.8, H * 2.2);
+                const rot = rnd(-200, 200);
+                const y0 = H * 0.3;
+                play(
+                    star,
+                    [
+                        { opacity: 0, transform: "translate(" + (-size / 2) + "px," + (y0 - size / 2) + "px) rotate(0deg) scale(.3)" },
+                        { opacity: 1, offset: 0.25, transform: "translate(" + (x * 0.4 - size / 2) + "px," + (y * 0.4 - size / 2) + "px) rotate(" + rot * 0.4 + "deg) scale(1)" },
+                        { opacity: 0.6, offset: 0.7, transform: "translate(" + (x * 0.85 - size / 2) + "px," + (y * 0.85 - size / 2) + "px) rotate(" + rot * 0.8 + "deg) scale(.9)" },
+                        { opacity: 0, transform: "translate(" + (x - size / 2) + "px," + (y - size / 2) + "px) rotate(" + rot + "deg) scale(.2)" },
+                    ],
+                    rnd(1000, 1500),
+                    rnd(0, 380),
+                    EASE_OUT
+                );
+            }
+            const ng = low ? 6 : 14;
+            for (let i = 0; i < ng; i++) {
+                spark(box, { shape: "dot", color: pick(["#ffe27a", "#fff3b0", "#ffb347"]), r0: 10, dmin: 60, dmax: 200, gy: -40, dur: rnd(700, 1100), delay: rnd(0, 300) });
+            }
+        };
+        // 天河圣芒斩：白金放射光芒 → 一纵一横星河刃 → 星河光带 → 星尘闪烁
+        const fxLight = function (box, W, H) {
+            const R = Math.max(W, H);
+            const burst = makeDiv(
+                box,
+                "opacity:0;border-radius:50%;width:" + R * 3 + "px;height:" + R * 3 + "px;background:radial-gradient(circle,rgba(255,255,255,1) 0%,rgba(196,240,255,.92) 14%,rgba(255,236,160,.5) 34%,rgba(255,255,255,0) 66%);"
+            );
+            play(
+                burst,
+                [
+                    { opacity: 0, transform: "translate(-50%,-50%) scale(.2)" },
+                    { opacity: 1, offset: 0.2, transform: "translate(-50%,-50%) scale(1)" },
+                    { opacity: 0, transform: "translate(-50%,-50%) scale(1.25)" },
+                ],
+                640,
+                0,
+                EASE_OUT
+            );
+            const nr = low ? 6 : 12;
+            for (let i = 0; i < nr; i++) {
+                const len = R * rnd(1.9, 2.9);
+                const th = rnd(2, 4);
+                const ang = (360 / nr) * i + rnd(-6, 6);
+                const ray = makeDiv(
+                    box,
+                    "opacity:0;width:" + len + "px;height:" + th + "px;background:linear-gradient(90deg,rgba(255,255,255,0),rgba(255,255,255,.98) 46%,rgba(255,236,160,.92) 54%,rgba(255,255,255,0));box-shadow:0 0 8px rgba(190,235,255,.9);"
+                );
+                const tx = -len / 2;
+                const ty = -th / 2;
+                play(
+                    ray,
+                    [
+                        { opacity: 0, transform: "translate(" + tx + "px," + ty + "px) rotate(" + ang + "deg) scaleX(.04)" },
+                        { opacity: 1, offset: 0.35, transform: "translate(" + tx + "px," + ty + "px) rotate(" + ang + "deg) scaleX(1)" },
+                        { opacity: 0, transform: "translate(" + tx + "px," + ty + "px) rotate(" + ang + "deg) scaleX(1.05)" },
+                    ],
+                    rnd(520, 760),
+                    rnd(0, 120),
+                    EASE_OUT
+                );
+            }
+            blade(box, { len: Math.min(W * 3.3, aw * 0.9), ang: -30, dy: 0, curve: 22, thick: 15, glow: "rgba(110,200,255,.95)", color: "#e6f8ff", edge: "#ffffff", trail: 3, delay: 120, dur: 340 });
+            blade(box, { len: Math.min(W * 3.0, aw * 0.9), ang: 34, dy: 0, curve: -22, thick: 14, glow: "rgba(255,206,110,.95)", color: "#fff3c4", edge: "#ffffff", trail: 2, delay: 200, dur: 340 });
+            const bandW = Math.min(W * 3.8, aw * 0.95);
+            const band = makeDiv(
+                box,
+                "opacity:0;border-radius:50%;width:" + bandW + "px;height:" + H * 0.9 + "px;background:linear-gradient(90deg,rgba(170,215,255,0),rgba(190,228,255,.35) 25%,rgba(235,246,255,.9) 50%,rgba(190,228,255,.35) 75%,rgba(170,215,255,0));filter:blur(2px);"
+            );
+            play(
+                band,
+                [
+                    { opacity: 0, transform: "translate(-50%,-50%) rotate(-22deg) scale(.4,.2)" },
+                    { opacity: 1, offset: 0.35, transform: "translate(-50%,-50%) rotate(-22deg) scale(1,1)" },
+                    { opacity: 0, transform: "translate(-50%,-50%) rotate(-22deg) scale(1.08,.9)" },
+                ],
+                900,
+                120,
+                EASE_OUT
+            );
+            ring(box, R * 3, "#ffffff", 620, 100, 4, 0.12);
+            ring(box, R * 2.1, "#9fe0ff", 520, 200, 3, 0.2);
+            const nt = low ? 18 : 40;
+            for (let i = 0; i < nt; i++) {
+                const size = rnd(2, 6);
+                const dot = makeDiv(
+                    box,
+                    "opacity:0;width:" + size + "px;height:" + size + "px;border-radius:50%;background:" + pick(["#ffffff", "#c8efff", "#ffe9a0"]) + ";box-shadow:0 0 6px " + pick(["#bfe9ff", "#fff0b0"]) + ";"
+                );
+                const a = rnd(0, Math.PI * 2);
+                const dist = rnd(R * 0.3, R * 1.5);
+                const ex = Math.cos(a) * dist;
+                const ey = Math.sin(a) * dist;
+                play(
+                    dot,
+                    [
+                        { opacity: 0, transform: "translate(" + (-size / 2) + "px," + (-size / 2) + "px) scale(.4)" },
+                        { opacity: 1, offset: 0.3, transform: "translate(" + (ex * 0.35 - size / 2) + "px," + (ey * 0.35 - size / 2) + "px) scale(1.25)" },
+                        { opacity: 0, transform: "translate(" + (ex - size / 2) + "px," + (ey - size / 2) + "px) scale(.2)" },
+                    ],
+                    rnd(800, 1300),
+                    rnd(60, 420),
+                    EASE_OUT
+                );
+            }
+        };
+        // 分发：找到各目标的座位，逐个在其位置绘制（头像抖动 + 主题特效）
+        const all = (game.players || []).concat(game.dead || []);
+        const targets = [];
+        (Array.isArray(keys) ? keys : [keys]).forEach(function (key) {
+            const text = String(key);
+            const prefix = text.slice(0, 2);
+            const value = text.slice(2);
+            const found = all.find(function (current) {
+                if (!current) return false;
+                if (prefix === "p:") return current.playerid != null && String(current.playerid) === value;
+                return !!current.dataset && String(current.dataset.position) === value;
+            });
+            if (found && targets.indexOf(found) < 0) targets.push(found);
+        });
+        if (!targets.length) return;
+        const tints = {
+            battle: ["rgba(150,0,12,.6)", 0.3, 520],
+            drain: ["rgba(70,0,16,.6)", 0.3, 620],
+            blessing: ["rgba(255,205,100,.6)", 0.32, 760],
+            light: ["rgba(255,255,255,.85)", 0.24, 480],
+        };
+        const type = tints[kind] ? kind : "battle";
+        screenFlash(tints[type][0], tints[type][1], tints[type][2]);
+        targets.forEach(function (target) {
+            const W = target.offsetWidth || 240;
+            const H = target.offsetHeight || 120;
+            const box = doc.createElement("div");
+            box.className = "shuoye-yk-box";
+            box.style.left = (target.getLeft ? target.getLeft() : target.offsetLeft || 0) + W / 2 + "px";
+            box.style.top = (target.getTop ? target.getTop() : target.offsetTop || 0) + H / 2 + "px";
+            parent.appendChild(box);
+            if (type === "drain") {
+                shake(target, { amp: 6, dur: 320, delay: 540 });
+                fxDrain(box, W, H);
+            } else if (type === "blessing") {
+                shake(target, { pulse: true, dur: 900, delay: 0 });
+                fxBless(box, W, H);
+            } else if (type === "light") {
+                shake(target, { amp: 5, dur: 300, delay: 110 });
+                fxLight(box, W, H);
+            } else {
+                shake(target, { amp: 7, dur: 320, delay: 230 });
+                fxBattle(box, W, H);
+            }
+            setTimeout(function () {
+                if (box.parentNode) box.parentNode.removeChild(box);
+            }, 2600);
+        });
+    } catch (e) {}
+};
+
 // ===== 【崔格】摄政王 公共入口：铁腕阵营判定 / 立绘视频 / 体力和上限免疫 =====
 // 这些函数会被 game.broadcastAll 或联机序列化下发给客机执行，
 // 所以挂在全局 lib.shuoyeCuige 上，回调里只依赖全局 lib/game/ui/get/_status，不引用模块闭包变量。
@@ -37381,6 +37964,8 @@ _shuoye_domain_yzs_guard: {
             }
             // 防御：目标因调整体力而离场（理论上不会，此处只是保底）就不再出【杀】
             if (!target.isAlive() || target.isOut()) return;
+            // 真正的红金刀气斩击：仅随虐饕生成的【杀】出现，不播放技能名称
+            lib.shuoyeYingkaluosiVfx(target, "battle");
             // 第三个参数 false = addCount=false：这张视为使用的【杀】不计入出杀次数
             // （引擎依据：content.js:9179 只在 addCount !== false 时才累加 stat.card[name]）
             await player.useCard({ name: "sha", isCard: true }, target, false);
@@ -37420,6 +38005,8 @@ _shuoye_domain_yzs_guard: {
         async content(event, trigger, player) {
             const target = trigger.player;
             if (!target || !target.isAlive()) return;
+            // 红色能量斩击表现体力抽取，不显示技能名称
+            lib.shuoyeYingkaluosiVfx(target, "drain");
             await target.loseHp(1);
             if (!target.isAlive()) {
                 // 其因此死亡：记下“下次濒死时回复1点体力”（标记给玩家看）
@@ -37457,6 +38044,8 @@ _shuoye_domain_yzs_guard: {
                 if (p.storage) delete p.storage.shuoye_shengzhan_heal;
             }, player);
             player.unmarkSkill("shuoye_shengzhan_dying");
+            // 金红色圣战祝福光环；只在后续濒死回复实际触发时播放
+            lib.shuoyeYingkaluosiVfx(player, "blessing");
             await player.recover(1);
         },
     },
@@ -37558,6 +38147,11 @@ _shuoye_domain_yzs_guard: {
             const st = player.storage || {};
             if (name == "useCard") {
                 trigger.set("shuoye_thsmz_on", true);
+                // 每张受天河增伤的伤害牌只播放一次白金斩击；多目标时用一个横跨目标群的特效
+                if ((Number(st.shuoye_thsmz_y) || 0) > 0 && get.tag(trigger.card, "damage")) {
+                    const targets = trigger.targets && trigger.targets.length ? trigger.targets : [player];
+                    lib.shuoyeYingkaluosiVfx(targets, "light");
+                }
                 return;
             }
             if (name == "useCardAfter") {
