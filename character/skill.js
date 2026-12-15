@@ -583,6 +583,592 @@ lib.shuoyeYkPlay = function (keys, kind) {
     } catch (e) {}
 };
 
+// ===== 【雷伊/圣谕邪魇/天循道】主题视觉特效（纯展示：不改技能结算、不弹技能名） =====
+// 技能处只调用 lib.shuoyeFxShow(目标, 主题, 可选参数)：经 game.broadcastAll 下发，各端按本机座位与缩放自行绘制，结束后自动清理。
+// 主题：thunder 雷电链 / bolt 落雷 / spark 电火花 / flash 雷光 / crossblade 金紫双刃 /
+//       avici 无间漩涡 / holybeam 圣光柱 / holyhalo 净化光环 / triune 圣邪三色 /
+//       sigil 天道符文 / netherBuff 邪灵增益 / bone 骸骨魂雾
+lib.shuoyeFxShow = function (players, theme, opts) {
+    const list = Array.isArray(players) ? players : [players];
+    const keys = [];
+    for (let i = 0; i < list.length; i++) {
+        const current = list[i];
+        if (!current) continue;
+        if (current.playerid != null) keys.push("p:" + current.playerid);
+        else {
+            const pos = current.dataset ? current.dataset.position : null;
+            if (pos != null) keys.push("s:" + pos);
+        }
+    }
+    if (!keys.length) return;
+    const o = {};
+    if (opts) for (const k in opts) o[k] = opts[k];
+    const toKey = function (pl) {
+        if (!pl) return "";
+        return pl.playerid != null ? "p:" + pl.playerid : "s:" + (pl.dataset && pl.dataset.position != null ? pl.dataset.position : "");
+    };
+    if (o.from) {
+        const fk = toKey(o.from);
+        if (fk.length > 2) o.from = fk;
+        else delete o.from;
+    }
+    if (o.link) {
+        const lk = toKey(o.link);
+        if (lk.length > 2) o.link = lk;
+        else delete o.link;
+    }
+    game.broadcastAll(function (keys2, theme2, opts2) {
+        if (lib.shuoyeFxRender) lib.shuoyeFxRender(keys2, theme2, opts2);
+    }, keys, theme, o);
+};
+lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
+    try {
+        if (typeof document === "undefined" || !document.body) return;
+        if (lib.config && lib.config.animation === false) return;
+        const doc = document;
+        const parent = game.chess && ui.chess ? ui.chess : ui.arena;
+        if (!parent || typeof parent.appendChild !== "function") return;
+        const NS = "http://www.w3.org/2000/svg";
+        const low = !!(lib.config && lib.config.low_performance);
+        const rnd = function (a, b) { return a + Math.random() * (b - a); };
+        const pick = function (arr) { return arr[Math.floor(Math.random() * arr.length)]; };
+        // 全局放慢系数：所有演出的时长与间隔统一按此放大（改这一处即可调节整体快慢）
+        const SPEED = 1.5;
+        const T = function (el, frames, dur, delay, ease) {
+            try { el.animate(frames, { duration: dur * SPEED, delay: (delay || 0) * SPEED, easing: ease || "linear", fill: "both" }); } catch (e) {}
+        };
+        const mk = function (box, css) {
+            const el = doc.createElement("div");
+            el.style.cssText = css || "";
+            box.appendChild(el);
+            return el;
+        };
+        if (!doc.getElementById("shuoye-fx-style-v1")) {
+            const st = doc.createElement("style");
+            st.id = "shuoye-fx-style-v1";
+            st.textContent = ".shuoye-fx-box{position:absolute;left:0;top:0;width:0;height:0;overflow:visible;pointer-events:none;z-index:46;}" +
+                ".shuoye-fx-box>*{position:absolute;left:0;top:0;pointer-events:none;}" +
+                ".shuoye-fx-screen{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:44;}";
+            (doc.head || doc.body).appendChild(st);
+        }
+        const screenTint = function (bg, peak, dur) {
+            const s = doc.createElement("div");
+            s.className = "shuoye-fx-screen";
+            s.style.background = bg;
+            s.style.opacity = "0";
+            parent.appendChild(s);
+            T(s, [{ opacity: 0 }, { opacity: peak, offset: 0.18 }, { opacity: 0 }], dur, 0, "ease-out");
+            setTimeout(function () { if (s.parentNode) s.parentNode.removeChild(s); }, dur * SPEED + 260);
+        };
+        const shake = function (pl, amp, dur, delay, pulse) {
+            try {
+                const av = pl && pl.node ? pl.node.avatar : null;
+                if (!av || typeof av.animate !== "function") return;
+                const frames = pulse
+                    ? [{ transform: "scale(1)" }, { transform: "scale(1.1)", offset: 0.4 }, { transform: "scale(1)" }]
+                    : [
+                        { transform: "translate(0px,0px)" },
+                        { transform: "translate(" + -amp + "px," + amp * 0.4 + "px)", offset: 0.2 },
+                        { transform: "translate(" + amp * 0.8 + "px," + -amp * 0.5 + "px)", offset: 0.45 },
+                        { transform: "translate(" + -amp * 0.5 + "px," + amp * 0.3 + "px)", offset: 0.7 },
+                        { transform: "translate(0px,0px)" },
+                    ];
+                av.animate(frames, { duration: dur * SPEED, delay: (delay || 0) * SPEED, easing: "ease-out" });
+            } catch (e) {}
+        };
+        const shockRing = function (box, size, color, dur, delay, bw) {
+            const e = mk(box, "opacity:0;border-radius:50%;box-sizing:border-box;width:" + size + "px;height:" + size + "px;border:" + (bw || 4) + "px solid " + color + ";box-shadow:0 0 16px " + color + ",inset 0 0 12px " + color + ";");
+            T(e, [
+                { opacity: 0, transform: "translate(-50%,-50%) scale(.12)" },
+                { opacity: 0.95, offset: 0.12, transform: "translate(-50%,-50%) scale(.3)" },
+                { opacity: 0, transform: "translate(-50%,-50%) scale(1)" },
+            ], dur, delay, "cubic-bezier(.14,.78,.24,1)");
+        };
+        const sparks = function (box, o) {
+            const n = Math.max(3, Math.round((o.n || 12) * (low ? 0.55 : 0.75)));
+            for (let i = 0; i < n; i++) {
+                const sz = rnd(3, 7);
+                const col = o.color || "#ffe27a";
+                const el = mk(box, "opacity:0;width:" + sz + "px;height:" + sz + "px;border-radius:50%;background:" + col + ";box-shadow:0 0 8px " + col + ";");
+                const a = rnd(0, Math.PI * 2);
+                const r0 = o.r0 || 10;
+                const d = rnd(o.dmin || 50, o.dmax || 170);
+                const x0 = Math.cos(a) * r0, y0 = Math.sin(a) * r0;
+                const ex = Math.cos(a) * d, ey = Math.sin(a) * d + (o.gy || 0);
+                T(el, [
+                    { opacity: 0, transform: "translate(" + (x0 - sz / 2) + "px," + (y0 - sz / 2) + "px) scale(.5)" },
+                    { opacity: 1, offset: 0.14, transform: "translate(" + (x0 - sz / 2) + "px," + (y0 - sz / 2) + "px) scale(1)" },
+                    { opacity: 0, transform: "translate(" + (ex - sz / 2) + "px," + (ey - sz / 2) + "px) scale(.2)" },
+                ], o.dur || rnd(520, 880), (o.delay || 0) + rnd(0, o.jitter || 120), "cubic-bezier(.14,.8,.28,1)");
+            }
+        };
+        const taper = function (pts, w1, w2) {
+            const left = [], right = [];
+            for (let i = 0; i < pts.length; i++) {
+                const t = i / (pts.length - 1);
+                const w = (w1 + (w2 - w1) * t) / 2;
+                const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+                const dx = b[0] - a[0], dy = b[1] - a[1];
+                const len = Math.sqrt(dx * dx + dy * dy) || 1;
+                const px = -dy / len, py = dx / len;
+                left.push([pts[i][0] + px * w, pts[i][1] + py * w]);
+                right.push([pts[i][0] - px * w, pts[i][1] - py * w]);
+            }
+            let d = "M " + left[0][0] + " " + left[0][1];
+            for (let i = 1; i < left.length; i++) d += " L " + left[i][0] + " " + left[i][1];
+            for (let i = right.length - 1; i >= 0; i--) d += " L " + right[i][0] + " " + right[i][1];
+            return d + " Z";
+        };
+        const jag = function (x1, y1, x2, y2, segs, amp) {
+            const pts = [];
+            for (let i = 0; i <= segs; i++) {
+                const t = i / segs;
+                const wob = i === 0 || i === segs ? 0 : amp * Math.sin(Math.PI * t);
+                const dx = x2 - x1, dy = y2 - y1;
+                const len = Math.sqrt(dx * dx + dy * dy) || 1;
+                const px = -dy / len, py = dx / len;
+                const k = (Math.random() * 2 - 1) * wob;
+                pts.push([x1 + dx * t + px * k, y1 + dy * t + py * k]);
+            }
+            return pts;
+        };
+        // 画布只按闪电实际包围盒开：原来固定 2400x2400 再加 feGaussianBlur 很吃性能
+        const bolt = function (box, o) {
+            const pts = jag(o.x1, o.y1, o.x2, o.y2, o.segs || 7, o.amp != null ? o.amp : 24);
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            for (let i = 0; i < pts.length; i++) {
+                if (pts[i][0] < minX) minX = pts[i][0];
+                if (pts[i][0] > maxX) maxX = pts[i][0];
+                if (pts[i][1] < minY) minY = pts[i][1];
+                if (pts[i][1] > maxY) maxY = pts[i][1];
+            }
+            const W = o.w || 16;
+            const pad = W * 3.4 + 14;
+            minX -= pad; minY -= pad; maxX += pad; maxY += pad;
+            const vw = Math.max(24, maxX - minX), vh = Math.max(24, maxY - minY);
+            const svg = doc.createElementNS(NS, "svg");
+            svg.setAttribute("viewBox", minX + " " + minY + " " + vw + " " + vh);
+            svg.setAttribute("width", String(Math.ceil(vw)));
+            svg.setAttribute("height", String(Math.ceil(vh)));
+            svg.style.cssText = "position:absolute;left:" + minX + "px;top:" + minY + "px;width:" + Math.ceil(vw) + "px;height:" + Math.ceil(vh) + "px;overflow:visible;opacity:0;";
+            box.appendChild(svg);
+            // 只给最外层辉光加一次轻模糊，抹平多层锥形的色带；其余层保持硬边（比原来全程 blur 便宜很多）
+            const uid = "sf" + Math.random().toString(36).slice(2, 8);
+            const defs = doc.createElementNS(NS, "defs");
+            svg.appendChild(defs);
+            const fl = doc.createElementNS(NS, "filter");
+            fl.setAttribute("id", uid);
+            fl.setAttribute("x", "-25%"); fl.setAttribute("y", "-25%");
+            fl.setAttribute("width", "150%"); fl.setAttribute("height", "150%");
+            const bl = doc.createElementNS(NS, "feGaussianBlur");
+            bl.setAttribute("stdDeviation", String(Math.max(1.6, W * 0.42)));
+            fl.appendChild(bl); defs.appendChild(fl);
+            const add = function (w, fill, op, soft) {
+                const p = doc.createElementNS(NS, "path");
+                p.setAttribute("d", taper(pts, w, w * 0.14));
+                p.setAttribute("fill", fill);
+                p.setAttribute("opacity", String(op));
+                if (soft) p.setAttribute("filter", "url(#" + uid + ")");
+                svg.appendChild(p);
+            };
+            add(W * 3.4, o.glow || "#6fc8ff", 0.13, true);
+            add(W * 2.2, o.glow || "#6fc8ff", 0.24);
+            add(W * 1.35, o.color || "#dff1ff", 0.5);
+            add(W * 0.7, o.color || "#dff1ff", 0.95);
+            add(W * 0.2, "#ffffff", 1);
+            T(svg, [{ opacity: 0 }, { opacity: 1, offset: 0.12 }, { opacity: 1, offset: 0.55 }, { opacity: 0 }], o.dur || 340, o.delay || 0, "ease-out");
+        };
+        // 收尖弧形刃面（同英卡洛斯刀光）
+        const blade = function (box, o) {
+            const len = Math.max(60, o.len);
+            const thick = Math.max(4, o.thick != null ? o.thick : len * 0.13);
+            const bow = Math.abs(o.curve != null ? o.curve : len * 0.16);
+            const flip = o.curve < 0 ? -1 : 1;
+            const half = len / 2;
+            const oY = bow + thick, iY = bow - thick;
+            const pad = thick * 2.4 + 30;
+            const vbW = len + pad * 2, vbH = oY * 2 + pad * 2;
+            const tx = (o.dx || 0) - vbW / 2, ty = (o.dy || 0) - vbH / 2;
+            const ang = o.ang || 0;
+            const svg = doc.createElementNS(NS, "svg");
+            svg.setAttribute("viewBox", -vbW / 2 + " " + -vbH / 2 + " " + vbW + " " + vbH);
+            svg.setAttribute("width", String(vbW));
+            svg.setAttribute("height", String(vbH));
+            svg.style.cssText = "position:absolute;left:0;top:0;width:" + vbW + "px;height:" + vbH + "px;overflow:visible;opacity:0;transform-origin:50% 50%;";
+            box.appendChild(svg);
+            const TT = function (a, s) { return "translate(" + tx + "px," + ty + "px) rotate(" + a + "deg) scaleY(" + flip + ") scale(" + s + ")"; };
+            svg.style.transform = TT(ang, 1);
+            const uid = "sb" + Math.random().toString(36).slice(2, 8);
+            const defs = doc.createElementNS(NS, "defs");
+            svg.appendChild(defs);
+            const fl = doc.createElementNS(NS, "filter");
+            fl.setAttribute("id", uid + "f");
+            fl.setAttribute("x", "-40%"); fl.setAttribute("y", "-90%");
+            fl.setAttribute("width", "180%"); fl.setAttribute("height", "280%");
+            const bl = doc.createElementNS(NS, "feGaussianBlur");
+            bl.setAttribute("stdDeviation", String(Math.max(2.2, thick * 0.5)));
+            fl.appendChild(bl); defs.appendChild(fl);
+            const grad = doc.createElementNS(NS, "linearGradient");
+            grad.setAttribute("id", uid + "g");
+            grad.setAttribute("gradientUnits", "userSpaceOnUse");
+            grad.setAttribute("x1", "0"); grad.setAttribute("y1", String(-iY));
+            grad.setAttribute("x2", "0"); grad.setAttribute("y2", String(-oY));
+            [["0", o.glow, 0], ["0.2", o.glow, 0.45], ["0.55", o.color, 0.95], ["0.85", o.edge, 1], ["1", "#ffffff", 1]].forEach(function (s) {
+                const st = doc.createElementNS(NS, "stop");
+                st.setAttribute("offset", s[0]);
+                st.setAttribute("stop-color", s[1]);
+                st.setAttribute("stop-opacity", String(s[2]));
+                grad.appendChild(st);
+            });
+            defs.appendChild(grad);
+            const cres = function (t, c, xs, ys) {
+                const a = c + t, b = c - t;
+                return "M " + (-half + xs) + " " + ys + " Q " + xs + " " + (ys - a * 2) + " " + (half + xs) + " " + ys + " Q " + xs + " " + (ys - b * 2) + " " + (-half + xs) + " " + ys + " Z";
+            };
+            const arc = function (xs, ys) {
+                const k = bow + thick;
+                return "M " + (-half + xs) + " " + ys + " Q " + xs + " " + (ys - k * 2) + " " + (half + xs) + " " + ys;
+            };
+            const P = function (d, attrs) {
+                const p = doc.createElementNS(NS, "path");
+                p.setAttribute("d", d);
+                for (const k in attrs) p.setAttribute(k, attrs[k]);
+                svg.appendChild(p);
+            };
+            const trailN = o.trail != null ? o.trail : 3;
+            for (let i = trailN; i >= 1; i--) {
+                P(cres(thick * (1 - i * 0.12), bow * (1 + i * 0.05), -i * len * 0.055, i * thick * 0.35), {
+                    fill: o.glow, opacity: String(0.5 / (i + 0.6)),
+                });
+            }
+            P(cres(thick * 1.08, bow, 0, 0), { fill: o.glow, opacity: "0.75", filter: "url(#" + uid + "f)" });
+            P(cres(thick * 0.88, bow, 0, 0), { fill: "url(#" + uid + "g)", opacity: "0.97" });
+            P(arc(0, 0), { fill: "none", stroke: "#ffffff", "stroke-width": String(Math.max(1, thick * 0.13)), "stroke-linecap": "round", opacity: "0.95" });
+            T(svg, [
+                { opacity: 0, transform: TT(ang - 6, 0.62) },
+                { opacity: 1, offset: 0.18, transform: TT(ang, 1) },
+                { opacity: 1, offset: 0.58, transform: TT(ang + 3, 1.07) },
+                { opacity: 0, transform: TT(ang + 8, 1.14) },
+            ], (o.dur || 300) + 420, o.delay, "cubic-bezier(.16,.8,.28,1)");
+        };
+        const all = (game.players || []).concat(game.dead || []);
+        const find = function (key) {
+            const s = String(key || "");
+            const pre = s.slice(0, 2), val = s.slice(2);
+            if (pre === "p:") {
+                // 召唤物（咎骸/魔影/V）不一定进 game.players/game.dead：
+                // 按本包既有写法（skill.js 里 8 处）先查 lib.playerOL / game.playerMap。
+                const byId = (lib.playerOL && lib.playerOL[val]) || (game.playerMap && game.playerMap[val]);
+                if (byId) return byId;
+            }
+            for (let i = 0; i < all.length; i++) {
+                const cur = all[i];
+                if (!cur) continue;
+                if (pre === "p:") { if (cur.playerid != null && String(cur.playerid) === val) return cur; }
+                else if (cur.dataset && String(cur.dataset.position) === val) return cur;
+            }
+            return null;
+        };
+        const list = (Array.isArray(keys) ? keys : [keys]).map(find).filter(Boolean);
+        if (!list.length) {
+            // 各端收到召唤物可能比特效广播晚一步：隔 220ms 重解析，最多两次；
+            // 重试用尽后仍然找不到就照常往下走（不再错退到别的角色身上）
+            const left = typeof noRetry == "number" ? noRetry : 2;
+            if (left > 0) {
+                setTimeout(function () {
+                    try { lib.shuoyeFxRender(keys, theme, opts, left - 1); } catch (e) {}
+                }, 220);
+                return;
+            }
+        }
+        // 特效框定位：沿用 getLeft()/offsetLeft，与引擎 game.linexy 同一坐标约定（勿改）
+        const boxOf = function (pl) {
+            const W = pl.offsetWidth || 240, H = pl.offsetHeight || 120;
+            const box = doc.createElement("div");
+            box.className = "shuoye-fx-box";
+            box.style.left = ((pl.getLeft ? pl.getLeft() : pl.offsetLeft || 0) + W / 2) + "px";
+            box.style.top = ((pl.getTop ? pl.getTop() : pl.offsetTop || 0) + H / 2) + "px";
+            parent.appendChild(box);
+            setTimeout(function () {
+                if (box.parentNode) box.parentNode.removeChild(box);
+            }, 3200 * SPEED);
+            return { box: box, W: W, H: H };
+        };
+        const burst = function (box, R, color, glow) {
+            const f = mk(box, "opacity:0;border-radius:50%;width:" + R * 2.8 + "px;height:" + R * 2.8 + "px;background:radial-gradient(circle,rgba(255,255,255,.98) 0%," + glow + " 20%," + color + " 42%,rgba(0,0,0,0) 72%);");
+            T(f, [
+                { opacity: 0, transform: "translate(-50%,-50%) scale(.12)" },
+                { opacity: 1, offset: 0.22, transform: "translate(-50%,-50%) scale(1)" },
+                { opacity: 0, transform: "translate(-50%,-50%) scale(1.3)" },
+            ], 620, 0, "cubic-bezier(.12,.76,.24,1)");
+        };
+        const th = theme;
+        if (th === "spark") {
+            for (const pl of list) {
+                const b = boxOf(pl);
+                sparks(b.box, { n: low ? 6 : 14, color: "#ffe884", dmin: 40, dmax: 150, r0: 12, dur: 560 });
+                const f = mk(b.box, "opacity:0;border-radius:50%;width:" + b.W * 1.2 + "px;height:" + b.W * 1.2 + "px;background:radial-gradient(circle,rgba(255,255,220,.9) 0%,rgba(255,214,90,.5) 40%,rgba(255,190,60,0) 72%);");
+                T(f, [{ opacity: 0, transform: "translate(-50%,-50%) scale(.2)" }, { opacity: .9, offset: .3, transform: "translate(-50%,-50%) scale(1)" }, { opacity: 0, transform: "translate(-50%,-50%) scale(1.35)" }], 420, 0, "ease-out");
+            }
+            return;
+        }
+        if (th === "flash") {
+            for (const pl of list) {
+                const b = boxOf(pl);
+                bolt(b.box, { x1: -b.W * 1.6, y1: -b.H * 1.6, x2: b.W * 1.6, y2: b.H * 1.2, w: 11, segs: 6, amp: 30, glow: "#8fd8ff", color: "#eaf7ff", blur: 6, dur: 260 });
+                sparks(b.box, { n: low ? 5 : 11, color: "#bfe9ff", dmin: 40, dmax: 150, dur: 520, jitter: 90 });
+            }
+            return;
+        }
+        if (th === "bolt") {
+            const hit = !(opts && opts.hit === false);
+            screenTint("rgba(210,235,255,.85)", hit ? 0.22 : 0.12, 420);
+            for (const pl of list) {
+                const b = boxOf(pl);
+                bolt(b.box, { x1: 0, y1: -b.H * 3.2, x2: 0, y2: 0, w: hit ? 30 : 17, segs: 8, amp: 38, glow: "#4fb0ff", color: "#cfeaff", blur: 9, dur: 340 });
+                bolt(b.box, { x1: -b.W * 1.1, y1: -b.H * 2.6, x2: b.W * 0.2, y2: 0, w: hit ? 14 : 8, segs: 6, amp: 26, glow: "#4fb0ff", color: "#bfe4ff", blur: 6, dur: 300, delay: 60 });
+                shockRing(b.box, b.W * 3.4, hit ? "#9fdcff" : "#7fa8c4", 620, 60, 5);
+                shockRing(b.box, b.W * 2.2, "#ffffff", 460, 150, 3);
+                sparks(b.box, { n: low ? 10 : 26, color: hit ? "#eaf7ff" : "#9dc6dd", dmin: 50, dmax: 230, dur: 660, jitter: 130 });
+                if (hit) burst(b.box, b.W * 1.9, "rgba(40,120,220,.6)", "rgba(170,225,255,.9)");
+                shake(pl, hit ? 6 : 3, 320, 60);
+            }
+            return;
+        }
+        if (th === "thunder") {
+            screenTint("rgba(120,190,255,.9)", 0.3, 520);
+            for (const pl of list) {
+                const b = boxOf(pl);
+                const R = Math.max(b.W, b.H);
+                const n = low ? 4 : 8;
+                for (let i = 0; i < n; i++) {
+                    const a = (Math.PI * 2 * i) / n + rnd(-0.3, 0.3);
+                    bolt(b.box, {
+                        x1: Math.cos(a) * R * 1.5, y1: Math.sin(a) * R * 1.5 - R * 1.2,
+                        x2: 0, y2: 0, w: 15, segs: 6, amp: 26,
+                        glow: "#63b8ff", color: "#dff0ff", blur: 7, dur: 300, delay: i * 28,
+                    });
+                }
+                burst(b.box, R * 1.6, "rgba(30,110,220,.55)", "rgba(150,215,255,.9)");
+                shockRing(b.box, R * 3.2, "#9fdcff", 640, 40, 5);
+                shockRing(b.box, R * 2.2, "#ffffff", 480, 130, 3);
+                sparks(b.box, { n: low ? 10 : 26, color: pick(["#eaf7ff", "#9fdcff", "#ffe884"]), dmin: 60, dmax: 260, dur: 680, jitter: 150 });
+                shake(pl, 7, 340, 40);
+            }
+            return;
+        }
+        if (th === "crossblade") {
+            screenTint("rgba(120,60,180,.85)", 0.28, 520);
+            for (const pl of list) {
+                const b = boxOf(pl);
+                const R = Math.max(b.W, b.H);
+                blade(b.box, { len: R * 4.4, ang: -28, curve: 42, thick: 19, glow: "#7a3ad0", color: "#2a0b52", edge: "#c79bff", trail: 3, dur: 320 });
+                blade(b.box, { len: R * 4.0, ang: 32, curve: -36, thick: 17, glow: "#c9973a", color: "#fff0c0", edge: "#ffffff", trail: 3, delay: 90, dur: 320 });
+                burst(b.box, R * 1.5, "rgba(90,30,170,.5)", "rgba(220,180,255,.85)");
+                shockRing(b.box, R * 3, "#c79bff", 620, 60, 5);
+                shockRing(b.box, R * 2, "#ffe0a0", 460, 150, 3);
+                for (let i = 0; i < (low ? 3 : 6); i++) {
+                    const sz = rnd(14, 26);
+                    const gold = i % 2 === 0;
+                    const sig = mk(b.box, "opacity:0;width:" + sz + "px;height:" + sz + "px;border:2px solid " + (gold ? "#ffd77a" : "#b98cff") + ";border-radius:" + (gold ? "50%" : "2px") + ";transform:rotate(45deg);box-shadow:0 0 12px " + (gold ? "#ffd77a" : "#b98cff") + ";");
+                    const a = rnd(0, Math.PI * 2), d = rnd(R * 0.5, R * 1.5);
+                    T(sig, [
+                        { opacity: 0, transform: "translate(" + -sz / 2 + "px," + -sz / 2 + "px) rotate(45deg) scale(.3)" },
+                        { opacity: 1, offset: .3, transform: "translate(" + (Math.cos(a) * d * .5 - sz / 2) + "px," + (Math.sin(a) * d * .5 - sz / 2) + "px) rotate(120deg) scale(1)" },
+                        { opacity: 0, transform: "translate(" + (Math.cos(a) * d - sz / 2) + "px," + (Math.sin(a) * d - sz / 2) + "px) rotate(210deg) scale(.5)" },
+                    ], 900, 120 + i * 70, "cubic-bezier(.14,.8,.28,1)");
+                }
+                shake(pl, 6, 320, 120);
+            }
+            return;
+        }
+        if (th === "avici") {
+            screenTint("rgba(30,0,50,.92)", 0.34, 700);
+            for (const pl of list) {
+                const b = boxOf(pl);
+                const R = Math.max(b.W, b.H);
+                const v = mk(b.box, "opacity:0;border-radius:50%;width:" + R * 3 + "px;height:" + R * 3 + "px;background:conic-gradient(from 0deg,rgba(20,0,40,0),rgba(120,30,200,.9),rgba(10,0,25,.35),rgba(160,40,220,.9),rgba(20,0,40,0),rgba(90,20,180,.85),rgba(10,0,25,.35),rgba(140,30,210,.9),rgba(20,0,40,0));");
+                T(v, [
+                    { opacity: 0, transform: "translate(-50%,-50%) rotate(0deg) scale(1.5)" },
+                    { opacity: .95, offset: .5, transform: "translate(-50%,-50%) rotate(300deg) scale(1)" },
+                    { opacity: 0, transform: "translate(-50%,-50%) rotate(620deg) scale(.2)" },
+                ], 820, 0, "cubic-bezier(.4,0,.6,1)");
+                const core = mk(b.box, "opacity:0;border-radius:50%;width:" + R * 1.1 + "px;height:" + R * 1.1 + "px;background:radial-gradient(circle,rgba(0,0,0,.98) 0%,rgba(45,0,80,.9) 42%,rgba(150,30,220,.45) 66%,rgba(150,30,220,0) 76%);");
+                T(core, [{ opacity: 0, transform: "translate(-50%,-50%) scale(1.6)" }, { opacity: 1, offset: .7, transform: "translate(-50%,-50%) scale(.6)" }, { opacity: 0, transform: "translate(-50%,-50%) scale(.2)" }], 620, 0, "cubic-bezier(.55,0,.9,.45)");
+                const nm = low ? 10 : 24;
+                for (let i = 0; i < nm; i++) {
+                    const sz = rnd(3, 7);
+                    const col = pick(["#c79bff", "#8a4dff", "#ffffff", "#ff9ae0"]);
+                    const el = mk(b.box, "opacity:0;width:" + sz + "px;height:" + sz + "px;border-radius:50%;background:" + col + ";box-shadow:0 0 8px " + col + ";");
+                    const a = rnd(0, Math.PI * 2), r0 = rnd(R * 0.8, R * 1.5);
+                    const x0 = Math.cos(a) * r0, y0 = Math.sin(a) * r0;
+                    T(el, [
+                        { opacity: 0, transform: "translate(" + (x0 - sz / 2) + "px," + (y0 - sz / 2) + "px) scale(1)" },
+                        { opacity: 1, offset: .18, transform: "translate(" + (x0 * .8 - sz / 2) + "px," + (y0 * .8 - sz / 2) + "px) scale(1)" },
+                        { opacity: 0, transform: "translate(" + (-sz / 2) + "px," + (-sz / 2) + "px) scale(.2)" },
+                    ], rnd(520, 720), rnd(0, 180), "cubic-bezier(.55,0,.9,.45)");
+                }
+                shockRing(b.box, R * 3.2, "#a25cff", 700, 420, 6);
+                burst(b.box, R * 1.8, "rgba(120,20,200,.55)", "rgba(210,150,255,.9)");
+                shake(pl, 8, 360, 380);
+            }
+            return;
+        }
+        if (th === "holybeam") {
+            screenTint("rgba(255,225,140,.8)", 0.3, 760);
+            for (const pl of list) {
+                const b = boxOf(pl);
+                const R = Math.max(b.W, b.H);
+                const col = mk(b.box, "opacity:0;left:0;top:" + b.H / 2 + "px;width:" + Math.max(56, b.W * 0.36) + "px;height:" + b.H * 3 + "px;transform-origin:50% 100%;border-radius:46px 46px 10px 10px;background:linear-gradient(to top,rgba(255,250,210,.98) 0%,rgba(255,214,100,.88) 32%,rgba(255,140,60,.38) 72%,rgba(255,110,50,0) 100%);box-shadow:0 0 28px rgba(255,214,100,.8),0 0 64px rgba(255,140,60,.5);");
+                T(col, [{ opacity: 0, transform: "translate(-50%,-100%) scaleY(0)" }, { opacity: 1, offset: .3, transform: "translate(-50%,-100%) scaleY(1)" }, { opacity: 0, transform: "translate(-50%,-100%) scaleY(1.05)" }], 1500, 0, "cubic-bezier(.2,.8,.2,1)");
+                shockRing(b.box, R * 2.8, "#ffd970", 720, 0, 5);
+                shockRing(b.box, R * 1.9, "#ff9e38", 560, 180, 3);
+                sparks(b.box, { n: low ? 10 : 22, color: pick(["#ffe27a", "#fff3b0", "#ffb347"]), dmin: 70, dmax: 220, gy: -50, dur: 900, jitter: 320 });
+                shake(pl, 0, 900, 0, true);
+            }
+            return;
+        }
+        if (th === "holyhalo") {
+            for (const pl of list) {
+                const b = boxOf(pl);
+                const R = Math.max(b.W, b.H);
+                const halo = mk(b.box, "opacity:0;border-radius:50%;box-sizing:border-box;width:" + R * 2.4 + "px;height:" + R * 2.4 + "px;border:3px solid #ffd970;box-shadow:0 0 22px #ffd970,inset 0 0 18px rgba(255,214,100,.6);");
+                T(halo, [{ opacity: 0, transform: "translate(-50%,-50%) scale(.25,.1)" }, { opacity: 1, offset: .35, transform: "translate(-50%,-50%) scale(1,1)" }, { opacity: 0, transform: "translate(-50%,-50%) scale(1.25,.6)" }], 760, 0, "cubic-bezier(.14,.8,.28,1)");
+                const gl = mk(b.box, "opacity:0;border-radius:50%;width:" + R * 1.6 + "px;height:" + R * 1.6 + "px;background:radial-gradient(circle,rgba(255,255,225,.9) 0%,rgba(255,214,110,.55) 42%,rgba(255,190,70,0) 74%);");
+                T(gl, [{ opacity: 0, transform: "translate(-50%,-50%) scale(.3)" }, { opacity: .95, offset: .3, transform: "translate(-50%,-50%) scale(1)" }, { opacity: 0, transform: "translate(-50%,-50%) scale(1.3)" }], 560, 0, "ease-out");
+                sparks(b.box, { n: low ? 8 : 18, color: pick(["#ffe27a", "#fff3b0", "#ffffff"]), dmin: 50, dmax: 180, gy: -30, dur: 720, jitter: 200 });
+                shake(pl, 0, 620, 0, true);
+            }
+            return;
+        }
+        if (th === "triune") {
+            const type = (opts && opts.type) || "basic";
+            for (const pl of list) {
+                const b = boxOf(pl);
+                const R = Math.max(b.W, b.H);
+                if (type === "trick") {
+                    screenTint("rgba(60,0,70,.8)", 0.22, 480);
+                    const e = mk(b.box, "opacity:0;border-radius:50%;width:" + R * 2.4 + "px;height:" + R * 2.4 + "px;background:conic-gradient(from 0deg,rgba(40,0,60,0),rgba(160,30,220,.85),rgba(20,0,40,.3),rgba(120,20,190,.85),rgba(40,0,60,0),rgba(150,30,210,.8),rgba(40,0,60,0));");
+                    T(e, [{ opacity: 0, transform: "translate(-50%,-50%) rotate(0) scale(1.35)" }, { opacity: .9, offset: .5, transform: "translate(-50%,-50%) rotate(240deg) scale(.9)" }, { opacity: 0, transform: "translate(-50%,-50%) rotate(520deg) scale(.35)" }], 700, 0, "cubic-bezier(.4,0,.6,1)");
+                    sparks(b.box, { n: low ? 8 : 18, color: pick(["#b98cff", "#ff7ad0", "#ffffff"]), dmin: 50, dmax: 190, gy: 26, dur: 640, jitter: 160 });
+                    shake(pl, 5, 320, 60);
+                } else if (type === "equip") {
+                    screenTint("rgba(20,20,50,.8)", 0.2, 460);
+                    for (let i = 0; i < (low ? 2 : 4); i++) {
+                        const len = R * rnd(1.6, 2.4);
+                        const link = mk(b.box, "opacity:0;height:6px;border-radius:4px;background:repeating-linear-gradient(90deg,rgba(190,160,255,.95) 0 12px,rgba(90,60,170,.6) 12px 22px);box-shadow:0 0 12px rgba(170,120,255,.9);width:0px;");
+                        const a = rnd(0, Math.PI * 2);
+                        link.style.transformOrigin = "0 50%";
+                        link.style.transform = "rotate(" + (a * 180 / Math.PI) + "deg)";
+                        T(link, [
+                            { opacity: 0, width: "0px" },
+                            { opacity: 1, offset: .35, width: len * .7 + "px" },
+                            { opacity: 0, width: len + "px" },
+                        ], 640, i * 70, "cubic-bezier(.2,.8,.2,1)");
+                    }
+                    shockRing(b.box, R * 2.4, "#b98cff", 560, 40, 4);
+                    shake(pl, 5, 320, 80);
+                } else {
+                    const f = mk(b.box, "opacity:0;border-radius:50%;width:" + R * 2.2 + "px;height:" + R * 2.2 + "px;background:radial-gradient(circle,rgba(255,255,230,.95) 0%,rgba(255,214,110,.6) 42%,rgba(255,190,70,0) 74%);");
+                    T(f, [{ opacity: 0, transform: "translate(-50%,-50%) scale(.25)" }, { opacity: .95, offset: .3, transform: "translate(-50%,-50%) scale(1)" }, { opacity: 0, transform: "translate(-50%,-50%) scale(1.3)" }], 540, 0, "ease-out");
+                    sparks(b.box, { n: low ? 8 : 18, color: pick(["#ffe27a", "#fff3b0", "#ffffff"]), dmin: 50, dmax: 190, gy: -28, dur: 680, jitter: 180 });
+                }
+            }
+            return;
+        }
+        if (th === "sigil") {
+            screenTint("rgba(25,15,60,.85)", 0.28, 620);
+            for (const pl of list) {
+                const b = boxOf(pl);
+                const R = Math.max(b.W, b.H);
+                const ring = mk(b.box, "opacity:0;border-radius:50%;box-sizing:border-box;width:" + R * 3.2 + "px;height:" + R * 3.2 + "px;border:3px solid rgba(150,110,255,.9);box-shadow:0 0 22px rgba(130,80,255,.85),inset 0 0 20px rgba(130,80,255,.5);");
+                T(ring, [{ opacity: 0, transform: "translate(-50%,-50%) rotate(0deg) scale(1.5)" }, { opacity: 1, offset: .35, transform: "translate(-50%,-50%) rotate(140deg) scale(.62)" }, { opacity: 0, transform: "translate(-50%,-50%) rotate(300deg) scale(.3)" }], 900, 0, "cubic-bezier(.32,.05,.28,1)");
+                for (let i = 0; i < (low ? 3 : 6); i++) {
+                    const sz = rnd(12, 22);
+                    const rune = mk(b.box, "opacity:0;width:" + sz + "px;height:" + sz + "px;border:2px solid rgba(160,120,255,.95);border-radius:3px;transform:rotate(45deg);box-shadow:0 0 12px rgba(150,100,255,.9);");
+                    const a = (Math.PI * 2 * i) / 6;
+                    const d = R * 1.5;
+                    T(rune, [
+                        { opacity: 0, transform: "translate(" + (Math.cos(a) * d - sz / 2) + "px," + (Math.sin(a) * d - sz / 2) + "px) rotate(45deg) scale(1)" },
+                        { opacity: 1, offset: .4, transform: "translate(" + (Math.cos(a) * d * .45 - sz / 2) + "px," + (Math.sin(a) * d * .45 - sz / 2) + "px) rotate(170deg) scale(.8)" },
+                        { opacity: 0, transform: "translate(" + (-sz / 2) + "px," + (-sz / 2) + "px) rotate(300deg) scale(.3)" },
+                    ], 860, i * 60, "cubic-bezier(.32,.05,.28,1)");
+                }
+                for (let i = 0; i < (low ? 2 : 4); i++) {
+                    const a = rnd(0, Math.PI * 2);
+                    const len = R * rnd(1.2, 1.9);
+                    const chain = mk(b.box, "opacity:0;height:5px;border-radius:3px;background:repeating-linear-gradient(90deg,rgba(120,90,220,.95) 0 10px,rgba(40,20,90,.6) 10px 18px);box-shadow:0 0 10px rgba(110,70,220,.9);width:0px;");
+                    chain.style.transformOrigin = "0 50%";
+                    chain.style.transform = "rotate(" + (a * 180 / Math.PI) + "deg)";
+                    T(chain, [{ opacity: 0, width: "0px" }, { opacity: 1, offset: .4, width: len * .75 + "px" }, { opacity: 0, width: len + "px" }], 720, 100 + i * 80, "cubic-bezier(.2,.8,.2,1)");
+                }
+                shake(pl, 5, 320, 120);
+            }
+            return;
+        }
+        if (th === "netherBuff") {
+            for (const pl of list) {
+                const b = boxOf(pl);
+                const R = Math.max(b.W, b.H);
+                const up = mk(b.box, "opacity:0;left:0;top:" + b.H / 2 + "px;width:" + Math.max(48, b.W * 0.34) + "px;height:" + b.H * 2.2 + "px;transform-origin:50% 100%;border-radius:40px 40px 8px 8px;background:linear-gradient(to top,rgba(180,255,170,.9) 0%,rgba(90,220,140,.7) 36%,rgba(40,160,110,.3) 74%,rgba(30,140,100,0) 100%);box-shadow:0 0 22px rgba(120,230,150,.7);");
+                T(up, [{ opacity: 0, transform: "translate(-50%,-100%) scaleY(0)" }, { opacity: 1, offset: .35, transform: "translate(-50%,-100%) scaleY(1)" }, { opacity: 0, transform: "translate(-50%,-100%) scaleY(1.05)" }], 900, 0, "cubic-bezier(.2,.8,.2,1)");
+                sparks(b.box, { n: low ? 6 : 14, color: pick(["#9dffb0", "#d6ffd0", "#5fe08a"]), dmin: 40, dmax: 150, gy: -40, dur: 720, jitter: 220 });
+                shake(pl, 0, 620, 0, true);
+            }
+            return;
+        }
+        if (th === "bone") {
+            screenTint("rgba(15,25,20,.85)", 0.26, 620);
+            // 分身（召唤物）身上出骸骨与魂雾；被夺技能的原角色由 opts.link 指定，锁链从分身射向它
+            const linkPl = opts && opts.link ? find(opts.link) : null;
+            // 骸骨/魂雾只画在召唤物身上：找不到就宁可不画，也不要错到别的角色
+            const primary = list;
+            for (const pl of primary) {
+                const b = boxOf(pl);
+                const R = Math.max(b.W, b.H);
+                const n = low ? 4 : 8;
+                for (let i = 0; i < n; i++) {
+                    const h = R * rnd(0.8, 1.5);
+                    const w = h * 0.22;
+                    const a = (Math.PI * 2 * i) / n + rnd(-0.3, 0.3);
+                    const x = Math.cos(a) * R * 0.9, y = Math.sin(a) * R * 0.55;
+                    const bone = mk(b.box, "opacity:0;left:0;top:0;width:" + w + "px;height:" + h + "px;transform-origin:50% 100%;background:linear-gradient(to top,rgba(210,225,215,.95),rgba(150,175,165,.75));border-radius:" + (w * 0.5) + "px " + (w * 0.5) + "px " + (w * 0.28) + "px " + (w * 0.28) + "px;box-shadow:0 0 12px rgba(180,220,200,.7);");
+                    const rot = a * 180 / Math.PI + 90;
+                    T(bone, [
+                        { opacity: 0, transform: "translate(" + (x - w / 2) + "px," + (y - h / 2 + h) + "px) rotate(" + rot + "deg) scaleY(.2)" },
+                        { opacity: 1, offset: .35, transform: "translate(" + (x - w / 2) + "px," + (y - h / 2) + "px) rotate(" + rot + "deg) scaleY(1)" },
+                        { opacity: 0, transform: "translate(" + (x - w / 2) + "px," + (y - h / 2 + h * .5) + "px) rotate(" + rot + "deg) scaleY(.4)" },
+                    ], 820, i * 45, "cubic-bezier(.16,.84,.28,1)");
+                }
+                const mist = mk(b.box, "opacity:0;border-radius:50%;width:" + R * 2.6 + "px;height:" + R * 2.6 + "px;background:radial-gradient(circle,rgba(200,230,215,.55) 0%,rgba(120,180,155,.32) 40%,rgba(60,110,95,0) 72%);");
+                T(mist, [{ opacity: 0, transform: "translate(-50%,-50%) scale(.4)" }, { opacity: .8, offset: .35, transform: "translate(-50%,-50%) scale(1)" }, { opacity: 0, transform: "translate(-50%,-50%) scale(1.2)" }], 900, 0, "ease-out");
+                // 暗色锁链：优先从分身射向被夺取技能的原角色；没有指定就随机方向
+                let dx = 0, dy = 0, chainLen = R * 2.4;
+                const px = (pl.getLeft ? pl.getLeft() : pl.offsetLeft || 0) + b.W / 2;
+                const py = (pl.getTop ? pl.getTop() : pl.offsetTop || 0) + b.H / 2;
+                if (linkPl && linkPl !== pl) {
+                    const lw = linkPl.offsetWidth || 240, lh = linkPl.offsetHeight || 120;
+                    dx = (linkPl.getLeft ? linkPl.getLeft() : linkPl.offsetLeft || 0) + lw / 2 - px;
+                    dy = (linkPl.getTop ? linkPl.getTop() : linkPl.offsetTop || 0) + lh / 2 - py;
+                    chainLen = Math.sqrt(dx * dx + dy * dy) || R * 2.4;
+                    const l = Math.sqrt(dx * dx + dy * dy) || 1;
+                    dx /= l; dy /= l;
+                } else {
+                    const a0 = rnd(0, Math.PI * 2);
+                    dx = Math.cos(a0); dy = Math.sin(a0);
+                }
+                const chainAng = (Math.atan2(dy, dx) * 180) / Math.PI;
+                const chain = mk(b.box, "opacity:0;height:5px;border-radius:3px;background:repeating-linear-gradient(90deg,rgba(180,210,195,.95) 0 11px,rgba(60,95,82,.6) 11px 19px);box-shadow:0 0 12px rgba(160,200,180,.9);width:0px;");
+                chain.style.transformOrigin = "0 50%";
+                chain.style.transform = "rotate(" + chainAng + "deg)";
+                T(chain, [{ opacity: 0, width: "0px" }, { opacity: 1, offset: .45, width: chainLen * .8 + "px" }, { opacity: 0, width: chainLen + "px" }], 760, 140, "cubic-bezier(.2,.8,.2,1)");
+                shake(pl, 5, 340, 140);
+            }
+            return;
+        }
+    } catch (e) {}
+};
+
 // ===== 【崔格】摄政王 公共入口：铁腕阵营判定 / 立绘视频 / 体力和上限免疫 =====
 // 这些函数会被 game.broadcastAll 或联机序列化下发给客机执行，
 // 所以挂在全局 lib.shuoyeCuige 上，回调里只依赖全局 lib/game/ui/get/_status，不引用模块闭包变量。
@@ -22313,6 +22899,7 @@ shuoye_diedai: {
                 target = result.targets[0];
             }
             player.line(target, "green");
+            lib.shuoyeFxShow(target, "crossblade", { from: player });
             if (target.isAlive() && target.countCards("he") > 0) {
                 await target.randomDiscard({ discarder: player, position: "he", random: true, num: 1 });
             }
@@ -22411,6 +22998,7 @@ shuoye_diedai: {
                     .forResult();
                 if (result3.cards && result3.cards.length) {
                     await player.give(result3.cards, target);
+                    lib.shuoyeFxShow(target, "holyhalo", { from: player });
                 }
             }
         },
@@ -22449,10 +23037,15 @@ shuoye_diedai: {
             }
             player.logSkill("shuoye_shengxie", target);
             if (types.basic.length) {
+                lib.shuoyeFxShow(player, "triune", { type: "basic" });
                 await player.draw(types.basic.length);
             }
             if (types.trick.length && target.isAlive()) {
+                lib.shuoyeFxShow(target, "triune", { type: "trick" });
                 await target.loseHp(types.trick.length);
+            }
+            if (types.equip.length && target.isAlive()) {
+                lib.shuoyeFxShow(target, "triune", { type: "equip" });
             }
             for (const card of types.equip) {
                 if (!target.isAlive()) {
@@ -22563,6 +23156,7 @@ shuoye_diedai: {
             }
             const target = result.targets[0];
             player.line(target, "green");
+            lib.shuoyeFxShow(target, "avici", { from: player });
             // 不用 logSkill：那会给技能名套【】；这里直接上带色的名字
             game.log(player, "对", target == player ? "#b自己" : target, "发动了", lib.translate["shuoye_cishenjiwujian"]);
             game.logv(player, "shuoye_cishenjiwujian", target);
@@ -22577,6 +23171,7 @@ shuoye_diedai: {
                 // 血真的掉了才算「因此受伤」：免伤、转移、护甲全吸收、被取消都不算
                 hurt = target.hp < hp;
                 if (!target.isAlive()) {
+                    lib.shuoyeFxShow(player, "holybeam");
                     await player.gainMaxHp(1);
                     await player.recover(1);
                 }
@@ -22585,6 +23180,7 @@ shuoye_diedai: {
                 await target.loseMaxHp(1);
                 // 被扣上限扣死也算「因此死亡」
                 if (!target.isAlive()) {
+                    lib.shuoyeFxShow(player, "holybeam");
                     await player.gainMaxHp(1);
                     await player.recover(1);
                 }
@@ -33749,6 +34345,7 @@ shuoye_shanxian: {
             const card = result && result.card ? result.card : null;
             const suit = card ? get.suit(card) : null;
             const hit = !!(suit && range.includes(suit));
+            lib.shuoyeFxShow(target, "bolt", { hit: hit });
             try {
                 target.tryJudgeAnimate(hit);
             } catch (e) {}
@@ -33890,6 +34487,7 @@ shuoye_shanxian: {
                 if (target && typeof target.isIn === "function" && target.isIn()) await target.link(true);
             }
             if (!targets.length) return;
+            lib.shuoyeFxShow(targets, "thunder", { from: player });
             let victim = targets[0];
             if (targets.length > 1) {
                 const res2 = await player
@@ -33948,6 +34546,7 @@ shuoye_shanxian: {
             if (drawNum > 0) {
                 game.log(player, "记录了花色", "#y" + get.translation(suit), "（已记录", "#y" + range.length, "种）");
                 await player.draw(drawNum);
+                lib.shuoyeFxShow(player, "spark");
             }
             if (!finish) return;
             if (X > 0) await S.resolveEffect(player, range, X, damageNum);
@@ -33997,6 +34596,7 @@ shuoye_shanxian: {
                 return;
             }
             game.log(player, "发动了", "#y【雷·神天明闪】", "，获得了", card, "（未记录花色", get.translation(get.suit(card)), "）");
+            lib.shuoyeFxShow(player, "flash");
             await player.gain(card, "draw");
         },
     },
@@ -34779,8 +35379,10 @@ shuoye_shanxian: {
                     target.markSkill("shuoye_ninglun_mark");
                     target.updateMarks();
                 } catch (e) {}
+                lib.shuoyeFxShow(target, "sigil", { from: player });
                 lib.skill.shuoye_ninglun.addPending(target, key);
                 await lib.skill.shuoye_ninglun.gainBuff(player, key);
+                lib.shuoyeFxShow(player, "netherBuff");
             }
             // 五项齐全 → 【支骸】（一回合里可能不止一名角色凑齐）
             if (player.isIn() && player.hasSkill("shuoye_zhihai")) {
@@ -35200,6 +35802,8 @@ shuoye_shanxian: {
             if (!summon) {
                 return;
             }
+            // 骸骨/魂雾画在召唤出的分身身上，锁链射向被夺取技能的原角色
+            lib.shuoyeFxShow(summon, "bone", { from: player, link: target });
             // 立绘兜底：联机时客机若在克隆武将数据到达前就 init 了，会出现“只有剪影”。
             // 这里各端按同一份描述把头像重画一次（setBackground 自己处理 img:/ext:/db: 与剪影回落）。
             if (lib.shuoyeWj && typeof lib.shuoyeWj.dispatch == "function") {
