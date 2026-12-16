@@ -17,20 +17,24 @@ import { characters as epicCharacters, skills as epicSkills, translates as epicT
 import { characters as wjCharacters, cards as wjCards, skills as wjSkills, translates as wjTranslates, intros as wjIntros, titles as wjTitles } from "./weijier.js";
 // 【十六夜咲夜】并入本包（技能/衍生牌/台词见 izayoi.js，时停演出见 main/izayoi_fx.js）
 import { characters as izCharacters, cards as izCards, skills as izSkills, translates as izTranslates, intros as izIntros, titles as izTitles, substitutes as izSubstitutes } from "./izayoi.js";
+// 【混元天尊】并入本包（角色/技能/翻译/换肤/特效见 hunyuantianzun.js）
+import { characters as hyCharacters, skills as hySkills, translates as hyTranslates, intros as hyIntros, titles as hyTitles, substitutes as hySubstitutes } from "./hunyuantianzun.js";
 
 game.import("character", function () {
 	const shuoye = {
 		name: "shuoye",
 		connect: true,
-		character: { ...characters, ...epicCharacters, ...wjCharacters, ...izCharacters },
+		character: { ...characters, ...epicCharacters, ...wjCharacters, ...izCharacters, ...hyCharacters },
 		characterSort: {
 			shuoye: characterSort,
 		},
 		characterFilter: { ...characterFilters },
-		characterTitle: {...characterTitles, ...epicTitles, ...wjTitles, ...izTitles},
+		characterTitle: {...characterTitles, ...epicTitles, ...wjTitles, ...izTitles, ...hyTitles},
 		characterSubstitute: {
 			// 【十六夜咲夜】时停立绘（只在【时间操控】发动期间由 izayoi.js 切换）
 			...izSubstitutes,
+			// 【混元天尊】失去辛后的六翼立绘（辛陨落时由 lib.shuoyeHytzFx.awaken 调 player.changeSkin 使用）
+			...hySubstitutes,
 			// 【维吉尔】真魔人形态：形态切换时由 lib.shuoyeWj.zhenCheck 调 player.changeSkin 使用
 			shuoye_weijier: [["shuoye_weijier_zhenmoren", ["ext:朔夜/image/shuoye_weijier_zhenmoren.png"]]],
 			shuoye_ifwutiaowu: [["shuoye_ifwutiaowu_awaken", ["ext:朔夜/image/shuoye_ifwutiaowu_awaken.jpg"]]],
@@ -71,11 +75,11 @@ game.import("character", function () {
 			],
 		},
 		dynamicTranslate: { ...dynamicTranslates },
-		characterIntro: { ...characterIntros, ...wjIntros, ...izIntros },
+		characterIntro: { ...characterIntros, ...wjIntros, ...izIntros, ...hyIntros },
 		characterReplace: { ...characterReplaces },
 		card: { ...cards, ...wjCards, ...izCards },
-		skill: { ...skills, ...epicSkills, ...wjSkills, ...izSkills },
-		translate: { ...translates, ...epicTranslates, ...wjTranslates, ...voices, ...characterSortTranslate, ...izTranslates },
+		skill: { ...skills, ...epicSkills, ...wjSkills, ...izSkills, ...hySkills },
+		translate: { ...translates, ...epicTranslates, ...wjTranslates, ...voices, ...characterSortTranslate, ...izTranslates, ...hyTranslates },
 		pinyins: { ...pinyins },
 	};
     // 【阳间模式】iF五条悟的【无量空处】在该模式下整技禁用（filter 见 skill.js）。

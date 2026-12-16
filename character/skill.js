@@ -2013,7 +2013,127 @@ if (!lib.shuoyeLei) {
             } catch (e) {}
         },
         // 把紫色圆点直接插到体力条内部（排在绿点前面），尺寸/间距自然和体力点一致
+        // 把紫色圆点直接插到体力条内部（排在绿点前面）：形状/尺寸/高光/玻璃贴图完全同体力点，只换颜色
+        // 临时关闭体力条的 CSS 过渡：全局 div{transition:all .5s} 会把临时改 data-condition 的绿点带进过渡动画（闪一下）
+        dotNoTransCss() {
+            try {
+                if (typeof document === "undefined" || !document.head) return;
+                if (document.getElementById("shuoye-dot-notrans-css")) return;
+                const st = document.createElement("style");
+                st.id = "shuoye-dot-notrans-css";
+                st.textContent = ".shuoye-dot-notrans, .shuoye-dot-notrans > div { transition: none !important; -webkit-transition: none !important; }";
+                document.head.appendChild(st);
+            } catch (e) {}
+        },
+        setDotTrans(hpEl, enabled) {
+            try {
+                this.dotNoTransCss();
+                if (!hpEl || !hpEl.classList) return;
+                if (enabled === false) hpEl.classList.add("shuoye-dot-notrans");
+                else hpEl.classList.remove("shuoye-dot-notrans");
+            } catch (e) {}
+        },
+        // 取一份「满血绿点」样式快照（调用方负责先关过渡，并在结束后压一次 recalc 再开回过渡）
+        snapHealthDot(hpEl, dot) {
+            if (!hpEl || !dot) return null;
+            try {
+                const prevCond = hpEl.getAttribute("data-condition");
+                let snap = null;
+                try {
+                    hpEl.setAttribute("data-condition", "high");
+                    const cs = getComputedStyle(dot);
+                    snap = {
+                        bgImage: cs.backgroundImage,
+                        bgColor: cs.backgroundColor,
+                        bgSize: cs.backgroundSize,
+                        bgRepeat: cs.backgroundRepeat,
+                        bgPos: cs.backgroundPosition,
+                        width: cs.width,
+                        height: cs.height,
+                        radius: cs.borderRadius,
+                        shadow: cs.boxShadow,
+                        border:
+                            cs.borderTopStyle && cs.borderTopStyle !== "none"
+                                ? cs.borderTopWidth + " " + cs.borderTopStyle + " " + cs.borderTopColor
+                                : "none",
+                        transform: cs.transform,
+                        origin: cs.transformOrigin,
+                    };
+                } catch (e) {}
+                if (prevCond === null) hpEl.removeAttribute("data-condition");
+                else hpEl.setAttribute("data-condition", prevCond);
+                return snap;
+            } catch (e) {
+                return null;
+            }
+        },
+        applyDotStyle(dot, snap) {
+            if (!dot || !snap) return;
+            dot.style.backgroundImage = snap.bgImage;
+            dot.style.backgroundColor = snap.bgColor;
+            dot.style.backgroundSize = snap.bgSize;
+            dot.style.backgroundRepeat = snap.bgRepeat;
+            dot.style.backgroundPosition = snap.bgPos;
+            dot.style.width = snap.width;
+            dot.style.height = snap.height;
+            dot.style.borderRadius = snap.radius;
+            dot.style.boxShadow = snap.shadow;
+            dot.style.border = snap.border;
+            dot.style.transform = snap.transform;
+            dot.style.transformOrigin = snap.origin;
+        },
         refreshDragonDots(player) {
+            try {
+                const hpEl = player && player.node && player.node.hp;
+                if (!hpEl) return;
+                const data = player.node.shuoyeDragonDots;
+                const olds = hpEl.querySelectorAll(".shuoye-dragon-dot");
+                if (!data || !data.max) {
+                    for (let i = 0; i < olds.length; i++) olds[i].remove();
+                    return;
+                }
+                const dots = [];
+                if (olds.length == data.max) {
+                    for (let i = 0; i < olds.length; i++) dots.push(olds[i]);
+                } else {
+                    for (let i = 0; i < olds.length; i++) olds[i].remove();
+                    let anchor = hpEl.firstChild;
+                    for (let i = 0; i < data.max; i++) {
+                        const dot = ui.create.div(".shuoye-dragon-dot");
+                        hpEl.insertBefore(dot, anchor);
+                        anchor = dot.nextSibling;
+                        dots.push(dot);
+                    }
+                }
+                // 体力条子元素带全局过渡（div{transition:all .5s}）：先临时关掉过渡，再取“满血绿点”样式快照，
+                // 否则临时拨 data-condition=high 会把绿点带进过渡动画（过河拆桥等连续 $update 时会看到血条闪）
+                const topDown = !!(get.is && get.is.newLayout && get.is.newLayout());
+                lib.shuoyeLei.setDotTrans(hpEl, false);
+                try {
+                    for (let i = 0; i < dots.length; i++) {
+                        dots[i].classList.remove("lost");
+                        dots[i].removeAttribute("style");
+                    }
+                    const snap = lib.shuoyeLei.snapHealthDot(hpEl, dots[0]);
+                    for (let i = 0; i < dots.length; i++) {
+                        const dot = dots[i];
+                        const lost = topDown ? i < data.max - data.hp : i >= data.hp;
+                        lib.shuoyeLei.applyDotStyle(dot, snap);
+                        // 颜色：延续原来“绿玉→色相旋转 200°”的观感（底图固定为满血版，不再随状态变粉）；失血再压暗去色
+                        dot.style.filter =
+                            "brightness(1.5) hue-rotate(200deg) saturate(1.15)" + (lost ? " grayscale(.8) brightness(.78)" : "");
+                        dot.style.webkitFilter = dot.style.filter;
+                    }
+                    // 还禁着过渡时先压一次 recalc 记录最终样式，再放开过渡，避免“从满血样式弹回”的过渡动画
+                    try {
+                        getComputedStyle(dots[0]).filter;
+                    } catch (e) {}
+                } catch (e) {}
+                lib.shuoyeLei.setDotTrans(hpEl, true);
+            } catch (e) {}
+        },
+        /*
+        refreshDragonDotsLegacy(player) {
             try {
                 const hpEl = player && player.node && player.node.hp;
                 if (!hpEl) return;
@@ -2026,17 +2146,31 @@ if (!lib.shuoyeLei) {
                 // 只换颜色，不写死尺寸/间距（让它们和体力点同一套 CSS，大小完全一致）
                 const paint = function (dot, lost) {
                     if (!dot) return;
+                    // 形状/大小/高光全部沿用体力点同一套 CSS（含各 UI 的玻璃勾玉贴图等），只换颜色：
+                    // 先 grayscale 抹掉原色（不随 high/mid/low 状态色变），再 sepia + hue-rotate 统一染紫
                     dot.style.position = "static";
                     dot.style.margin = "";
                     dot.style.width = "";
                     dot.style.height = "";
-                    dot.style.filter = "brightness(1.5) hue-rotate(200deg) saturate(1.15)" + (lost ? " grayscale(1)" : "");
+                    dot.style.borderRadius = "";
+                    dot.style.background = "";
+                    dot.style.backgroundImage = "";
+                    dot.style.border = "";
+                    dot.style.boxShadow = "";
+                    dot.style.transform = "";
+                    dot.style.filter =
+                        "grayscale(1) sepia(1) hue-rotate(265deg) saturate(5.5)" + (lost ? " brightness(.6)" : " brightness(1.08)");
                     dot.style.webkitFilter = dot.style.filter;
                     if (lost) dot.classList.add("lost");
                     else dot.classList.remove("lost");
                 };
+                // 体力条扣减方向：新布局（竖排）从上往下扣，旧布局横排从右端扣
+                const topDown = !!(get.is && get.is.newLayout && get.is.newLayout());
+                const lostAt = function (i) {
+                    return topDown ? i < data.max - data.hp : i >= data.hp;
+                };
                 if (olds.length == data.max) {
-                    for (let i = 0; i < olds.length; i++) paint(olds[i], i >= data.hp);
+                    for (let i = 0; i < olds.length; i++) paint(olds[i], lostAt(i));
                     return;
                 }
                 for (let i = 0; i < olds.length; i++) olds[i].remove();
@@ -2045,10 +2179,11 @@ if (!lib.shuoyeLei) {
                     const dot = ui.create.div(".shuoye-dragon-dot");
                     hpEl.insertBefore(dot, anchor);
                     anchor = dot.nextSibling;
-                    paint(dot, i >= data.hp);
+                    paint(dot, lostAt(i));
                 }
             } catch (e) {}
         },
+        */
         refreshDragonDotsOld(player) {
             try {
                 const hpEl = player && player.node && player.node.hp;
@@ -2065,7 +2200,7 @@ if (!lib.shuoyeLei) {
                     const dot = ui.create.div(".shuoye-dragon-dot");
                     hpEl.insertBefore(dot, anchor);
                     anchor = dot.nextSibling;
-                    const lost = i >= data.hp;
+                    const lost = (get.is && get.is.newLayout && get.is.newLayout()) ? i < data.max - data.hp : i >= data.hp;
                     if (refDot && refDot.width) {
                         dot.style.width = refDot.width;
                         dot.style.height = refDot.height;

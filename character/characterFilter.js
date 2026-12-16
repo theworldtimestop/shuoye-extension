@@ -90,6 +90,8 @@ const quModeAllow = [
 	"shuoye_wuweijuezhe",
 	"shuoye_leinhaite",
 	"shuoye_huangquan",
+	// 【混元天尊】赛尔号（阳间模式白名单；本角色在阳间模式下技能效果与描述都不改）
+	"shuoye_hunyuantianzun",
 ];
 
 const characterFilters = {};
