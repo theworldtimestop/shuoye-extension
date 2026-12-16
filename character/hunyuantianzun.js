@@ -42,11 +42,7 @@ lib.shuoyeHytz = {
     // 辛还活着（持有辛且体力大于 0）
     hasXin(player) {
         if (!player) return false;
-        try {
-            if (typeof player.hasSkill !== "function" || !player.hasSkill("shuoye_xin")) return false;
-        } catch (e) {
-            return false;
-        }
+        // 副将辛不依赖 hasSkill：即使本体技能被“失效”（封印/白板/禁用）也不应影响辛
         return lib.shuoyeHytz.xinHp(player) > 0 && !lib.shuoyeHytz.isXinDead(player);
     },
     // 写辛的状态：主机调用；同时广播给客机（客机不跑 content，storage 要显式下发）
@@ -138,6 +134,7 @@ lib.shuoyeHytz = {
         }
         lib.shuoyeHytz.setXin(player, 0, lib.shuoyeHytz.xinMax(player) || 4, true);
         game.log(player, "的副将", "#y辛", "陨落了");
+        game.log(player, "获得了新效果：每回合使用牌可发动一次", "#g堕世");
         try {
             lib.shuoyeHytzFx.awaken(player);
         } catch (e) {}
@@ -150,9 +147,13 @@ lib.shuoyeHytz = {
             if (!player || !player.isIn() || player.isDead()) return;
             if (!player.hasSkill("shuoye_hytz_huangshen")) return;
             const result = await player
-                .judge(function (card) {
-                    return get.color(card) == "black" ? 1 : -1;
-                })
+                .judge(
+                    function (card) {
+                        return get.color(card) == "black" ? 1 : -1;
+                    },
+                    // 标明技能：判定提示/日志显示为“荒神判定”（否则会沿用触发它的子技能名）
+                    "shuoye_hytz_huangshen"
+                )
                 .forResult();
             if (!result) return;
             const color = result.color || (result.card ? get.color(result.card) : null);
@@ -835,7 +836,8 @@ lib.shuoyeHytzFx = {
             const clear = function () {
                 for (let i = 0; i < list.length; i++) list[i].remove();
             };
-            if (!player.hasSkill || !player.hasSkill("shuoye_xin") || lib.shuoyeHytz.isXinDead(player)) {
+            // 只认辛的状态（storage.shuoye_xin），不认 hasSkill：技能失效时副将血条也不应消失
+            if (!lib.shuoyeHytz.xinState(player) || lib.shuoyeHytz.isXinDead(player)) {
                 clear();
                 return;
             }
@@ -2298,7 +2300,14 @@ const characters = {
         maxHp: 4,
         hujia: 0,
         group: "shu",
-        skills: ["shuoye_hytz_huangshen", "shuoye_hytz_duoshi", "shuoye_hytz_shenqi"],
+        skills: [
+            "shuoye_hytz_huangshen",
+            "shuoye_hytz_duoshi",
+            "shuoye_hytz_shenqi",
+            // 辛陨落后：每回合限一次，使用牌指定其他角色时可对其发动【堕世】
+            "shuoye_xin_fallen",
+            "shuoye_xin_fallen_after",
+        ],
         img: "extension/朔夜/image/shuoye_hunyuantianzun.jpg",
         trashBin: [],
     },
@@ -2343,8 +2352,10 @@ const skills = {
             } catch (e) {}
             event.result = await player
                 .chooseBool("###堕世###令" + get.translation(target) + "本轮不可再获得牌，并对其使用一张牌；若此牌未造成伤害，令其弃置除手牌外区域内所有牌。")
+                .set("shuoyeHytzWant", want)
+                // 联机：ai 函数会下发到客机，不能闭包引用外层变量；改从事件属性读
                 .set("ai", function () {
-                    return want;
+                    return !!get.event().shuoyeHytzWant;
                 })
                 .forResult();
         },
@@ -2469,6 +2480,8 @@ const skills = {
     shuoye_xin: {
         mark: true,
         marktext: "辛",
+        // 副将，视为持恒技：不会被其他技能“失效”（封印/白板等）；辛的状态与血条也不依赖 hasSkill
+        persevereSkill: true,
         // 副将/标记，不进武将技能描述列表（只看头顶「辛」标记）
         nopop: true,
         intro: {
@@ -2482,7 +2495,7 @@ const skills = {
                     lib.shuoyeHytz.xinHp(player) +
                     "/" +
                     (lib.shuoyeHytz.xinMax(player) || 4) +
-                    "。替天尊承担体流与非卡牌伤害。存活：天尊出杀数/摸牌阶段摸牌数+1。死亡：天尊免疫体流，造成的伤害+1。"
+                    "。替天尊承担体流与非卡牌伤害。存活：天尊出杀数/摸牌阶段摸牌数/手牌上限+1。死亡：天尊免疫体流，造成的伤害+1，且每回合使用牌可发动一次【堕世】。"
                 );
             },
             mark(dialog, storage, player) {
@@ -2490,7 +2503,7 @@ const skills = {
                     const src = (lib.assetURL || "") + "extension/朔夜/image/shuoye_hunyuantianzun_xin.png";
                     dialog.add('<div style="width:150px;height:150px;margin:0 auto;border-radius:8px;background:url(' + src + ') center/cover no-repeat;"></div>');
                     dialog.addText("辛");
-                    dialog.addText("副将 4/4，替天尊承担体流与非卡牌伤害。存活：天尊出杀数/摸牌阶段摸牌数+1。死亡：天尊免疫体流，造成的伤害+1。");
+                    dialog.addText("副将 4/4，替天尊承担体流与非卡牌伤害。存活：天尊出杀数/摸牌阶段摸牌数/手牌上限+1。死亡：天尊免疫体流，造成的伤害+1，且每回合使用牌可发动一次【堕世】。");
                     dialog.addText("当前体力：" + lib.shuoyeHytz.xinHp(player) + "/" + (lib.shuoyeHytz.xinMax(player) || 4));
                 } catch (e) {}
             },
@@ -2550,6 +2563,9 @@ const skills = {
             cardUsable(card, player, num) {
                 if (card && card.name == "sha" && lib.shuoyeHytz.hasXin(player)) return num + 1;
             },
+            maxHandcard(player, num) {
+                if (lib.shuoyeHytz.hasXin(player)) return num + 1;
+            },
         },
     },
     //#noname-kit-end skill:shuoye_xin_alive
@@ -2563,7 +2579,6 @@ const skills = {
         forced: true,
         trigger: { player: "loseHpBegin", source: "damageBegin1" },
         filter(event, player, name) {
-            if (!player.hasSkill("shuoye_xin")) return false;
             if (!lib.shuoyeHytz.isXinDead(player)) return false;
             if (lib.shuoyeHytz.hasXin(player)) return false;
             return Number(event.num) > 0;
@@ -2601,6 +2616,141 @@ const skills = {
         },
     },
     //#noname-kit-end skill:shuoye_xin_keep
+    //#noname-kit-begin skill:shuoye_xin_fallen
+    // 辛陨落后：每回合限一次，天尊使用牌指定其他角色为目标时，可对其发动【堕世】
+    // （令其本轮不可再获得牌；此牌未对其造成伤害则令其弃置除手牌外区域内的所有牌）
+    shuoye_xin_fallen: {
+        charlotte: true,
+        nopop: true,
+        popup: false,
+        silent: true,
+        trigger: { player: "useCard" },
+        filter(event, player) {
+            if (!lib.shuoyeHytz.isXinDead(player)) return false;
+            // 每回合限一次（用当前回合序号记录，不依赖 usable）
+            if (player.storage && player.storage.shuoye_hytz_fallen_turn === game.phaseNumber) return false;
+            const ts = event.targets;
+            if (!Array.isArray(ts)) return false;
+            for (let i = 0; i < ts.length; i++) {
+                const t = ts[i];
+                if (t && t != player && typeof t.isIn == "function" && t.isIn() && !t.isDead()) return true;
+            }
+            return false;
+        },
+        prompt: "是否发动【堕世】？",
+        prompt2: "选择你使用牌的一名目标：令其本轮不可再获得牌；若此牌未对其造成伤害，令其弃置除手牌外区域内的所有牌。",
+        check(event, player) {
+            try {
+                const ts = event.targets || [];
+                for (let i = 0; i < ts.length; i++) {
+                    const t = ts[i];
+                    if (t && t != player && typeof t.isIn == "function" && t.isIn() && !t.isDead()) {
+                        if (get.attitude(player, t) < 0) return true;
+                    }
+                }
+            } catch (e) {}
+            return false;
+        },
+        async content(event, trigger, player) {
+            if (!lib.shuoyeHytz.isXinDead(player)) return;
+            const list = [];
+            const ts = trigger.targets || [];
+            for (let i = 0; i < ts.length; i++) {
+                const t = ts[i];
+                if (t && t != player && typeof t.isIn == "function" && t.isIn() && !t.isDead()) list.push(t);
+            }
+            if (!list.length) return;
+            try {
+                if (!player.storage) player.storage = {};
+                player.storage.shuoye_hytz_fallen_turn = game.phaseNumber;
+            } catch (e) {}
+            let target = list[0];
+            if (list.length > 1) {
+                const res = await player
+                    .chooseTarget({
+                        prompt: "堕世：选择一名目标",
+                        filterTarget(card, player2, t) {
+                            // 联机：filterTarget 会被下发到客机，不引用外层变量；用 playerid 匹配（参照虚式茈写法）
+                            const evt = get.event();
+                            const ids = evt && evt.shuoyeHytzFallenIds;
+                            return !!(t && Array.isArray(ids) && ids.includes(t.playerid));
+                        },
+                        ai(t) {
+                            try {
+                                return -get.attitude(get.player(), t);
+                            } catch (e) {
+                                return 0;
+                            }
+                        },
+                    })
+                    .set(
+                        "shuoyeHytzFallenIds",
+                        list.map((t) => t.playerid)
+                    )
+                    .forResult();
+                if (!res || !res.bool || !res.targets || !res.targets.length) return;
+                target = res.targets[0];
+            }
+            try {
+                target.addTempSkill("shuoye_hytz_nogain", "roundStart");
+                target.markSkill("shuoye_hytz_nogain");
+            } catch (e) {}
+            game.log(player, "的", "#g堕世", "令", target, "本轮不可再获得牌");
+            // 记到本次 useCard 事件上，等结算完（useCardAfter）再判定是否对该目标造成过伤害
+            try {
+                trigger.shuoye_hytz_fallen = {
+                    target: target,
+                    before: player.getHistory("sourceDamage").length,
+                };
+            } catch (e) {}
+        },
+    },
+    //#noname-kit-end skill:shuoye_xin_fallen
+    //#noname-kit-begin skill:shuoye_xin_fallen_after
+    // 上面附带堕世的后续：这张牌结算后若未对该目标造成伤害，弃置其除手牌外区域内所有牌
+    shuoye_xin_fallen_after: {
+        charlotte: true,
+        nopop: true,
+        popup: false,
+        silent: true,
+        forced: true,
+        trigger: { player: "useCardAfter" },
+        filter(event, player) {
+            return !!(event.shuoye_hytz_fallen && event.shuoye_hytz_fallen.target);
+        },
+        async content(event, trigger, player) {
+            const data = trigger.shuoye_hytz_fallen;
+            if (!data) return;
+            delete trigger.shuoye_hytz_fallen;
+            const target = data.target;
+            if (!target || typeof target.isIn != "function" || !target.isIn() || target.isDead()) return;
+            let dealt = false;
+            try {
+                const list = player.getHistory("sourceDamage");
+                for (let i = Math.max(0, Number(data.before) || 0); i < list.length; i++) {
+                    const evt = list[i];
+                    if (!evt || evt.player !== target) continue;
+                    let fromThis = evt.card === trigger.card;
+                    if (!fromThis) {
+                        try {
+                            fromThis = evt.getParent && evt.getParent("useCard") === trigger;
+                        } catch (e) {}
+                    }
+                    if (fromThis) {
+                        dealt = true;
+                        break;
+                    }
+                }
+            } catch (e) {}
+            if (dealt) return;
+            const cards = target.getCards("ej");
+            if (cards.length) {
+                game.log(player, "的", "#g堕世", "令", target, "弃置除手牌外区域内的所有牌");
+                await target.discard(cards).set("discarder", player);
+            }
+        },
+    },
+    //#noname-kit-end skill:shuoye_xin_fallen_after
     //#noname-kit-begin skill:shuoye_hytz_nogain
     // 堕世的「本轮不可再获得牌」（含摸牌）
     shuoye_hytz_nogain: {
@@ -2692,7 +2842,7 @@ const translates = {
     //#noname-kit-end translate:shuoye_hunyuantianzun
     //#noname-kit-begin translate:shuoye_hytz_huangshen
     shuoye_hytz_huangshen: "荒神",
-    shuoye_hytz_huangshen_info: "游戏开始时你获得“辛”。你获得或失去“辛”后进行判定，若为黑可令一名角色调离一轮。",
+    shuoye_hytz_huangshen_info: `游戏开始时你获得${get.poptip("shuoye_xin")}。你获得或失去${get.poptip("shuoye_xin")}后进行判定，若为黑可令一名角色调离一轮。`,
     //#noname-kit-end translate:shuoye_hytz_huangshen
     //#noname-kit-begin translate:shuoye_hytz_duoshi
     shuoye_hytz_duoshi: "堕世",
@@ -2704,12 +2854,14 @@ const translates = {
     //#noname-kit-end translate:shuoye_hytz_shenqi
     //#noname-kit-begin translate:shuoye_xin
     shuoye_xin: "辛",
-    shuoye_xin_info: "副将4/4，替天尊承担体流与非卡牌伤害。存活：天尊出杀数/摸牌阶段摸牌数+1。死亡：天尊免疫体流，造成的伤害+1。",
+    shuoye_xin_info: "副将4/4，替天尊承担体流与非卡牌伤害。存活：天尊出杀数/摸牌阶段摸牌数/手牌上限+1。死亡：天尊免疫体流，造成的伤害+1，且每回合使用牌可发动一次【堕世】。",
     //#noname-kit-end translate:shuoye_xin
     shuoye_xin_take: "辛·承伤",
     shuoye_xin_alive: "辛·存活",
     shuoye_xin_dead: "辛·陨落",
     shuoye_xin_keep: "辛·常驻",
+    shuoye_xin_fallen: "辛·堕世",
+    shuoye_xin_fallen_after: "辛·堕世后续",
     //#noname-kit-begin translate:shuoye_hytz_nogain
     shuoye_hytz_nogain: "堕世",
     shuoye_hytz_nogain_info: "本轮不可再获得牌。",
