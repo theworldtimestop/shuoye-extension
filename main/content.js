@@ -1,8 +1,14 @@
 import { lib, game, ui, get, ai, _status } from '../../../../noname.js'
 import update from "../update.js";
 import { EXTENSION_VERSION } from "../version.js";
+import { registerShuoyeTaotaiMode } from "./taotai.js";
 
 export async function content(config, pack) {
+
+    // 【淘汰赛】content 阶段补注册模式（引擎在本阶段前已清空 lib.init.setMode_*）
+    try {
+        registerShuoyeTaotaiMode();
+    } catch (e) {}
 
     // 【阳间模式】主机权威：arenaReady 时先把本机值落一次（单机立即生效、联机主机先有自己的值），
     // 再把同步技挂成全局技——房主在 gameStart / roundStart 广播给客机；

@@ -1,4 +1,5 @@
 import { lib, game, ui, get, ai, _status } from "noname";
+import { registerShuoyeTaotaiMode } from "./taotai.js";
 
 // ===== 【虎杖悠仁】附魔牌：卡面红色特效 =====
 // 引擎只会把 gaintag 的文字写进 card.node.gaintag，没法直接给卡面上色。
@@ -1780,6 +1781,13 @@ export async function precontent() {
         shuoyeInstallFumoStyle();
     } catch (e) {
         console.error("[朔夜] 附魔牌特效初始化失败", e);
+    }
+
+    // 【淘汰赛】注册自定义模式「淘汰赛」（出现在模式列表；单机）
+    try {
+        registerShuoyeTaotaiMode();
+    } catch (e) {
+        console.error("[朔夜] 淘汰赛模式注册失败", e);
     }
 
     

@@ -222,29 +222,49 @@ lib.shuoyeHytz = {
         } catch (e) {}
         game.log(target, "被", "#y调离", "，将调离", "#y" + get.cnNumber(turns) + "回合");
         try {
-            if (!target.hasSkill("shuoye_hytz_diaoli") && !target.isOut()) {
-                target.out(1);
-                // 不交给引擎按“轮”倒计时，否则下一轮开始就会被提前放回
-                try {
-                    target.outCount = 0;
-                } catch (e) {}
-                game.broadcastAll(function (p) {
-                    try {
-                        if (p && p.classList) p.classList.add("out");
-                    } catch (e) {}
-                }, target);
+            if (!target.hasSkill("shuoye_hytz_diaoli")) {
+                if (!target.storage) target.storage = {};
+                // 先记下“待移出游戏”：开局发初始手牌前不能立刻 out()，
+                // 否则初始发牌(gameDraw)会出问题（所有人拿不到初始手牌），
+                // 留到发牌结束(gameDrawEnd)后由 shuoye_hytz_diaoli 的触发补做
+                target.storage.shuoye_hytz_diaoli_pending = true;
             }
         } catch (e) {}
         try {
             target.addSkill("shuoye_hytz_diaoli");
             target.markSkill("shuoye_hytz_diaoli");
         } catch (e) {}
+        lib.shuoyeHytz.doDiaoliOut(target);
+    },
+    // 真正把被调离者移出游戏（开局发牌前会延迟到 gameDrawEnd 再执行）
+    doDiaoliOut(target) {
+        try {
+            if (!target || target.isDead() || target.isOut()) return;
+            if (!target.storage || !target.storage.shuoye_hytz_diaoli_pending) return;
+            if (!target.hasSkill("shuoye_hytz_diaoli")) return;
+            // 初始手牌还没发完（_status.gameDrawed 未置位）：先不移出，等 gameDrawEnd / phaseBefore 触发重试
+            if (typeof _status !== "undefined" && _status && !_status.gameDrawed) return;
+            delete target.storage.shuoye_hytz_diaoli_pending;
+            target.out(1);
+            // 不交给引擎按“轮”倒计时，否则下一轮开始就会被提前放回
+            try {
+                target.outCount = 0;
+            } catch (e) {}
+            game.broadcastAll(function (p) {
+                try {
+                    if (p && p.classList) p.classList.add("out");
+                } catch (e) {}
+            }, target);
+        } catch (e) {}
     },
     // 调离倒计时归零：回到游戏并清掉标记技能
     async endDiaoli(target) {
         if (!target) return;
         try {
-            if (target.storage) target.storage.shuoye_hytz_diaoli_left = 0;
+            if (target.storage) {
+                target.storage.shuoye_hytz_diaoli_left = 0;
+                delete target.storage.shuoye_hytz_diaoli_pending;
+            }
             if (typeof target.syncStorage == "function") target.syncStorage("shuoye_hytz_diaoli_left");
         } catch (e) {}
         try {
@@ -270,7 +290,8 @@ lib.shuoyeHytz = {
                 t.storage.shuoye_hytz_diaoli_left = left;
                 if (typeof t.syncStorage == "function") t.syncStorage("shuoye_hytz_diaoli_left");
             } catch (e) {}
-            if (left <= 0) await lib.shuoyeHytz.endDiaoli(t);
+            // 减到 0 的这一回合仍保持调离，不立刻放回；
+            // 等下一个角色回合开始时的归零分支再回场（补上被调离者自己的那一回合）
         }
     },
 
@@ -2808,6 +2829,17 @@ const skills = {
         popup: false,
         silent: true,
         forced: true,
+        forceOut: true,
+        forceDie: true,
+        // 开局被调离时：发初始手牌阶段不能 out()（会导致所有人没初始手牌），
+        // 等发牌结束(gameDrawEnd) / 进入第一阶段(phaseBefore)时再补做“移出游戏”
+        trigger: { global: ["gameDrawEnd", "phaseBefore"] },
+        filter(event, player) {
+            return !!(player.storage && player.storage.shuoye_hytz_diaoli_pending);
+        },
+        async content(event, trigger, player) {
+            lib.shuoyeHytz.doDiaoliOut(player);
+        },
         mark: true,
         marktext: "离",
         intro: {
@@ -2817,7 +2849,7 @@ const skills = {
                 try {
                     left = Number(player.storage && player.storage.shuoye_hytz_diaoli_left) || 0;
                 } catch (e) {}
-                return "调离中：剩余 " + left + " 回合（每经过一个角色回合 -1）。期间移出游戏，不能成为目标、其回合被跳过、技能不发动；到 0 后回到游戏。";
+                return "调离中：剩余 " + left + " 回合（每经过一个角色回合 -1）。期间移出游戏，不能成为目标、其回合被跳过、技能不发动；到 0 后的下一个回合开始时回到游戏。";
             },
         },
         onremove(player) {
