@@ -836,10 +836,16 @@ lib.shuoyeHytzFx = {
                     try {
                         lib.shuoyeHytzFx.refreshXinDots(this);
                     } catch (e) {}
+                    try {
+                        lib.shuoyeHytzFx.pinHpBar(this);
+                    } catch (e) {}
                     return result;
                 };
             }
             lib.shuoyeHytzFx.refreshXinDots(player);
+            try {
+                lib.shuoyeHytzFx.pinHpBar(player);
+            } catch (e) {}
         } catch (e) {}
     },
     clearXinDots(player) {
@@ -964,26 +970,48 @@ lib.shuoyeHytzFx = {
                 if (colBottom > maxC) colTop -= colBottom - maxC;
                 if (colTop < minC) colTop = minC;
             }
-            // 竖排体力条从上往下扣：辛的点与「当前体力」那一端对齐 → 从最下面一个绿点开始往上排
-            const greenOffset =
-                !!(get.is && get.is.newLayout && get.is.newLayout()) && greens.length > max ? greens.length - max : 0;
+            // 位置基准：以「锚点绿点」按绿点间距排布（竖排锚最下面一个往上、横排锚最左一个往右）。
+            // 这样体力上限被减少（绿点变少）时，辛的点仍沿同一锚点/间距延伸，位置不变，不会跟着跳
+            const topDownBar = !!(get.is && get.is.newLayout && get.is.newLayout());
+            let aCx = 0, aCy = 0, uX = 0, uY = 0;
+            if (!textCol && greens.length) {
+                const g = topDownBar ? greens[greens.length - 1] : greens[0];
+                const gs = Math.max(g.width, g.height);
+                // 盖住约一半：中心向左上各偏 ~1/3 直径
+                aCx = g.left + g.width / 2 - gs * 0.33;
+                aCy = g.top + g.height / 2 - gs * 0.33;
+                const neighbor = topDownBar
+                    ? greens.length > 1
+                        ? greens[greens.length - 2]
+                        : null
+                    : greens.length > 1
+                    ? greens[1]
+                    : null;
+                if (neighbor) {
+                    uX = neighbor.left + neighbor.width / 2 - (g.left + g.width / 2);
+                    uY = neighbor.top + neighbor.height / 2 - (g.top + g.height / 2);
+                }
+                if (topDownBar) {
+                    if (!uY) {
+                        uX = 0;
+                        uY = -(gs + 3);
+                    }
+                } else if (!uX) {
+                    uX = gs + 3;
+                    uY = 0;
+                }
+            }
             for (let i = 0; i < dots.length; i++) {
                 const d = dots[i];
                 let cx, cy;
                 if (textCol) {
                     cx = colCx;
                     cy = colTop + i * colStep;
-                } else if (greens[i + greenOffset]) {
-                    const g = greens[i + greenOffset];
-                    const gs = Math.max(g.width, g.height);
-                    // 盖住约一半：中心向左上各偏 ~1/3 直径
-                    cx = g.left + g.width / 2 - gs * 0.33;
-                    cy = g.top + g.height / 2 - gs * 0.33;
                 } else {
-                    const last = greens[greens.length - 1];
-                    const ls = Math.max(last.width, last.height);
-                    cx = last.left + last.width / 2 - ls * 0.33;
-                    cy = last.top + last.height / 2 + (i - greens.length + 1) * (ls + 3);
+                    // 竖排：i 越大越靠下（最下面的点贴在锚点上）；横排：i 越大越靠右（最左点贴锚点）
+                    const k = topDownBar ? max - 1 - i : i;
+                    cx = aCx + uX * k;
+                    cy = aCy + uY * k;
                 }
                 // 一律夹在武将牌之内（文字型体力条尤其要保证不会掉到牌外）
                 if (pRect && pRect.width >= 2 && pRect.height >= 2) {
@@ -1216,6 +1244,26 @@ lib.shuoyeHytzFx = {
     // 兼容入口：走新实现（旧实现在下方 refreshXinDotsLegacy，已不再调用）
     refreshXinDots(player) {
         return lib.shuoyeHytzFx.refreshXinDotsNew(player);
+    },
+    // 十周年UI 会根据 data-max-hp 改变血条(hp-wrap)高度；天尊体力上限被减少时把血条高度锁回初始值，位置/长度不变
+    pinHpBar(player) {
+        try {
+            if (!player || !player.node) return;
+            const wrap = player.node.hpWrap;
+            if (!wrap || !wrap.style) return;
+            const cur = Number(player.maxHp) || 0;
+            if (!player._shuoyeHpWrapBase) {
+                const h = parseFloat(getComputedStyle(wrap).height);
+                if (h > 0) player._shuoyeHpWrapBase = { hp: cur, h: h };
+                return;
+            }
+            const base = player._shuoyeHpWrapBase;
+            if (cur < base.hp) {
+                if (wrap.style.height !== base.h + "px") wrap.style.height = base.h + "px";
+            } else if (wrap.style.height) {
+                wrap.style.height = "";
+            }
+        } catch (e) {}
     },
     refreshXinDotsLegacy(player) {
         try {
