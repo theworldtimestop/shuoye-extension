@@ -2367,6 +2367,9 @@ const skills = {
         },
         async cost(event, trigger, player) {
             const target = trigger.player;
+            // 无论玩家选不选发动，本轮“首次超过体力上限”的触发时机已经用掉，
+            // 否则取消后同轮每次失去牌都会反复弹确认
+            lib.shuoyeHytz.markDuoshiUsed(target);
             let want = false;
             try {
                 want = !!(target && target.isIn() && !target.isDead() && get.attitude(player, target) < 0);
