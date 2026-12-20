@@ -587,7 +587,8 @@ lib.shuoyeYkPlay = function (keys, kind) {
 // 技能处只调用 lib.shuoyeFxShow(目标, 主题, 可选参数)：经 game.broadcastAll 下发，各端按本机座位与缩放自行绘制，结束后自动清理。
 // 主题：thunder 雷电链 / bolt 落雷 / spark 电火花 / flash 雷光 / crossblade 金紫双刃 /
 //       avici 无间漩涡 / holybeam 圣光柱 / holyhalo 净化光环 / triune 圣邪三色 /
-//       sigil 天道符文 / netherBuff 邪灵增益 / bone 骸骨魂雾
+//       sigil 天道符文 / netherBuff 邪灵增益 / bone 骸骨魂雾 /
+//       sakuraPunch 樱华拳风 / sakuraGuard 樱瓣护盾 / sakuraBurst 樱星爆裂
 lib.shuoyeFxShow = function (players, theme, opts) {
     const list = Array.isArray(players) ? players : [players];
     const keys = [];
@@ -894,13 +895,13 @@ lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
             }, 3200 * SPEED);
             return { box: box, W: W, H: H };
         };
-        const burst = function (box, R, color, glow) {
+        const burst = function (box, R, color, glow, dur) {
             const f = mk(box, "opacity:0;border-radius:50%;width:" + R * 2.8 + "px;height:" + R * 2.8 + "px;background:radial-gradient(circle,rgba(255,255,255,.98) 0%," + glow + " 20%," + color + " 42%,rgba(0,0,0,0) 72%);");
             T(f, [
                 { opacity: 0, transform: "translate(-50%,-50%) scale(.12)" },
                 { opacity: 1, offset: 0.22, transform: "translate(-50%,-50%) scale(1)" },
                 { opacity: 0, transform: "translate(-50%,-50%) scale(1.3)" },
-            ], 620, 0, "cubic-bezier(.12,.76,.24,1)");
+            ], dur || 620, 0, "cubic-bezier(.12,.76,.24,1)");
         };
         const th = theme;
         if (th === "spark") {
@@ -1391,6 +1392,155 @@ lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
                 T(heat, [{ opacity: 0, transform: "translate(-50%,-50%) scale(.3)" }, { opacity: 1, offset: .35, transform: "translate(-50%,-50%) scale(1)" }, { opacity: 0, transform: "translate(-50%,-50%) scale(1.25)" }], 380, 40, "ease-out");
                 shockRing(b.box, R * 2.1, "#ff9436", 380, 120, 5);
                 shake(pl, 7, 280, 80);
+            }
+            return;
+        }
+        // ===== 【春野樱】忍界大战：拥辰拳「樱华拳风」/ 極意樱花落「樱瓣护盾」「樱星爆裂」 =====
+        // 春野樱三个主题统一放慢 1.4 倍（只影响这里的主题；全局 SPEED 不变）
+        const SAKURA_SLOW = 1.4;
+        const ST = function (el, frames, dur, delay, ease) {
+            T(el, frames, (dur || 0) * SAKURA_SLOW, (delay || 0) * SAKURA_SLOW, ease);
+        };
+        // 樱瓣：椭圆花瓣，沿 (x0,y0) → (x1,y1) 旋转飘出；尺寸按角色框换算
+        const sakuraPetal = function (box, size, dur, delay, x0, y0, x1, y1, rot0, rot1) {
+            const el = mk(box, "opacity:0;width:" + size + "px;height:" + size * 0.72 + "px;border-radius:62% 12% 62% 12%;background:linear-gradient(135deg,#ffffff 0%,#ffd0e6 46%,#ff8fc7 100%);box-shadow:0 0 6px rgba(255,150,200,.75);");
+            ST(el, [
+                { opacity: 0, transform: "translate(" + (x0 - size / 2) + "px," + (y0 - size / 2) + "px) rotate(" + rot0 + "deg) scale(.4)" },
+                { opacity: 1, offset: .32, transform: "translate(" + ((x0 + x1) / 2 - size / 2) + "px," + ((y0 + y1) / 2 - size / 2) + "px) rotate(" + ((rot0 + rot1) / 2) + "deg) scale(1)" },
+                { opacity: 0, transform: "translate(" + (x1 - size / 2) + "px," + (y1 - size / 2) + "px) rotate(" + rot1 + "deg) scale(.55)" },
+            ], dur, delay, "cubic-bezier(.18,.74,.3,1)");
+        };
+        // 星芒：五角星，从中心向外旋出
+        const sakuraStar = function (box, size, color, dur, delay, x1, y1, rot) {
+            const el = mk(box, "opacity:0;width:" + size + "px;height:" + size + "px;background:" + color + ";clip-path:polygon(50% 0%,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%);filter:drop-shadow(0 0 6px " + color + ");");
+            ST(el, [
+                { opacity: 0, transform: "translate(" + (-size / 2) + "px," + (-size / 2) + "px) rotate(0deg) scale(.2)" },
+                { opacity: 1, offset: .34, transform: "translate(" + (x1 * .55 - size / 2) + "px," + (y1 * .55 - size / 2) + "px) rotate(" + (rot * .5) + "deg) scale(1)" },
+                { opacity: 0, transform: "translate(" + (x1 - size / 2) + "px," + (y1 - size / 2) + "px) rotate(" + rot + "deg) scale(.25)" },
+            ], dur, delay, "cubic-bezier(.2,.7,.3,1)");
+        };
+        if (th === "sakuraPunch") {
+            const respond = !!(opts && opts.respond);
+            const fromPl = (opts && opts.from ? find(opts.from) : null) || list[0];
+            for (const pl of list) {
+                const b = boxOf(pl);
+                const R = Math.max(b.W, b.H);
+                if (pl !== fromPl) {
+                    // 命中的目标：内外冲击环 + 蓝白/樱粉爆裂 + 樱瓣与星点
+                    burst(b.box, R * 1.1, "rgba(255,90,170,.48)", "rgba(205,232,255,.92)", 620 * SAKURA_SLOW);
+                    shockRing(b.box, R * 2.05, "#a8dcff", 520 * SAKURA_SLOW, 0, 4);
+                    shockRing(b.box, R * 1.5, "#ff8fc7", 460 * SAKURA_SLOW, 110 * SAKURA_SLOW, 3);
+                    for (let i = 0; i < (low ? 3 : 6); i++) {
+                        const a = rnd(0, Math.PI * 2);
+                        const d = R * rnd(.5, 1.2);
+                        sakuraPetal(b.box, rnd(8, 14), rnd(560, 780), 40 + i * 45, Math.cos(a) * R * .18, Math.sin(a) * R * .14, Math.cos(a) * d, Math.sin(a) * d * .75, rnd(0, 360), rnd(160, 520));
+                    }
+                    sparks(b.box, { n: low ? 6 : 12, color: pick(["#ffffff", "#ffd0e6", "#a8dcff", "#ffe27a"]), r0: R * .2, dmin: 50, dmax: 180, dur: 600 * SAKURA_SLOW, jitter: 100 * SAKURA_SLOW });
+                    shake(pl, 5, 280 * SAKURA_SLOW, 0);
+                    continue;
+                }
+                // 发动者：旋转樱旋 + 柔光 + 拳风弧（打出牌时只留樱旋与小星点）
+                const swirl = mk(b.box, "opacity:0;border-radius:50%;box-sizing:border-box;width:" + R * 1.8 + "px;height:" + R * 1.8 + "px;border:3px solid rgba(255,150,200,.85);border-top-color:rgba(255,255,255,.95);border-bottom-color:rgba(255,110,180,.5);box-shadow:0 0 14px rgba(255,120,190,.8),inset 0 0 12px rgba(255,150,200,.5);");
+                ST(swirl, [
+                    { opacity: 0, transform: "translate(-50%,-50%) rotate(-80deg) scale(.55)" },
+                    { opacity: 1, offset: .28, transform: "translate(-50%,-50%) rotate(120deg) scale(1)" },
+                    { opacity: 0, transform: "translate(-50%,-50%) rotate(300deg) scale(1.12)" },
+                ], 560, 0, "cubic-bezier(.2,.75,.25,1)");
+                const vortex = mk(b.box, "opacity:0;border-radius:50%;width:" + R * 1.5 + "px;height:" + R * 1.5 + "px;background:conic-gradient(from 0deg,rgba(255,120,190,0),rgba(255,120,190,.72),rgba(255,230,245,.9),rgba(255,120,190,.6),rgba(255,120,190,0),rgba(255,170,220,.7),rgba(255,120,190,0));-webkit-mask-image:radial-gradient(circle,transparent 54%,#000 58%,#000 76%,transparent 80%);mask-image:radial-gradient(circle,transparent 54%,#000 58%,#000 76%,transparent 80%);");
+                ST(vortex, [
+                    { opacity: 0, transform: "translate(-50%,-50%) rotate(0deg) scale(.6)" },
+                    { opacity: .95, offset: .3, transform: "translate(-50%,-50%) rotate(160deg) scale(1)" },
+                    { opacity: 0, transform: "translate(-50%,-50%) rotate(330deg) scale(1.12)" },
+                ], 560, 30, "cubic-bezier(.22,.72,.28,1)");
+                const halo = mk(b.box, "opacity:0;border-radius:50%;width:" + R * 1.1 + "px;height:" + R * 1.1 + "px;background:radial-gradient(circle,rgba(255,247,251,.9) 0%,rgba(255,160,205,.4) 42%,rgba(255,120,185,0) 72%);");
+                ST(halo, [{ opacity: 0, transform: "translate(-50%,-50%) scale(.35)" }, { opacity: .9, offset: .3, transform: "translate(-50%,-50%) scale(1)" }, { opacity: 0, transform: "translate(-50%,-50%) scale(1.2)" }], 480, 0, "ease-out");
+                if (!respond) {
+                    // 拳风方向：朝场上的目标；没有目标时朝右上
+                    let ang = -20;
+                    const tgt = list.find(function (p) { return p !== pl; });
+                    if (tgt) {
+                        const tw = tgt.offsetWidth || 240;
+                        const th2 = tgt.offsetHeight || 120;
+                        const px0 = (pl.getLeft ? pl.getLeft() : pl.offsetLeft || 0) + b.W / 2;
+                        const py0 = (pl.getTop ? pl.getTop() : pl.offsetTop || 0) + b.H / 2;
+                        const px1 = (tgt.getLeft ? tgt.getLeft() : tgt.offsetLeft || 0) + tw / 2;
+                        const py1 = (tgt.getTop ? tgt.getTop() : tgt.offsetTop || 0) + th2 / 2;
+                        ang = (Math.atan2(py1 - py0, px1 - px0) * 180) / Math.PI;
+                    }
+                    blade(b.box, { len: R * 1.95, ang: ang, curve: 18, thick: 11, glow: "#8fd8ff", color: "#e8f6ff", edge: "#ffffff", trail: 2, dur: Math.round(650 * SAKURA_SLOW) - 420 });
+                    blade(b.box, { len: R * 1.65, ang: ang + 7, curve: -15, thick: 8, glow: "#ff5fa8", color: "#ffd6ea", edge: "#ffffff", trail: 2, delay: 70, dur: Math.round(650 * SAKURA_SLOW) - 420 });
+                }
+                for (let i = 0; i < (low ? 3 : 5); i++) {
+                    const a = rnd(0, Math.PI * 2);
+                    const d = R * rnd(.6, 1.15);
+                    sakuraPetal(b.box, rnd(8, 14), rnd(600, 820), 40 + i * 55, Math.cos(a) * R * .22, Math.sin(a) * R * .18, Math.cos(a) * d, Math.sin(a) * d * .7, rnd(0, 360), rnd(160, 520));
+                }
+                sparks(b.box, { n: low ? 5 : 10, color: pick(["#ffd0e6", "#ff8fc7", "#ffe27a", "#a8dcff"]), r0: R * .3, dmin: 50, dmax: 170, dur: 620 * SAKURA_SLOW, jitter: 90 * SAKURA_SLOW });
+            }
+            return;
+        }
+        if (th === "sakuraGuard") {
+            for (const pl of list) {
+                const b = boxOf(pl);
+                const R = Math.max(b.W, b.H);
+                // 樱瓣护盾：内层柔光 + 细边护盾环
+                const shieldGlow = mk(b.box, "opacity:0;border-radius:50%;width:" + R * 1.5 + "px;height:" + R * 1.5 + "px;background:radial-gradient(circle,rgba(255,245,250,.7) 0%,rgba(255,160,205,.32) 48%,rgba(255,120,185,0) 74%);");
+                ST(shieldGlow, [{ opacity: 0, transform: "translate(-50%,-50%) scale(.45)" }, { opacity: .95, offset: .32, transform: "translate(-50%,-50%) scale(1)" }, { opacity: 0, transform: "translate(-50%,-50%) scale(1.18)" }], 720, 0, "ease-out");
+                const shield = mk(b.box, "opacity:0;border-radius:50%;box-sizing:border-box;width:" + R * 1.8 + "px;height:" + R * 1.8 + "px;border:3px solid rgba(255,160,205,.9);border-top-color:rgba(255,255,255,.95);box-shadow:0 0 14px rgba(255,120,185,.75),inset 0 0 18px rgba(255,150,200,.4);");
+                ST(shield, [
+                    { opacity: 0, transform: "translate(-50%,-50%) rotate(-50deg) scale(.5)" },
+                    { opacity: 1, offset: .3, transform: "translate(-50%,-50%) rotate(70deg) scale(1)" },
+                    { opacity: .85, offset: .68, transform: "translate(-50%,-50%) rotate(140deg) scale(1.03)" },
+                    { opacity: 0, transform: "translate(-50%,-50%) rotate(190deg) scale(1.1)" },
+                ], 760, 0, "cubic-bezier(.2,.75,.25,1)");
+                // 绕环旋行的樱瓣 + 向下飘落的花瓣
+                const nOrbit = low ? 4 : 7;
+                for (let i = 0; i < nOrbit; i++) {
+                    const a0 = (Math.PI * 2 * i) / nOrbit + rnd(-.2, .2);
+                    const rr = R * .88;
+                    sakuraPetal(b.box, rnd(8, 13), 760, i * 35, Math.cos(a0) * rr, Math.sin(a0) * rr, Math.cos(a0 + .85) * rr, Math.sin(a0 + .85) * rr + R * .22, (a0 * 180) / Math.PI, (a0 * 180) / Math.PI + 210);
+                }
+                for (let i = 0; i < (low ? 3 : 5); i++) {
+                    const a = rnd(0, Math.PI * 2);
+                    const d = R * rnd(.45, .95);
+                    sakuraPetal(b.box, rnd(8, 13), rnd(700, 900), 80 + i * 60, Math.cos(a) * R * .28, Math.sin(a) * R * .22 - R * .05, Math.cos(a) * d, Math.sin(a) * d * .6 + R * .45, rnd(0, 360), rnd(160, 520));
+                }
+                sparks(b.box, { n: low ? 5 : 9, color: pick(["#ffd0e6", "#ff8fc7", "#ffffff"]), r0: R * .35, dmin: 40, dmax: 150, gy: 26, dur: 700 * SAKURA_SLOW, jitter: 150 * SAKURA_SLOW });
+                shake(pl, 0, 680 * SAKURA_SLOW, 0, true);
+            }
+            return;
+        }
+        if (th === "sakuraBurst") {
+            screenTint("rgba(120,90,220,.9)", 0.14, 440 * SAKURA_SLOW);
+            for (const pl of list) {
+                const b = boxOf(pl);
+                const R = Math.max(b.W, b.H);
+                // 紫蓝星云辉光 + 一束白色星芒斜线（呼应奥义爆发的画面）
+                const starGlow = mk(b.box, "opacity:0;border-radius:50%;width:" + R * 1.9 + "px;height:" + R * 1.9 + "px;background:radial-gradient(circle,rgba(246,250,255,.92) 0%,rgba(185,140,255,.45) 34%,rgba(255,143,199,.24) 56%,rgba(255,143,199,0) 72%);");
+                ST(starGlow, [{ opacity: 0, transform: "translate(-50%,-50%) scale(.25)" }, { opacity: .95, offset: .28, transform: "translate(-50%,-50%) scale(1)" }, { opacity: 0, transform: "translate(-50%,-50%) scale(1.2)" }], 520, 0, "ease-out");
+                const line = mk(b.box, "opacity:0;left:" + -R * 1.1 + "px;top:-1px;width:" + R * 2.2 + "px;height:2px;background:linear-gradient(90deg,rgba(255,255,255,0),#ffffff 32%,#ece4ff 56%,rgba(255,255,255,0));box-shadow:0 0 8px rgba(255,255,255,.9);transform-origin:50% 50%;");
+                ST(line, [
+                    { opacity: 0, transform: "rotate(-28deg) scaleX(.18)" },
+                    { opacity: .95, offset: .24, transform: "rotate(-28deg) scaleX(1)" },
+                    { opacity: 0, transform: "rotate(-28deg) scaleX(1.06)" },
+                ], 260, 0, "ease-out");
+                burst(b.box, R * 1.2, "rgba(120,80,230,.55)", "rgba(205,230,255,.92)", 620 * SAKURA_SLOW);
+                shockRing(b.box, R * 2.0, "#b98cff", 520 * SAKURA_SLOW, 20 * SAKURA_SLOW, 4);
+                shockRing(b.box, R * 1.55, "#ff8fc7", 460 * SAKURA_SLOW, 130 * SAKURA_SLOW, 3);
+                shockRing(b.box, R * 1.05, "#ffffff", 400 * SAKURA_SLOW, 240 * SAKURA_SLOW, 2);
+                const nStar = low ? 3 : 6;
+                for (let i = 0; i < nStar; i++) {
+                    const a = rnd(0, Math.PI * 2);
+                    const d = R * rnd(.65, 1.45);
+                    sakuraStar(b.box, rnd(11, 23), pick(["#ffe27a", "#ffd0e6", "#ffffff", "#bfa2ff"]), rnd(560, 760), 60 + i * 55, Math.cos(a) * d, Math.sin(a) * d * .78, rnd(-180, 180));
+                }
+                for (let i = 0; i < (low ? 3 : 6); i++) {
+                    const a = rnd(0, Math.PI * 2);
+                    const d = R * rnd(.55, 1.25);
+                    sakuraPetal(b.box, rnd(8, 14), rnd(640, 860), 60 + i * 50, Math.cos(a) * R * .22, Math.sin(a) * R * .2, Math.cos(a) * d, Math.sin(a) * d * .72 + R * .16, rnd(0, 360), rnd(160, 520));
+                }
+                sparks(b.box, { n: low ? 6 : 12, color: pick(["#ffffff", "#ffd0e6", "#b98cff", "#ffe27a"]), r0: R * .25, dmin: 50, dmax: 190, dur: 640 * SAKURA_SLOW, jitter: 140 * SAKURA_SLOW });
+                shake(pl, 5, 300 * SAKURA_SLOW, 40 * SAKURA_SLOW);
             }
             return;
         }
@@ -5896,6 +6046,152 @@ if (!game._shuoyeShCardVoicePatched) {
         } catch (e) {}
         return shuoyeShOriginPlayCardAudio.apply(this, arguments);
     };
+}
+
+// ===== 【春野樱】濒死全屏动画 =====
+// 同【乙骨忧太】showVideo / playVideo 的思路：视频元素从创建起就 opacity:0，
+// 等 canplay/loadeddata 真出首帧后才显示，避免 Safari / 微信 X5 在解出第一帧前画出播放键占位图标。
+// 主机等待视频播完/出错/超时后继续结算；客机由 game.broadcast 本地播放，不阻塞客机。
+function shuoyeChunyeyingPlayVideo() {
+    const run = function (path) {
+        return new Promise(function (resolve) {
+            let settled = false;
+            let video = null;
+            let closeTimer = null;
+            let metaTimer = null;
+            let resize = null;
+            let bgm = null;
+            let bgmPlaying = false;
+            const finish = function () {
+                if (settled) return;
+                settled = true;
+                try {
+                    if (closeTimer) clearTimeout(closeTimer);
+                } catch (e) {}
+                try {
+                    if (metaTimer) clearTimeout(metaTimer);
+                } catch (e) {}
+                try {
+                    if (Array.isArray(lib.onresize) && resize) {
+                        const idx = lib.onresize.indexOf(resize);
+                        if (idx >= 0) lib.onresize.splice(idx, 1);
+                    }
+                } catch (e) {}
+                try {
+                    if (video && video.parentNode) video.parentNode.removeChild(video);
+                } catch (e) {}
+                try {
+                    if (bgm && bgmPlaying) {
+                        const p = bgm.play();
+                        if (p && p.catch) p.catch(function () {});
+                    }
+                } catch (e) {}
+                try {
+                    window._shuoyeChunyeyingVideoActive = false;
+                } catch (e) {}
+                resolve();
+            };
+            try {
+                if (typeof document === "undefined" || !document.body) {
+                    resolve();
+                    return;
+                }
+                if (window._shuoyeChunyeyingVideoActive) {
+                    resolve();
+                    return;
+                }
+                window._shuoyeChunyeyingVideoActive = true;
+                video = document.createElement("video");
+                video.autoplay = true;
+                video.loop = false;
+                video.muted = false;
+                video.volume = 1;
+                video.playsInline = true;
+                video.preload = "auto";
+                video.controls = false;
+                video.setAttribute("playsinline", "");
+                video.setAttribute("webkit-playsinline", "");
+                video.setAttribute("x5-playsinline", "");
+                video.setAttribute("x5-video-player-type", "h5-page");
+                video.setAttribute("disablepictureinpicture", "");
+                // 透明 poster 兜底：部分 WebView 对没有 poster 的 <video> 会画默认占位
+                video.setAttribute("poster", "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7");
+                video.style.cssText =
+                    "position:fixed;left:0;top:0;object-fit:cover;background:#000;z-index:2147483647;pointer-events:none;opacity:0;transition:opacity .12s linear;";
+                const fit = function () {
+                    try {
+                        const zoom = game.documentZoom || 1;
+                        const width = (document.documentElement.clientWidth || window.innerWidth) / zoom;
+                        const height = (document.documentElement.clientHeight || window.innerHeight) / zoom;
+                        video.style.width = width + "px";
+                        video.style.height = height + "px";
+                    } catch (e) {}
+                };
+                fit();
+                resize = function () {
+                    fit();
+                    setTimeout(fit, 80);
+                };
+                try {
+                    if (Array.isArray(lib.onresize)) lib.onresize.push(resize);
+                } catch (e) {}
+                bgm = ui.backgroundMusic || null;
+                bgmPlaying = !!(bgm && !bgm.paused);
+                if (bgmPlaying) {
+                    try {
+                        bgm.pause();
+                    } catch (e) {}
+                }
+                let attached = false;
+                const attach = function () {
+                    if (attached || settled) return;
+                    attached = true;
+                    try {
+                        video.style.opacity = "1";
+                        const p = video.play();
+                        if (p && typeof p.catch === "function") {
+                            p.catch(function () {
+                                try {
+                                    video.muted = true;
+                                    const p2 = video.play();
+                                    if (p2 && p2.catch) p2.catch(function () {});
+                                } catch (e) {}
+                            });
+                        }
+                    } catch (e) {}
+                };
+                video.addEventListener("canplay", attach, { once: true });
+                video.addEventListener("loadeddata", attach, { once: true });
+                video.addEventListener("playing", attach, { once: true });
+                video.addEventListener("ended", finish, { once: true });
+                video.addEventListener("error", finish, { once: true });
+                video.addEventListener("loadedmetadata", function () {
+                    try {
+                        const dur = Number(video.duration);
+                        const ms = Number.isFinite(dur) && dur > 0 ? Math.max(3000, dur * 1000 + 2000) : 15000;
+                        metaTimer = setTimeout(finish, ms);
+                    } catch (e) {}
+                });
+                closeTimer = setTimeout(finish, 30000);
+                // 兜底：8 秒还没解出首帧就撤掉，避免留下一个看不见却占着的元素
+                setTimeout(function () {
+                    if (!attached && !settled) finish();
+                }, 8000);
+                video.src = lib.assetURL + path + "?t=" + Date.now();
+                document.body.appendChild(video);
+                try {
+                    video.load();
+                } catch (e) {}
+            } catch (e) {
+                finish();
+            }
+        });
+    };
+    const path = "extension/朔夜/video/shuoye_chunyeying_binshi.mp4";
+    try {
+        game.broadcast(run, path);
+    } catch (e) {}
+    return run(path);
 }
 
 const skills = {
@@ -39779,6 +40075,426 @@ _shuoye_domain_yzs_guard: {
         },
     },
 //#noname-kit-end skill:shuoye_sp_qiyuan_floor
+//#noname-kit-begin skill:shuoye_yongchenquan
+    shuoye_yongchenquan: {
+        // 多字技能名：不写 nobracket / _ab 会被资料框截成【前两字】（get/index.js:5059）
+        nobracket: true,
+        audio: "ext:朔夜/audio/skill:4",
+        enable: ["chooseToUse", "chooseToRespond"],
+        filter(event, player) {
+            if (!event || typeof event.filterCard !== "function") return false;
+            if (typeof player.isAlive === "function" && !player.isAlive()) return false;
+            const used = player.getStorage("shuoye_yongchenquan_used");
+            for (const type of ["basic", "trick", "equip"]) {
+                if (used.includes(type)) continue;
+                if (!lib.skill.shuoye_yongchenquan.hasPair(player, type)) continue;
+                if (lib.skill.shuoye_yongchenquan.canChooseType(event, player, type)) return true;
+            }
+            return false;
+        },
+        hasPair(player, type) {
+            const names = {};
+            const cards = player.getCards("h");
+            for (let i = 0; i < cards.length; i++) {
+                const card = cards[i];
+                if (get.type2(card, player) !== type) continue;
+                const name = get.name(card, player);
+                if (!name) continue;
+                if (names[name]) return true;
+                names[name] = true;
+            }
+            return false;
+        },
+        canChooseType(event, player, type) {
+            if (!event || typeof event.filterCard !== "function") return false;
+            const names = lib.inpile || [];
+            for (let i = 0; i < names.length; i++) {
+                const name = names[i];
+                if (!name || get.type2(name) !== type) continue;
+                if (event.filterCard({ name: name, storage: { shuoye_yongchen: true } }, player, event)) return true;
+                if (name === "sha" && Array.isArray(lib.inpile_nature)) {
+                    for (let j = 0; j < lib.inpile_nature.length; j++) {
+                        const nature = lib.inpile_nature[j];
+                        if (event.filterCard({ name: name, nature: nature, storage: { shuoye_yongchen: true } }, player, event)) return true;
+                    }
+                }
+            }
+            return false;
+        },
+        chooseButton: {
+            dialog(event, player) {
+                const list = [];
+                const used = player.getStorage("shuoye_yongchenquan_used");
+                for (const type of ["basic", "trick", "equip"]) {
+                    if (used.includes(type)) continue;
+                    if (!lib.skill.shuoye_yongchenquan.hasPair(player, type)) continue;
+                    const label = type === "basic" ? "基本" : type === "trick" ? "锦囊" : "装备";
+                    for (const name of lib.inpile || []) {
+                        if (!name || get.type2(name) !== type) continue;
+                        if (name === "sha") {
+                            if (event.filterCard({ name: name, storage: { shuoye_yongchen: true } }, player, event)) {
+                                list.push([label, "", name]);
+                            }
+                            for (const nature of lib.inpile_nature || []) {
+                                if (event.filterCard({ name: name, nature: nature, storage: { shuoye_yongchen: true } }, player, event)) {
+                                    list.push([label, "", name, nature]);
+                                }
+                            }
+                        } else if (event.filterCard({ name: name, storage: { shuoye_yongchen: true } }, player, event)) {
+                            list.push([label, "", name]);
+                        }
+                    }
+                }
+                return ui.create.dialog("拥辰拳：将两张同名牌当做任意同类型牌使用或打出", [list, "vcard"]);
+            },
+            filter(button, player) {
+                const name = button.link[2];
+                if (!name) return false;
+                const type = get.type2(name);
+                if (player.getStorage("shuoye_yongchenquan_used").includes(type)) return false;
+                if (!lib.skill.shuoye_yongchenquan.hasPair(player, type)) return false;
+                const parent = _status.event.getParent();
+                if (!parent || typeof parent.filterCard !== "function") return true;
+                return parent.filterCard({ name: name, nature: button.link[3], storage: { shuoye_yongchen: true } }, player, parent);
+            },
+            check(button) {
+                const parent = _status.event.getParent();
+                if (!parent || parent.type !== "phase") return 1 + Math.random();
+                return get.player().getUseValue({ name: button.link[2], nature: button.link[3] }) + Math.random();
+            },
+            backup(links, player) {
+                const name = links[0][2];
+                const nature = links[0][3];
+                const type = get.type2(name);
+                const promptText = "拥辰拳：将两张同名牌当做" + (get.translation(nature) || "") + get.translation(name) + "使用或打出";
+                return {
+                    // 转化牌由 backup 结算，audio 指向本体技能，随机播本体那四句
+                    audio: "shuoye_yongchenquan",
+                    filterCard(card, player2) {
+                        if (!card || get.itemtype(card) !== "card") return false;
+                        const evt = _status.event;
+                        let info = evt && evt.skill ? lib.skill[evt.skill] : null;
+                        if (!info || !info.viewAs) info = lib.skill.shuoye_yongchenquan_backup;
+                        const needName = info && info.viewAs ? info.viewAs.name : null;
+                        const needType = needName ? get.type2(needName) : null;
+                        if (!needType) return false;
+                        if (get.type2(card, player2) !== needType) return false;
+                        const selected = ui && ui.selected ? ui.selected.cards : null;
+                        if (selected && selected.length) {
+                            const first = selected[0];
+                            if (!first || card === first) return false;
+                            return get.name(card, player2) === get.name(first, player2);
+                        }
+                        return true;
+                    },
+                    selectCard: 2,
+                    position: "h",
+                    viewAs: {
+                        name: name,
+                        nature: nature,
+                        storage: { shuoye_yongchen: true, shuoye_yongchen_type: type },
+                    },
+                    prompt: promptText,
+                    check(card) {
+                        return 8 - get.value(card);
+                    },
+                    ai1(card) {
+                        return 8 - get.value(card);
+                    },
+                };
+            },
+            prompt(links, player) {
+                return "拥辰拳：将两张同名牌当做" + (get.translation(links[0][3]) || "") + get.translation(links[0][2]) + "使用或打出";
+            },
+        },
+        mod: {
+            cardUsable(card, player, num) {
+                if (card && card.storage && card.storage.shuoye_yongchen) return Infinity;
+                return num;
+            },
+            targetInRange(card, player, target) {
+                if (card && card.storage && card.storage.shuoye_yongchen) return true;
+            },
+            cardUsableTarget(card, player, target) {
+                if (card && card.storage && card.storage.shuoye_yongchen) return true;
+            },
+        },
+        group: ["shuoye_yongchenquan_mark", "shuoye_yongchenquan_after"],
+        subSkill: {
+            backup: {
+                sub: true,
+                _priority: 0,
+            },
+            mark: {
+                sub: true,
+                charlotte: true,
+                forced: true,
+                silent: true,
+                popup: false,
+                trigger: { player: ["useCardBefore", "respondBefore"] },
+                filter(event, player) {
+                    return !!(event && event.card && event.card.storage && event.card.storage.shuoye_yongchen);
+                },
+                async content(event, trigger, player) {
+                    const card = trigger.card;
+                    let type = card && card.storage ? card.storage.shuoye_yongchen_type : null;
+                    if (!type && card) type = get.type2(card, player);
+                    if (!type) return;
+                    // 【忍战樱】拥辰拳视觉：在「使用/打出」的这一刻就播樱旋与拳风（目标随首次选定目标列出；纯展示，不参与结算）
+                    if (lib.shuoyeFxShow) {
+                        try {
+                            const fxTargets = [player];
+                            if (trigger.name === "useCard" && Array.isArray(trigger.targets)) {
+                                let fxExtra = 0;
+                                for (let i = 0; i < trigger.targets.length; i++) {
+                                    const t = trigger.targets[i];
+                                    if (!t || t === player) continue;
+                                    if (typeof t.isIn === "function" && !t.isIn()) continue;
+                                    if (fxTargets.indexOf(t) >= 0) continue;
+                                    fxTargets.push(t);
+                                    fxExtra++;
+                                    // 多人 AOE 时最多展示 3 个目标，避免 7 个座位同时铺满特效造成卡顿
+                                    if (fxExtra >= 3) break;
+                                }
+                            }
+                            lib.shuoyeFxShow(fxTargets, "sakuraPunch", { from: player, respond: trigger.name !== "useCard" });
+                        } catch (e) {}
+                    }
+                    player.addTempSkill("shuoye_yongchenquan_used");
+                    player.markAuto("shuoye_yongchenquan_used", [type]);
+                },
+            },
+            used: {
+                sub: true,
+                charlotte: true,
+                mark: true,
+                marktext: "拥",
+                intro: {
+                    name: "拥辰拳",
+                    content: "本回合已通过【拥辰拳】使用过的类型",
+                },
+                onremove: true,
+            },
+            after: {
+                sub: true,
+                charlotte: true,
+                forced: true,
+                silent: true,
+                popup: false,
+                trigger: { player: ["useCardAfter", "respondAfter"] },
+                filter(event, player) {
+                    return !!(event && event.card && event.card.storage && event.card.storage.shuoye_yongchen);
+                },
+                async content(event, trigger, player) {
+                    if (typeof player.isAlive === "function" && !player.isAlive()) return;
+                    const card = trigger.card;
+                    let usedType = card && card.storage ? card.storage.shuoye_yongchen_type : null;
+                    if (!usedType) usedType = get.type2(card, player);
+                    const damaged = [];
+                    if (trigger.name === "useCard") {
+                        try {
+                            const history = player.getHistory("sourceDamage") || [];
+                            for (let i = 0; i < history.length; i++) {
+                                const evt = history[i];
+                                if (!evt || evt.card !== card) continue;
+                                if (typeof evt.getParent === "function" && evt.getParent("useCard") !== trigger) continue;
+                                if (!(Number(evt.num) > 0)) continue;
+                                if (evt.player && damaged.indexOf(evt.player) < 0) damaged.push(evt.player);
+                            }
+                        } catch (e) {}
+                    }
+                    if (damaged.length) {
+                        const live = damaged.filter(function (target2) {
+                            return target2 && typeof target2.isIn === "function" && target2.isIn();
+                        });
+                        if (!live.length) return;
+                        let target = live[0];
+                        if (live.length > 1) {
+                            const result = await player
+                                .chooseTarget("拥辰拳：选择一名受伤者，获得其所有同类型牌", true, function (card2, player2, target2) {
+                                    const ev = get.event();
+                                    return !!(ev.shuoyeDamaged && ev.shuoyeDamaged.includes(target2));
+                                })
+                                .set("shuoyeDamaged", live)
+                                .set("shuoyeUsedType", usedType)
+                                .set("ai", function (target2) {
+                                    const ev = get.event();
+                                    const player2 = get.player();
+                                    const type = ev && ev.shuoyeUsedType;
+                                    if (!target2 || !type) return 0;
+                                    let num = 0;
+                                    const cards2 = target2.getCards("hej");
+                                    for (let i = 0; i < cards2.length; i++) {
+                                        if (get.type2(cards2[i], target2) === type) num++;
+                                    }
+                                    return (get.attitude(player2, target2) <= 0 ? 5 : -5) + num;
+                                })
+                                .forResult();
+                            if (result && result.bool && result.targets && result.targets.length) target = result.targets[0];
+                            else return;
+                        }
+                        if (!target || (typeof target.isIn === "function" && !target.isIn())) return;
+                        const cards = target.getCards("hej").filter(function (c) {
+                            return get.type2(c, target) === usedType;
+                        });
+                        if (cards.length) {
+                            await player.gain(cards, target, "gain2");
+                            game.log(player, "发动了", "#g【拥辰拳】", "，获得了", target, "的所有同类型牌");
+                        }
+                        return;
+                    }
+                    if (typeof player.isAlive === "function" && !player.isAlive()) return;
+                    if (!player.countCards("h")) return;
+                    const result = await player
+                        .chooseCard("h", "拥辰拳：是否复制一张手牌？")
+                        .set("ai", function (card2) {
+                            return get.value(card2, get.player()) + Math.random();
+                        })
+                        .forResult();
+                    if (result && result.bool && result.cards && result.cards.length) {
+                        const picked = result.cards[0];
+                        if (!picked || !picked.name) return;
+                        const copy = game.createCard2(picked.name, picked.suit, picked.number, picked.nature);
+                        if (copy) {
+                            await player.gain(copy, "gain2");
+                            game.log(player, "发动了", "#g【拥辰拳】", "，复制了", picked);
+                        }
+                    }
+                },
+            },
+        },
+        ai: {
+            order: 1,
+            respondSha: true,
+            respondShan: true,
+            respondWuxie: true,
+            save: true,
+            result: {
+                player(player) {
+                    return 1;
+                },
+            },
+            skillTagFilter(player, tag) {
+                const used = player.getStorage("shuoye_yongchenquan_used");
+                if (tag === "save" || tag === "respondSha" || tag === "respondShan") {
+                    return !used.includes("basic") && lib.skill.shuoye_yongchenquan.hasPair(player, "basic");
+                }
+                if (tag === "respondWuxie") {
+                    return !used.includes("trick") && lib.skill.shuoye_yongchenquan.hasPair(player, "trick");
+                }
+                return ["basic", "trick", "equip"].some(function (type) {
+                    return !used.includes(type) && lib.skill.shuoye_yongchenquan.hasPair(player, type);
+                });
+            },
+        },
+    },
+//#noname-kit-end skill:shuoye_yongchenquan
+//#noname-kit-begin skill:shuoye_jiyiyinghualuo
+    shuoye_jiyiyinghualuo: {
+        // 多字技能名：不写 nobracket / _ab 会被资料框截成【前两字】（get/index.js:5059）
+        nobracket: true,
+        audio: "ext:朔夜/audio/skill:4",
+        trigger: {
+            source: "damageBegin1",
+            player: "damageBegin3",
+        },
+        usable: 1,
+        marktext: "樱",
+        intro: {
+            name: "極意樱花落",
+            content: "下一次造成/受到的伤害+#",
+        },
+        filter(event, player) {
+            if (!event || !(event.num > 0)) return false;
+            if (typeof player.isAlive === "function" && !player.isAlive()) return false;
+            if (event._shuoyeJiyiActiveDone) return false;
+            return true;
+        },
+        check(event, player, name) {
+            if (name === "damageBegin1") {
+                const target = event.player;
+                if (!target || target === player) return true;
+                return get.attitude(player, target) >= 0;
+            }
+            return true;
+        },
+        async content(event, trigger, player) {
+            if (!(trigger.num > 0)) return;
+            trigger._shuoyeJiyiActiveDone = true;
+            trigger.num = Math.max(0, trigger.num - 1);
+            trigger._shuoyeJiyiPendingJustSet = true;
+            player.addMark("shuoye_jiyiyinghualuo", 1, false);
+            game.log(player, "发动了", "#g【極意樱花落】", "令此伤害", "#y-1", "，下一次造成/受到的伤害", "#y+1");
+            // 【忍战樱】極意樱花落·减伤：发动者身上的樱瓣护盾（纯展示）
+            if (lib.shuoyeFxShow) {
+                try {
+                    lib.shuoyeFxShow(player, "sakuraGuard");
+                } catch (e) {}
+            }
+        },
+        onremove(player) {
+            const num = player.countMark("shuoye_jiyiyinghualuo");
+            if (num > 0) player.removeMark("shuoye_jiyiyinghualuo", num, false);
+        },
+        group: ["shuoye_jiyiyinghualuo_buff", "shuoye_jiyiyinghualuo_dyingfx"],
+        subSkill: {
+            buff: {
+                sub: true,
+                priority: 10,
+                charlotte: true,
+                forced: true,
+                silent: true,
+                popup: false,
+                trigger: {
+                    source: "damageBegin1",
+                    player: "damageBegin3",
+                },
+                filter(event, player) {
+                    if (!event || !(event.num > 0)) return false;
+                    if (event._shuoyeJiyiBuffDone) return false;
+                    if (event._shuoyeJiyiPendingJustSet) return false;
+                    return player.countMark("shuoye_jiyiyinghualuo") > 0;
+                },
+                async content(event, trigger, player) {
+                    const num = player.countMark("shuoye_jiyiyinghualuo");
+                    if (num <= 0) return;
+                    trigger.num += num;
+                    trigger._shuoyeJiyiBuffDone = true;
+                    player.removeMark("shuoye_jiyiyinghualuo", num, false);
+                    game.log(player, "的", "#g【極意樱花落】", "令此伤害", "#y+" + num);
+                    // 【忍战樱】極意樱花落·增伤：受伤者身上的樱星爆裂（纯展示）
+                    if (lib.shuoyeFxShow) {
+                        try {
+                            lib.shuoyeFxShow(trigger.player || player, "sakuraBurst");
+                        } catch (e) {}
+                    }
+                },
+            },
+            dyingfx: {
+                sub: true,
+                charlotte: true,
+                forced: true,
+                silent: true,
+                popup: false,
+                // 先于普通濒死求桃/免死结算播放，避免其他濒死触发先回复体力后 filterStop 把动画跳过
+                firstDo: true,
+                trigger: {
+                    source: "dying",
+                },
+                filter(event, player) {
+                    if (!event || !event.player || !event.reason) return false;
+                    if (event.reason.name !== "damage") return false;
+                    if (!(event.player.hp <= -1)) return false;
+                    if (event.source && event.source !== player && (!event.reason || event.reason.source !== player)) return false;
+                    return true;
+                },
+                async content(event, trigger, player) {
+                    await shuoyeChunyeyingPlayVideo();
+                },
+            },
+        },
+    },
+//#noname-kit-end skill:shuoye_jiyiyinghualuo
 };
 
 // ===== 【神郭嘉】公共小工具 / 局内表现（蓝色前缀 / 动态立绘） =====

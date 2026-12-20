@@ -66,5 +66,7 @@ const characterTitles = {
 	shuoye_shengguangmonika: "自然之灵",
 	// 【SP薇尔诗】世界意志X
 	shuoye_sp_weiershi: "世界意志X",
+	// 【春野樱】忍界大战
+	shuoye_chunyeying: "忍界大战",
 };
 export default characterTitles;

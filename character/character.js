@@ -850,6 +850,19 @@ shuoye_weiyan: {
         trashBin: [],
     },
 //#noname-kit-end character:shuoye_sp_weiershi
+//#noname-kit-begin character:shuoye_chunyeying
+    // 【春野樱】忍界大战 · 女 · 晋 · 4/4 · 初始护甲 0 · 评级 SS
+    shuoye_chunyeying: {
+        sex: "female",
+        hp: 4,
+        maxHp: 4,
+        hujia: 0,
+        group: "jin",
+        skills: ["shuoye_yongchenquan", "shuoye_jiyiyinghualuo"],
+        img: "extension/朔夜/image/shuoye_chunyeying.jpg",
+        trashBin: [],
+    },
+//#noname-kit-end character:shuoye_chunyeying
 };
 for (let i in characters) {
     characters[i].img = characters[i].img || `extension/朔夜/image/character/${i}.jpg`;

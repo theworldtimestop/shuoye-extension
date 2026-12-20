@@ -239,5 +239,14 @@ const voices = {
 	// 【文央】椎坚【次数】（原版文鸯【冲坚】台词）
 	"#ext:朔夜/audio/skill/shuoye_zhuifeng_use1": "尔等良将，于我不堪一击！",
 	"#ext:朔夜/audio/skill/shuoye_zhuifeng_use2": "此等残兵，破之何其易也！",
+	// 【春野樱】拥辰拳 / 極意樱花落（两个技能共用同一组四句台词，随机播放）
+	"#ext:朔夜/audio/skill/shuoye_yongchenquan1": "おうかそう！",
+	"#ext:朔夜/audio/skill/shuoye_yongchenquan2": "やっ！",
+	"#ext:朔夜/audio/skill/shuoye_yongchenquan3": "これでどうだ！",
+	"#ext:朔夜/audio/skill/shuoye_yongchenquan4": "しゃーんなろー！",
+	"#ext:朔夜/audio/skill/shuoye_jiyiyinghualuo1": "おうかそう！",
+	"#ext:朔夜/audio/skill/shuoye_jiyiyinghualuo2": "やっ！",
+	"#ext:朔夜/audio/skill/shuoye_jiyiyinghualuo3": "これでどうだ！",
+	"#ext:朔夜/audio/skill/shuoye_jiyiyinghualuo4": "しゃーんなろー！",
 };
 export default voices;

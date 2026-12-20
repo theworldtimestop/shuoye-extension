@@ -1971,6 +1971,19 @@ shuoye_kuanggu: "狂骨",
     shuoye_sp_qiyuan: "祈愿",
     shuoye_sp_qiyuan_info: "锁定技，你的手牌数不小于场上其他受伤角色中手牌数最少者。每轮开始时你令一名角色体力上限+1。",
 //#noname-kit-end translate:shuoye_sp_qiyuan
+//#noname-kit-begin translate:shuoye_chunyeying
+    shuoye_chunyeying: "春野樱",
+//#noname-kit-end translate:shuoye_chunyeying
+//#noname-kit-begin translate:shuoye_yongchenquan
+    shuoye_yongchenquan: "拥辰拳",
+    shuoye_yongchenquan_ab: "【拥辰拳】",
+    shuoye_yongchenquan_info: "每回合每种类型限一次，你可将两张同名牌当做任意同类型牌无任何限制使用或打出。以此法使用牌若造成伤害获得一名受伤者所有同类型牌。否则可复制一张牌。",
+//#noname-kit-end translate:shuoye_yongchenquan
+//#noname-kit-begin translate:shuoye_jiyiyinghualuo
+    shuoye_jiyiyinghualuo: "極意樱花落",
+    shuoye_jiyiyinghualuo_ab: "【極意樱花落】",
+    shuoye_jiyiyinghualuo_info: "每回合限一次，你造成/受到伤害时可-1，然后下一次造成/受到伤害+1。",
+//#noname-kit-end translate:shuoye_jiyiyinghualuo
 };
 // 【虎杖悠仁】描述里的技能名超链接：用独立的词条 id（skill 类词条会被引擎自动加上〖〗，
 // 与原文的【】写法不一致），名字与解释直接复用技能自身的 translate，不重复维护文案。

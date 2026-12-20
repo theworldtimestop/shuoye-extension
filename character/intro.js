@@ -101,5 +101,7 @@ const characterIntro = {
 	// 【SP薇尔诗】赛尔号 · 星球意志的化身！
 	shuoye_sp_weiershi: "星球意志的化身！",
 	// 【圣光莫妮卡】赛尔号（简介留空，不写条目）
+	// 【春野樱】忍界大战
+	shuoye_chunyeying: "实际上只是换了件睡衣而已吧！",
 };
 export default characterIntro;
