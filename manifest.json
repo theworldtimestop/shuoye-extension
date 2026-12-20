@@ -1,6 +1,6 @@
 {
   "version": "0.1.67",
-  "update": "修复bug",
+  "update": "新增三个五条悟表情包",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -505,6 +505,9 @@
     "image/emotion/shuoye_emotion/13.gif": "ad0630a0f73d0fce43e1868109c1b8ad97a91cbc",
     "image/emotion/shuoye_emotion/14.gif": "8564ac1e5eb6f4dc97a6617a05de0458a25686f5",
     "image/emotion/shuoye_emotion/15.gif": "06b3e474a0c9bea323a5293d5f69f61ad9cb76dc",
+    "image/emotion/shuoye_emotion/16.gif": "336b324e620ccead00ea288b5d04d575a2fd47f6",
+    "image/emotion/shuoye_emotion/17.gif": "ea992b4611394471ca5ae595a1535fc7d5ce298b",
+    "image/emotion/shuoye_emotion/18.gif": "804c3bc4528bd867e31668cdd0cbf75a68997b71",
     "image/emotion/shuoye_emotion/2.gif": "86b8414e61f7432b25014ad2077c25bef1c418f5",
     "image/emotion/shuoye_emotion/3.gif": "e2c6e541aba556627d11ba63e06f33732e27d807",
     "image/emotion/shuoye_emotion/4.gif": "5ed7cddbc2a6100787e5acb419f586eefaee524b",
@@ -633,7 +636,7 @@
     "main/izayoi_fx.js": "88e04a669988cc6dcd985047002fa66ee7ba4f81",
     "main/lixinfx.js": "cd77bf8dccbe22c7ea8bb77f040509e15b1a2122",
     "main/package.js": "507519d13fd04ac018ca427d7b9f6fea7f14126f",
-    "main/precontent.js": "5178c79773d64cf755f1f4145db47cfe060aec05",
+    "main/precontent.js": "0145e08f90d70cd09cdc7199f3e61c9b3aff12ca",
     "main/taotai.js": "b025588b7d2a66b5dcacef594493a43e60c966ed",
     "mp4/迭代.mp4": "0d60f62a791425b13e785a32211e1fc48381bc6e",
     "Pucci_fuhua.jpg": "9e5799ebd95c3a6765ff47c1e32ea0119b8aa6f1",
