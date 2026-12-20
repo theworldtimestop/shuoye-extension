@@ -1,6 +1,6 @@
 {
   "version": "0.1.67",
-  "update": "新增淘汰赛，修复bug",
+  "update": "修复bug",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -415,7 +415,7 @@
     "character/characterTitle.js": "4ccbf08ab095cea833e6c05b82cd2c7f3048e0fa",
     "character/dynamicTranslate.js": "30ef5426b3ede052daebc968dce847331857f7c3",
     "character/epicThree.js": "2f7110a8640e1307210bcfe1f49cdf3abafa3ee6",
-    "character/hunyuantianzun.js": "5b2f60c482763a469c5b853c354f8cfc1e30de49",
+    "character/hunyuantianzun.js": "69cbc512a6bc62cb31f5f0ef778d0096bbee3cd1",
     "character/index.js": "247decd0f9f316c266d770f5f9bf990dfcba640f",
     "character/intro.js": "277b7f23523b2b1fa95700466e5c266b2bd3ed19",
     "character/izayoi.js": "621b062ec26497b2e926280d89c814a3cba3b4cb",
@@ -634,7 +634,7 @@
     "main/lixinfx.js": "cd77bf8dccbe22c7ea8bb77f040509e15b1a2122",
     "main/package.js": "507519d13fd04ac018ca427d7b9f6fea7f14126f",
     "main/precontent.js": "5178c79773d64cf755f1f4145db47cfe060aec05",
-    "main/taotai.js": "9ca5cbd33e43741f6b2178c99a6ea06a2f626115",
+    "main/taotai.js": "b025588b7d2a66b5dcacef594493a43e60c966ed",
     "mp4/迭代.mp4": "0d60f62a791425b13e785a32211e1fc48381bc6e",
     "Pucci_fuhua.jpg": "9e5799ebd95c3a6765ff47c1e32ea0119b8aa6f1",
     "Pucci_kongzhilvzhe.jpg": "e445b2c4baee27503b71cdfadeae991b6580f02b",

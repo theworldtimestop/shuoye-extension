@@ -108,7 +108,9 @@ function normalizeState(raw) {
     if (Array.isArray(raw.pool)) {
         const seen = {};
         for (const name of raw.pool) {
-            if (typeof name !== "string" || !name || seen[name] || !lib.character[name]) {
+            // 不在这里按 lib.character 过滤：扩展/分包临时关闭时武将暂时不存在，
+            // 若把它从存档里删掉，重新启用后就再也找不回来了
+            if (typeof name !== "string" || !name || seen[name]) {
                 continue;
             }
             seen[name] = true;
@@ -161,7 +163,7 @@ function resetState(state) {
     const next = defaultState();
     if (state) {
         next.packs = Array.isArray(state.packs) ? state.packs.slice() : [];
-        next.pool = Array.isArray(state.pool) ? state.pool.filter((name) => lib.character[name]) : [];
+        next.pool = Array.isArray(state.pool) ? state.pool.slice() : [];
     }
     return next;
 }
@@ -1006,63 +1008,87 @@ function setupBattle(entries, humanIndex) {
     return { entries: seats, players: game.players.slice(0) };
 }
 
-async function runBattleLoop(gameEvent) {
+/* 战斗循环：放在一个名为 phaseLoop 的事件里（与引擎同构），
+ * 这样技能里用 _status.event.getParent("phaseLoop") / 向上找 phaseLoop 的写法才不会死循环或报错。 */
+async function taotaiPhaseLoopContent(event) {
     let guard = 0;
-    while (!_status.over && guard++ < 500) {
-        if (aliveTeams().length <= 1) {
+    let num = 1;
+    let current = event.player || game.players[0];
+    if (!current) {
+        return;
+    }
+    while (current.getSeatNum() === 0) {
+        current.setSeatNum(num);
+        current = current.next;
+        num++;
+    }
+    while (true) {
+        if (_status.over || guard++ > 20000) {
             break;
         }
-        const order = game.players.slice(0);
-        if (!order.length) {
+        if (!game.players.length || aliveTeams().length <= 1) {
             break;
         }
-        _status.roundStart = order[0];
-        game.log();
-        let lastPhase = null;
-        let lastPlayer = null;
-        for (const current of order) {
-            if (_status.over) {
-                break;
-            }
-            if (!current.isAlive() || !game.players.includes(current)) {
-                continue;
-            }
-            if (aliveTeams().length <= 1) {
-                break;
-            }
+        if (game.players.includes(event.player)) {
             try {
                 lib.onphase.forEach((fn) => fn());
             } catch (e) {
                 /* ignore */
             }
-            const phase = current.phase();
-            lastPhase = phase;
-            lastPlayer = current;
+            const phase = event.player.phase();
+            event.next.remove(phase);
+            let isRoundEnd = false;
+            try {
+                if (lib.onround.every((fn) => fn(phase, event.player))) {
+                    isRoundEnd = _status.roundSkipped;
+                    if (_status.isRoundFilter) {
+                        isRoundEnd = _status.isRoundFilter(phase, event.player);
+                    } else if (_status.seatNumSettled) {
+                        const seatNum = event.player.getSeatNum();
+                        if (seatNum != 0) {
+                            if (get.itemtype(_status.lastPhasedPlayer) != "player" || seatNum < _status.lastPhasedPlayer.getSeatNum()) {
+                                isRoundEnd = true;
+                            }
+                        }
+                    } else if (event.player == _status.roundStart) {
+                        isRoundEnd = true;
+                    }
+                    if (isRoundEnd && _status.globalHistory && _status.globalHistory.some((item) => item.isRound)) {
+                        game.log();
+                        await event.trigger("roundEnd");
+                    }
+                }
+            } catch (e) {
+                console.error("[朔夜] 淘汰赛 roundEnd 处理异常", e);
+            }
+            event.next.push(phase);
             await phase;
-            await gameEvent.trigger("phaseOver");
-            if (_status.over) {
-                break;
-            }
-            if (aliveTeams().length <= 1) {
-                break;
-            }
         }
-        if (_status.over || aliveTeams().length <= 1) {
+        await event.trigger("phaseOver");
+        const findNext = (current2) => {
+            const players = game.players
+                .slice(0)
+                .concat(game.dead)
+                .sort((a, b) => parseInt(a.dataset.position) - parseInt(b.dataset.position));
+            if (!players.length) {
+                return null;
+            }
+            if (!current2) {
+                return players[0];
+            }
+            const position = parseInt(current2.dataset.position);
+            for (const player2 of players) {
+                if (parseInt(player2.dataset.position) > position) {
+                    return player2;
+                }
+            }
+            return players[0];
+        };
+        const nextPlayer = findNext(event.player);
+        if (!nextPlayer) {
             break;
         }
-        if (!lastPhase || !lastPlayer) {
-            break;
-        }
-        let roundEnd = true;
-        try {
-            roundEnd = lib.onround.every((func) => func(lastPhase, lastPlayer));
-        } catch (e) {
-            roundEnd = true;
-        }
-        if (roundEnd && _status.globalHistory && _status.globalHistory.some((item) => item.isRound)) {
-            game.log();
-            await gameEvent.trigger("roundEnd");
-        }
+        event.player = nextPlayer;
     }
 }
 
@@ -1154,7 +1180,11 @@ async function runMatch(state, gameEvent, entries, humanIndex, revival) {
     try {
         await gameEvent.trigger("gameStart");
         await game.gameDraw(game.players[0], () => HANDCARDS, game.players.slice(0));
-        await runBattleLoop(gameEvent);
+        const loop = game.createEvent("phaseLoop");
+        loop.player = game.players[0];
+        loop._isStandardLoop = true;
+        loop.setContent(taotaiPhaseLoopContent);
+        await loop;
     } finally {
         currentRuntime = null;
     }
@@ -1259,18 +1289,12 @@ async function modeStart(event) {
     _status.mode = "normal";
     installStyle();
     installDieHook();
-    try {
-        if (localStorage.getItem(lib.configprefix + "playback")) {
-            localStorage.removeItem(lib.configprefix + "playback");
-        }
-    } catch (e) {
-        /* ignore */
-    }
     let state = loadState();
 
     // 已结束的淘汰赛：先展示最终排名面板（未开过局的初始存档直接进入选包流程）
     while (true) {
         const remaining = remainingNames(state);
+        const missing = state.pool.filter((name) => !lib.character[name]).length;
         const started = !!(
             state.packs.length ||
             state.pool.length ||
@@ -1279,6 +1303,32 @@ async function modeStart(event) {
             state.champion ||
             state.finished
         );
+        if (started && !state.finished && remaining.length < MIN_PLAYERS && missing > 0) {
+            // 武将池里有武将没加载（对应扩展/分包被关掉）：不能当成淘汰赛结束，也不要动存档
+            const action = await runDialog("淘汰赛 · 有武将未加载", (dialog, finish) => {
+                addText(dialog, `武将池里有 <b>${missing}</b> 名武将当前没有加载（对应的扩展或分包可能被关闭了）。`);
+                addText(
+                    dialog,
+                    `现在可用的未淘汰武将有 <b>${remaining.length}</b> 名。进度<b>没有被清空</b>：把对应扩展/分包重新启用后再进淘汰赛就能继续。`,
+                );
+                const row = addRow(dialog);
+                addButton(row, "调整分包与武将池", () => finish({ type: "edit" }));
+                addButton(row, "重新开始淘汰赛", () => finish({ type: "restart" }), { color: "#c0392b" });
+            });
+            if (action && action.type === "edit") {
+                await editPacksAndPool(state);
+                continue;
+            }
+            if (action && action.type === "restart") {
+                if (await confirmRestart()) {
+                    state = resetState(state);
+                    saveState(state);
+                    break;
+                }
+                continue;
+            }
+            continue;
+        }
         if (started && (state.finished || remaining.length < MIN_PLAYERS)) {
             if (!state.finished) {
                 state.finished = true;
@@ -1287,9 +1337,12 @@ async function modeStart(event) {
             }
             const action = await showRankingPanel(state);
             if (action && action.type === "restart") {
-                state = resetState(state);
-                saveState(state);
-                break;
+                if (await confirmRestart()) {
+                    state = resetState(state);
+                    saveState(state);
+                    break;
+                }
+                continue;
             }
             // 只查看排行榜、不重开：结束本次进入（排名数据保留，下次进模式仍可看到）
             try {
@@ -1315,18 +1368,26 @@ async function modeStart(event) {
         }
         const remaining = remainingNames(state);
         if (remaining.length < MIN_PLAYERS) {
+            const missing = state.pool.filter((name) => !lib.character[name]).length;
             const action = await runDialog("淘汰赛 · 未淘汰武将不足", (dialog, finish) => {
                 addText(dialog, `当前未淘汰武将不足 ${MIN_PLAYERS} 名（${remaining.length} 名），无法开始下一局。`);
-                addText(dialog, "可以补选武将池，或重新开始淘汰赛。");
+                if (missing > 0) {
+                    addText(dialog, `<span class="shuoye-taotai-warn">武将池里有 ${missing} 名武将当前没有加载（对应扩展或分包可能被关闭了）。</span>`);
+                    addText(dialog, "重新启用对应扩展/分包后再进淘汰赛，进度仍会保留；也可以在这里补选武将池。");
+                } else {
+                    addText(dialog, "可以补选武将池，或重新开始淘汰赛。");
+                }
                 const row = addRow(dialog);
                 addButton(row, "调整分包与武将池", () => finish({ type: "edit" }));
-                addButton(row, "重新开始淘汰赛", () => finish({ type: "restart" }), { color: "#2e7d32" });
+                addButton(row, "重新开始淘汰赛", () => finish({ type: "restart" }), { color: "#c0392b" });
             });
             if (action && action.type === "edit") {
                 await editPacksAndPool(state);
             } else if (action && action.type === "restart") {
-                state = resetState(state);
-                saveState(state);
+                if (await confirmRestart()) {
+                    state = resetState(state);
+                    saveState(state);
+                }
             }
             continue;
         }
@@ -1360,8 +1421,10 @@ async function modeStart(event) {
             if (result.finished) {
                 const panelAction = await showRankingPanel(state);
                 if (panelAction && panelAction.type === "restart") {
-                    state = resetState(state);
-                    saveState(state);
+                    if (await confirmRestart()) {
+                        state = resetState(state);
+                        saveState(state);
+                    }
                 }
             }
             game.over(result.draw ? void 0 : !!result.myWin);

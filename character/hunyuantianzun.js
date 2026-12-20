@@ -245,10 +245,13 @@ lib.shuoyeHytz = {
             // 初始手牌还没发完（_status.gameDrawed 未置位）：先不移出，等 gameDrawEnd / phaseBefore 触发重试
             if (typeof _status !== "undefined" && _status && !_status.gameDrawed) return;
             delete target.storage.shuoye_hytz_diaoli_pending;
-            target.out(1);
-            // 不交给引擎按“轮”倒计时，否则下一轮开始就会被提前放回
+            // 与引擎「休整」同样的移出方式：只加 out 类并广播给客机，不调 player.out()
+            // （player.out() 会顺带 countPlayer()/game.over() 等，联机开局容易出问题）
             try {
-                target.outCount = 0;
+                if (target.classList && !target.classList.contains("out")) {
+                    target.classList.add("out");
+                    game.log(target, "移出了游戏");
+                }
             } catch (e) {}
             game.broadcastAll(function (p) {
                 try {
@@ -268,7 +271,18 @@ lib.shuoyeHytz = {
             if (typeof target.syncStorage == "function") target.syncStorage("shuoye_hytz_diaoli_left");
         } catch (e) {}
         try {
-            if (target.isOut && target.isOut() && !target.isDead()) target.in();
+            if (target.classList && target.classList.contains("out")) {
+                target.classList.remove("out");
+                game.log(target, "移回了游戏");
+            }
+        } catch (e) {}
+        try {
+            // 联机：把“移回游戏”广播给客机（onremove 里也会去一次 out 类）
+            game.broadcastAll(function (p) {
+                try {
+                    if (p && p.classList) p.classList.remove("out");
+                } catch (e) {}
+            }, target);
         } catch (e) {}
         try {
             target.removeSkill("shuoye_hytz_diaoli");
@@ -2885,8 +2899,12 @@ const skills = {
         // 开局被调离时：发初始手牌阶段不能 out()（会导致所有人没初始手牌），
         // 等发牌结束(gameDrawEnd) / 进入第一阶段(phaseBefore)时再补做“移出游戏”
         trigger: { global: ["gameDrawEnd", "phaseBefore"] },
-        filter(event, player) {
-            return !!(player.storage && player.storage.shuoye_hytz_diaoli_pending);
+        filter(event, player, triggerName) {
+            if (!(player.storage && player.storage.shuoye_hytz_diaoli_pending)) return false;
+            // 联机：发完初始手牌后还有换手气卡流程(replaceHandcardsOL)，等进入第一个回合(phaseBefore)再移出游戏。
+            // 注意 filter 的第三个参数才是触发时机名（第二个 event 是触发它的 gameDraw 事件本身）
+            if (triggerName === "gameDrawEnd" && typeof _status !== "undefined" && _status && _status.connectMode) return false;
+            return true;
         },
         async content(event, trigger, player) {
             lib.shuoyeHytz.doDiaoliOut(player);
@@ -2905,7 +2923,8 @@ const skills = {
         },
         onremove(player) {
             try {
-                if (player && player.isOut && !player.isOut()) {
+                // 条件写错（!player.isOut()）时永远不触发，导致客机残留 out 类；被调离者正是 out 状态
+                if (player && player.isOut && player.isOut()) {
                     game.broadcastAll(function (p) {
                         try {
                             if (p && p.classList) p.classList.remove("out");
