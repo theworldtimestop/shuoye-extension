@@ -38976,7 +38976,17 @@ _shuoye_domain_yzs_guard: {
             player: "changeHp",
         },
         filter(event, player) {
-            if (!Number(event.changedHp)) return false;
+            // 兼容：有的扩展会重写 changeHp 的 content 且不写 event.changedHp（如 一中杀），
+            // 所以照【凌波】的写法：优先用 originalHp（由 player.changeHp 写入，各扩展均未改写）与当前体力自行算变化量
+            let changed = 0;
+            if (typeof event.originalHp == "number") {
+                changed = Math.max(0, player.hp) - Math.max(0, event.originalHp);
+            } else if (typeof event.changedHp == "number") {
+                changed = event.changedHp;
+            } else if (typeof event.num == "number") {
+                changed = event.num;
+            }
+            if (!changed) return false;
             if (player.hp < 1) return false;
             if (player.storage && player.storage.shuoye_nuetao_lock) return false;
             // 无次数限制：不看出杀次数（且下面的 useCard 传 addCount=false，也不计入次数）
