@@ -1,6 +1,6 @@
 {
   "version": "0.1.69",
-  "update": "新增鹭鸶剪，一些特效",
+  "update": "新增鹭鸶剪，重制一些特效，添加一些表情",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -434,7 +434,7 @@
     "character/characterTitle.js": "88f89285ba114d95d7134f0c2add080a487a64d8",
     "character/dynamicTranslate.js": "30ef5426b3ede052daebc968dce847331857f7c3",
     "character/epicThree.js": "2f7110a8640e1307210bcfe1f49cdf3abafa3ee6",
-    "character/heroVfx.js": "8b3e1a0a45a1ed025a12d6ab61632c303ba64d4d",
+    "character/heroVfx.js": "d7f3a1718ff4e6a175fdf6cb825274de5bc980ab",
     "character/hunyuantianzun.js": "69cbc512a6bc62cb31f5f0ef778d0096bbee3cd1",
     "character/index.js": "528a62dadf59dc8c932c8f74a93f4c24be5bda3b",
     "character/intro.js": "1f1b254b42a8c41acaa3c40c895c1b6d5bc3a32a",
@@ -443,7 +443,7 @@
     "character/lusijianVfx.js": "dab5e79e17d79b19bdbf3bfa768833a364a3572b",
     "character/lusijianWriting.js": "8d97444528e82d7254d31536b7e3ddfdebc4d402",
     "character/pinyin.js": "492e659fa0ad84f62452bd73932ac285f76b04b6",
-    "character/skill.js": "7c223c83eb3d0d7d2a97362c5b15211edc6049c0",
+    "character/skill.js": "4ef916fb5ee8bdc5aaaf859db2ecc48b6eff6839",
     "character/skill.js.bak-nilu-anim": "0ca573b31e2359403c692043b2a9d7cf996476cb",
     "character/skill.js.bak-nilu-anim2": "67cabbd602699bc5dd1f19dc9f2c4e5f9313343d",
     "character/skillPatch.js": "f6b50867d3c162a8f824ef1f4b2fbed067574be2",

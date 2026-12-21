@@ -2448,6 +2448,7 @@ if (!lib.shuoyeLei) {
                 if (!result || !result.bool || !result.cards || !result.cards.length) return false;
                 chosen = result.cards[0];
             }
+            lib.shuoyeHeroFx(player, 'heartSlash');
             lib.shuoyeLei.voice("shuoye_huangshan1.mp3");
             let ineffective = false;
             if (target.countCards("h", "sha") > 0) {
@@ -17519,7 +17520,7 @@ shuoye_diedai: {
             return null;
         },
         async apply(player, trigger, pos) {
-            lib.shuoyeHeroFx(player, 'folio', pos + 1);
+            lib.shuoyeHeroFx(player, 'folio', (pos + 1) * (player.storage.shuoyeShenchanguyinFailed ? -1 : 1));
             if (pos === 0) {
                 if (!Array.isArray(trigger.directHit)) {
                     trigger.directHit = [];
@@ -17665,9 +17666,11 @@ shuoye_diedai: {
                 return;
             }
             const before = player.getCards("h").slice();
+            const form = player.storage.shuoyeShenchanguyinFailed ? -1 : 1;
+            lib.shuoyeHeroFx(player, 'book', form);
             await target.gain(cards, "gain2");
             if (target.countCards("h") > target.maxHp) {
-                lib.shuoyeHeroFx(player, 'book');
+
                 await player.draw(num);
                 const drawn = player.getCards("h").filter(card => !before.includes(card));
                 if (!Array.isArray(player.storage.shuoyeYueshiCards)) {
@@ -17677,7 +17680,7 @@ shuoye_diedai: {
                 player.markSkill("shuoyeYueshiCards");
             } else {
                 target.link(true);
-                lib.shuoyeHeroFx(target, 'chain');
+                lib.shuoyeHeroFx(target, 'chain', form);
                 await target.damage(1, "thunder");
             }
         },
@@ -27877,6 +27880,7 @@ shuoye_weiyan_enter: {
             const max = lib.shuoyeLei.dragonMax(player);
             const absorb = Math.min(trigger.num, hp);
             if (absorb <= 0) return;
+            lib.shuoyeHeroFx(player, 'kurikara');
             trigger.num = 0;
             if (trigger.name == "damage") trigger.shuoye_absorbed = absorb;
             lib.shuoyeLei.setDragon(player, hp - absorb, max);

@@ -26,7 +26,8 @@ function play(seat, kind, ticks, source, light) {
     if (!ctx) return;
     canvas.style.cssText = "position:absolute;left:50%;top:50%;width:" + side * 2.3 + "px;height:auto;transform:translate(-50%,-50%);pointer-events:none;z-index:100;transition:none";
     canvas.setAttribute("aria-hidden", "true");
-    const duration = (kind === "nova" || kind === "wish" || ticks === 12) ? 1100 : 760;
+    const duration = (kind === "nova" || kind === "wish" || ticks === 12) ? 1100 :
+        ["book", "rift", "stone", "kurikara"].includes(kind) ? 980 : 760;
     let angle = -.55;
     if (source?.isConnected) {
         const a = source.getBoundingClientRect();
@@ -81,7 +82,7 @@ function draw(c, kind, t, ticks, angle) {
             shape = paths.get(d);
             if (!shape) {
                 shape = new Path2D(d);
-                if (kind !== "thread" && paths.size < 160) paths.set(d, shape);
+                if (kind !== "thread" && paths.size < 224) paths.set(d, shape);
             }
         }
         if (c.shadowBlur) c.shadowColor = color;
@@ -205,56 +206,98 @@ function draw(c, kind, t, ticks, angle) {
             }
             break;
         }
-        // 空元行者：五格只展示已经触发的位置，不读取其他手牌。
+        // 空元之铭：五个字形按原作位置绘制，不依赖设备是否安装生僻字字库。
         case "folio":
-            c.translate(0, 48 - 13 * p);
-            for (let i = 1; i <= 5; i++) {
-                const chosen = i === ticks;
-                c.save();
-                c.translate((i - 3) * 23, chosen ? -17 * p : 0);
-                if (chosen) c.scale(1.18, 1.18);
-                const leaf = "M-9 -16 H5 L9 -12 V16 H-9Z";
-                path(leaf, chosen ? "#25568c" : "#132440cc");
-                path(leaf, chosen ? "#ffdf89" : "#7ba9ce", 1.4);
-                path("M-5 -11 H5 M-5 11 H5", "#92dcff", 1);
-                c.shadowBlur = 0;
-                c.fillStyle = chosen ? white : "#b8d3ed";
-                c.font = "bold 13px serif";
-                c.textAlign = "center";
-                c.fillText("一二三四五"[i - 1], 0, 5);
-                c.restore();
-            }
-            break;
         case "book":
-            c.translate(0, 39 - p * 18);
-            c.scale(p, 1);
-            for (const side of [-1, 1]) {
+        case "chain": {
+            const dark = ticks < 0;
+            const slot = Math.abs(ticks) - 1;
+            c.shadowBlur *= .48;
+            const accent = dark ? "#d592ff" : "#ffdb81";
+            const edge = dark ? "#8046ff" : "#88dbff";
+            const glyphs = [
+                "M-10 -1 L0 -10 10 -1 M-8 1 H8 M0 1 V11",
+                "M9 -9 H-9 V10 H10 M-4 -4 H6 V4 H-4Z",
+                "M-7 -9 Q-3 4 10 10 M8 -10 Q3 3 -10 10",
+                "M-7 -9 Q-6 6 -10 10 M-2 -9 V9 M3 -9 V9 M8 -9 V10 M-11 -1 H11",
+                "M-2 -10 L-9 -6 V7 L-2 3 M1 11 V-8 H9 V5 L5 4",
+            ];
+            if (kind === "chain") {
+                c.rotate(-.42);
+                for (const side of [-1, 1]) {
+                    c.save();
+                    c.scale(side, side);
+                    c.translate(0, 83 - 52 * p);
+                    c.scale(1, .28);
+                    ring(0, 0, 61, 61, accent, 3);
+                    c.rotate(t * 2);
+                    radial(12, () => path("M-3 54 L0 45 3 54Z", edge));
+                    c.restore();
+                }
+                if (t > .18) {
+                    c.scale(1, Math.min(1, (t - .18) * 7));
+                    path("M-10 -106 L14 -45 -8 -50 22 23 -10 13 7 95 M8 -14 L-28 6 -20 17 -54 45", edge, 6);
+                    path("M-10 -106 L14 -45 -8 -50 22 23 -10 13 7 95", white, 2);
+                }
+                break;
+            }
+            c.translate(0, 40 - 12 * p);
+            if (dark) {
+                for (const side of [-1, 1]) {
+                    c.save();
+                    c.scale(side * p, 1);
+                    path("M12 13 Q51 -65 111 -105 L91 -53 118 -62 Q86 -28 97 11 Q70 -13 51 24 L46 4Z", "#231240");
+                    path("M19 9 Q55 -63 111 -105 L79 -46 109 -55 58 -21 85 -27 50 6 57 -11Z", "#9251ee");
+                    path("M17 12 Q59 -66 111 -105 L62 -39", accent, 1.6);
+                    c.restore();
+                }
+            }
+            c.save();
+            c.scale(1, .4);
+            c.rotate((dark ? -1 : 1) * t);
+            ring(0, 0, 73, 73, accent, 1.5);
+            ring(0, 0, 67, 67, edge, 1);
+            radial(8, () => path("M-6 69 L0 79 6 69 0 62Z", accent, 1.4));
+            c.restore();
+            if (kind === "book") {
                 c.save();
-                c.scale(side, 1);
-                path("M0 -21 Q23 -39 58 -29 V25 Q26 16 0 32Z", "#233b70");
-                path("M0 -21 Q23 -39 58 -29 V25 Q26 16 0 32Z", "#f9d591", 2);
-                for (let i = 0; i < 4; i++) {
-                    c.translate(0, 9);
-                    path("M8 -20 Q25 -29 49 -24", "#b9ecff", 1);
+                c.scale(p, 1);
+                for (const side of [-1, 1]) {
+                    c.save();
+                    c.scale(side, 1);
+                    path("M0 -12 L61 -35 54 13 0 32Z", "#191637");
+                    path("M0 -12 L61 -35 54 13 0 32Z M4 21 L52 5 55 -24 6 -9Z", accent, 2);
+                    path("M11 4 L30 -11 48 -10 29 6Z", edge, 1.4);
+                    path("M0 -12 Q22 -42 55 -38 L52 -31 Q29 -30 0 -9Z", white);
+                    c.restore();
+                }
+                for (let i = 0; i < 3; i++) {
+                    c.save();
+                    c.transform(Math.cos(t * 8 + i), -.26, 0, 1, 0, -12);
+                    path("M0 0 Q20 -46 49 -45 L49 -25 Q22 -25 0 0Z", "#fff3c7cc");
+                    c.restore();
                 }
                 c.restore();
             }
-            for (let i = -2; i <= 2; i++) {
+            for (let i = 0; i < 5; i++) {
                 c.save();
-                c.translate(i * 17 * p, -16 - (73 - i * i * 8) * p);
-                path("M0 -10 L2 -2 6 0 2 2 0 10 -2 2 -6 0 -2 -2Z", white);
+                const chosen = kind === "folio" && i === slot;
+                const v = i - 2;
+                c.translate(v * 29 * p, (kind === "book" ? -70 : -28) + v * v * 4 - (chosen ? 26 * p : 0));
+                const z = chosen ? 1.31 : .78;
+                c.scale(z,z);
+                path("M0 -21 L15 -10 15 10 0 21 -15 10 -15 -10Z", "#16112bdf");
+                path("M0 -21 L15 -10 15 10 0 21 -15 10 -15 -10Z", chosen ? white : accent, 1.5);
+                path(glyphs[i], chosen ? accent : white, 2.1);
+                if (chosen) {
+                    c.rotate(t * 2);
+                    ring(0,0,23,23,edge,1);
+                    radial(4, () => path("M0 19 L2 23 0 30 -2 23Z",accent));
+                }
                 c.restore();
             }
             break;
-        case "chain":
-            c.rotate(-.28);
-            for (let i = -3; i <= 3; i++) {
-                ring(i * 19, 0, 13, i % 2 ? 5 : 9, "#86baff", 3);
-            }
-            c.scale(1, p);
-            path("M22 -93 L-28 8 -3 3 -20 79 31 -17 6 -11Z", "#69ceff");
-            path("M22 -93 L-16 2 13 -9 -20 79", white, 2);
-            break;
+        }
         // 霍光：破涛重铸，狂刃掠过被换牌的目标。
         case "breaker":
         case "edge":
@@ -394,33 +437,170 @@ function draw(c, kind, t, ticks, angle) {
                 path("M-74 78 L72 -82 4 1Z", white);
             }
             break;
-        case "bolt":
-            c.translate(0, 29);
-            c.scale(1, Math.min(1, t * 7));
-            c.transform(1, 0, .08 * Math.sin(42 * t), 1, 0, 0);
-            path("M-4 -99 L-38 -85 -29 -74 -61 -55 M-12 -52 L32 -74 27 -49 62 -65", "#e563ff", 3);
-            for (const [color, width] of [["#7b15ff", 12], ["#fa58ff", 6], [white, 2]]) {
-                path("M22 -159 L-11 -96 11 -104 -23 -45 6 -58 -10 0", color, width);
-            }
-            ring(-10, 0, 65 * p, 17 * p, "#d786ff");
-            break;
+        // 混沌地王：赤剑钉入裂隙；冥府向内收束，陆离向外崩解。
         case "stone":
-        case "rift":
-            if (kind === "stone") {
-                c.translate(0, 32 * (1 - p));
-                path("M0 -45 L40 -27 32 19 0 53 -32 19 -40 -27Z", "#45233c");
-                path("M0 -45 L40 -27 32 19 0 53 -32 19 -40 -27Z M0 -32 V38 M-30 -20 L0 2 30 -20", "#ffa83e", 4);
-            } else {
-                c.scale(p, p);
-                radial(5, () => path("M0 0 L-13 26 4 34 -12 82 13 30 -4 23Z", "#ff9529"));
+        case "rift": {
+            const guard = kind === "stone";
+            const hit = Math.max(0, Math.min(1, (t - .28) / .5));
+            const red = "#f22153";
+            c.translate(0, 42);
+            c.save();
+            c.scale(.35 + p * .65, .31);
+            c.rotate((guard ? -1 : 1) * t);
+            ring(0, 0, 72, 72, red, 3);
+            ring(0, 0, 63, 63, "#ff9c98", 1.3);
+            radial(7, () => path("M-9 65 L0 84 9 65 0 72Z", "#a4113e"));
+            c.restore();
+            if (hit) {
+                c.save();
+                c.scale(1, .56);
+                radial(7, i => {
+                    c.scale(hit, hit);
+                    c.rotate(i * .07);
+                    path("M0 0 L-7 32 7 38 -9 112 13 36 1 30Z", "#390920");
+                    path("M0 0 L-4 31 10 37 -9 112", red, 2.5);
+                });
+                c.restore();
+                for (const side of [-1, 1]) {
+                    c.save();
+                    c.scale(side,1);
+                    for (let i = 0; i < 4; i++) {
+                        c.save();
+                        const h = guard ? hit : Math.sin(hit * 2.6);
+                        c.translate(23 + i * 14 + (guard ? 26 * (1-hit) : 22 * hit), 10 - i * 5);
+                        c.rotate(.12 + i * .13);
+                        c.scale(.85, h * (i % 2 ? .75 : 1.1));
+                        path("M-10 0 L-13 -45 4 -78 11 -18 6 0Z", "#240f29");
+                        path("M-13 -45 L4 -78 -3 -31 6 0Z", "#8b2448");
+                        path("M-10 0 L-13 -45 4 -78", "#ff6281", 2);
+                        c.restore();
+                    }
+                    c.restore();
+                }
             }
-            radial(10, i => {
-                c.translate(0, kind === "stone" ? 105 - 48 * p : 28 + 66 * p);
-                c.rotate(i + t * 4);
-                path("M-9 0 L-3 -14 8 -8 6 7Z", "#592947");
-                path("M-9 0 L-3 -14 8 -8 -1 -9Z", "#ffc35d");
-            });
+            c.save();
+            if (guard) {
+                c.translate(-34, 5);
+                c.rotate(.13);
+            } else c.rotate(.46);
+            c.translate(0, -121 * Math.max(0, 1 - t / .28));
+            path("M0 9 L-8 -58 -4 -89 4 -89 8 -58Z", "#260d29");
+            path("M0 9 L-8 -58 -4 -89 0 -66Z", "#f34363");
+            path("M0 9 L8 -58 4 -89", "#ffe9d9", 2);
+            path("M-5 -86 L-29 -101 -17 -79 -4 -73 0 -60 4 -73 17 -79 29 -101 5 -86Z", "#4f112e");
+            path("M-29 -101 L-17 -79 -4 -73 0 -60 4 -73 17 -79 29 -101 M0 -85 V-113", "#ffa26e", 2);
+            path("M0 -93 L6 -82 0 -72 -6 -82Z", red);
+            c.restore();
+            if (hit) {
+                c.translate(0, -45);
+                if (guard) {
+                    for (let i = 0; i < 12; i++) {
+                        c.save();
+                        const life = (t * 1.45 + i * .31) % 1;
+                        c.translate(Math.cos(i * 4 + life) * 57, 61 - life * 142);
+                        c.scale(1, Math.sin(Math.PI * life));
+                        path("M0 10 Q-11 -2 2 -20 Q-2 -7 3 -8 Q6 1 0 10Z", "#ff336b");
+                        path("M0 7 Q-4 0 0 -6Z", white);
+                        c.restore();
+                    }
+                    c.scale(.71, .86);
+                }
+                c.rotate(guard ? -hit * 1.6 : -.78);
+                c.scale(hit, hit);
+                path("M-109 26 Q-29 -47 108 -37 Q-26 -22 -109 26Z", red);
+                path("M-109 26 Q-29 -47 108 -37", "#fff1ef", 1.8);
+                if (guard) {
+                    c.rotate(Math.PI);
+                    path("M-85 22 Q-14 -64 81 -41 Q-4 -52 -85 22Z", "#ff6e96");
+                }
+            }
             break;
+        }
+        // 雷之律者：荒闪的拔刀弧，浮雷的红紫雷柱与俱利伽罗的机械翼。
+        case "heartSlash":
+        case "bolt":
+        case "kurikara": {
+            const violet = "#a350ff";
+            const crimson = "#ff175f";
+            const guard = kind === "kurikara";
+            c.shadowBlur *= .58;
+            const bolt = kind === "bolt";
+            if (guard) {
+                c.translate(0, 18);
+                for (const side of [-1, 1]) {
+                    c.save();
+                    c.scale(side * (.3 + .7 * p), 1);
+                    path("M9 18 L40 -54 112 -104 83 -37 109 -50 67 21 81 14 44 64 48 25Z", "#140e27");
+                    path("M17 12 L43 -51 112 -104 54 -41 36 3 97 -42 61 0 44 48 50 8Z", "#8525cd");
+                    path("M25 -8 L43 -51 112 -104 M51 12 L98 -43 63 10 46 52", crimson, 2.4);
+                    c.translate(49, -18);
+                    c.rotate(.35);
+                    ring(0,0,12,28,violet,3);
+                    ring(0,0,7,19,"#ffbbfa",1.5);
+                    path("M0 -22 L4 1 0 23 -4 1Z",crimson);
+                    c.restore();
+                }
+                c.translate(0, 15 - 15 * p);
+                path("M0 -28 L-34 -68 -22 -12 -34 -16 -19 15 0 40 19 15 34 -16 22 -12 34 -68Z", "#20102f");
+                path("M-34 -68 L-12 -13 0 -23 12 -13 34 -68 M-23 -6 L-7 8 0 35 7 8 23 -6", violet, 3);
+                path("M-25 -8 L-8 -2 -5 5Z M25 -8 L8 -2 5 5Z M0 -27 L5 -10 0 3 -5 -10Z",crimson);
+                path("M-20 -5 L-8 1 M20 -5 L8 1",white,1.6);
+            } else if (bolt) {
+                c.save();
+                c.translate(0, 43);
+                c.scale(1, Math.min(1, t * 5));
+                const forks = "M-4 -129 L-41 -103 -31 -94 -67 -64 -52 -68 -87 -23 M7 -76 L35 -98 29 -72 52 -81 73 -52 M-9 -48 L-34 -36 -41 -51 -63 -13";
+                const spine = "M19 -179 L12 -153 -3 -139 1 -132 -10 -115 0 -118 -4 -99 4 -93 -16 -64 -4 -69 -9 -47 2 -33 -5 -18 -2 0";
+                c.transform(1,0,.052 * Math.sin(t * 47),1,0,0);
+                path(forks,violet,3);
+                path(forks,"#ffdcff",1);
+                c.lineJoin = "bevel";
+                for (let i = 0; i < 6; i++) {
+                    c.save();
+                    c.translate(-3, -138 + i * 21);
+                    c.scale(i % 2 ? -1 : 1, .72 + .24 * Math.sin(40*t + i));
+                    c.rotate(.32 * Math.cos(i * 17 + Math.floor(t * 15)));
+                    path("M0 0 L15 17 26 11 24 18 44 28 48 45 70 52 M44 28 L55 22 69 29", i%2 ? "#ff8ec8" : "#dfa8ff",1);
+                    c.restore();
+                }
+                path(spine,"#6610ba",14);
+                path(spine,crimson,7);
+                path(spine,"#fff4ff",2.4);
+                c.restore();
+                if (t > .19) {
+                    c.save();
+                    c.translate(0,43);
+                    c.scale(p,.26 * p);
+                    ring(0,0,92,92,violet,5);
+                    radial(9, () => path("M0 12 L8 57 -4 51 0 107",crimson,2));
+                    c.restore();
+                }
+            } else {
+                c.save();
+                c.rotate(-.32);
+                c.scale(1,.72);
+                ring(0,0,53,53,violet,1.6);
+                c.rotate(2.6 * p);
+                radial(3, () => {
+                    path("M0 -44 C-29 -42 -28 -8 0 -22 Q25 -33 41 -7 Q34 -44 0 -44Z", "#a62987");
+                    path("M0 -44 Q31 -46 41 -7", "#ff68d1",2);
+                });
+                c.restore();
+            }
+            if (!guard && t > .16) {
+                const swing = Math.min(1,(t-.16)*3.8);
+                c.rotate(bolt ? .24 : -.34);
+                c.translate(0, 19 - 18 * swing);
+                c.scale(swing * .78, 1);
+                path("M-129 14 Q-9 -21 129 -4 Q17 -3 -129 14Z", "#700bb9");
+                path("M-129 14 Q-9 -16 129 -4 Q17 1 -129 14Z",crimson);
+                path("M-129 14 Q-9 -10 129 -4",white,2.2);
+                path("M-99 21 L-50 10 -61 18 22 6 M51 -13 L79 -19 70 -12 110 -18",violet,1.6);
+                c.translate(-90 + 173 * swing,-4);
+                path("M0 -40 L3 -3 22 0 3 3 0 40 -3 3 -22 0 -3 -3Z",white);
+            }
+            break;
+        }
         case "wave":
         case "shark":
             c.translate(0, 34 - 24 * p);
