@@ -1982,7 +1982,7 @@ shuoye_kuanggu: "狂骨",
 //#noname-kit-begin translate:shuoye_jiyiyinghualuo
     shuoye_jiyiyinghualuo: "極意樱花落",
     shuoye_jiyiyinghualuo_ab: "【極意樱花落】",
-    shuoye_jiyiyinghualuo_info: "每回合限一次，你造成或受到伤害时，摸一张牌，然后可令此伤害-1。若如此做，你下一次造成或受到的伤害+1。",
+    shuoye_jiyiyinghualuo_info: "每回合限一次，你造成或受到伤害时，可摸一张牌令此伤害-1，然后你下一次造成或受到的伤害+1。",
 //#noname-kit-end translate:shuoye_jiyiyinghualuo
 };
 // 【虎杖悠仁】描述里的技能名超链接：用独立的词条 id（skill 类词条会被引擎自动加上〖〗，

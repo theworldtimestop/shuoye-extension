@@ -40136,18 +40136,14 @@ _shuoye_domain_yzs_guard: {
             if (event._shuoyeJiyiActiveDone?.includes(player)) return false;
             return true;
         },
-        forced: true,
-        locked: false,
+        check(event, player) {
+            return event.player === player || get.attitude(player, event.player) >= 0;
+        },
         async content(event, trigger, player) {
             if (!(trigger.num > 0)) return;
             (trigger._shuoyeJiyiActiveDone ??= []).push(player);
             await player.draw(1);
             if (!(trigger.num > 0) || !player.isAlive()) return;
-            const result = await player.chooseBool("極意樱花落：是否令此次伤害-1？下次造成或受到的伤害将+1")
-                .set("choice", trigger.player === player || get.attitude(player, trigger.player) >= 0)
-                .set("ai", () => _status.event.choice)
-                .forResult();
-            if (!result?.bool) return;
             trigger.num = Math.max(0, trigger.num - 1);
             (trigger._shuoyeJiyiPendingJustSet ??= []).push(player);
             player.addMark("shuoye_jiyiyinghualuo", 1, false);
