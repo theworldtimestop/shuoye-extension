@@ -1,6 +1,6 @@
 import { lib, game, ui, get, ai, _status } from "noname";
 // 旧版更新清单可能缺绘图文件。广播入口与技能一起注册，渲染器单独加载，缺失不阻断武将包。
-import("./heroVfx.js").catch(err => console.warn("[朔夜] 角色特效模块加载失败", err));
+lib.shuoyeHeroReady = import("./heroVfx.js").then(() => lib.shuoyeCombatReady).catch(err => console.warn("[朔夜] 角色特效模块加载失败", err));
 // 仅主机发起；回调只引用引擎全局 lib 与显式参数，绝不把绘图闭包放入事件。
 lib.shuoyeHeroFx = function (seats, kind, ticks = 0, source = null) {
     if (!seats || game.online) return;
@@ -2799,17 +2799,129 @@ if (!lib.shuoyeIf) {
                 target.storage.shuoye_if_domain_used = value;
             }, player, num);
         },
-        // 领域展开台词：照【一中杀】的做法（func/trigger.js:2898-2905）——
-        // 走引擎标准音频通道 game.playAudio（= 他们的 game.yzs_playAudio），
-        // 不建 AudioContext、不加 WebAudio 增益，各端 broadcastAll 本地播；
-        // 出声几乎与调用同帧，所以台词和紧接的全屏字自然就对上了。
-        playDomainVoiceFast() {
-            game.broadcastAll(function () {
+        // 仅在本次对拼的参与者身上拦截原生两次全屏字，在广播前过滤。
+        // 朔夜自己的全屏字传四个参数（第四个为 false），始终放行。
+        filterNativeIntro(clash, player, domain) {
+            if (domain !== "shuoye_if_wuliang" && domain !== "shuoye_hzyr_shenminongjiale") return;
+            const original = player.$fullscreenpop;
+            if (typeof original !== "function" || typeof clash.insertAfter !== "function") return;
+            const own = Object.prototype.hasOwnProperty.call(player, "$fullscreenpop");
+            function restore() {
+                if (player.$fullscreenpop !== filtered) return;
+                if (own) player.$fullscreenpop = original;
+                else delete player.$fullscreenpop;
+            }
+            function filtered(text, color, ...args) {
+                if (this === player && clash.finalPlayer === player && clash.domain === domain &&
+                    arguments.length === 2 && color === clash.color) {
+                    if (text === "领域展开") {
+                        // 原生流程在这里已确定胜者，利用随后的 2.5 秒播放演出。
+                        if (!clash.shuoyeIntroId) {
+                            clash.shuoyeIntroId = get.id();
+                            game.broadcastAll(function (target, kind, id) {
+                                try {
+                                    lib.shuoyeIf?.domainIntroLocal?.(target, kind, id);
+                                } catch (err) { console.warn("[朔夜] 领域演出失败", err); }
+                            }, player, domain === "shuoye_if_wuliang" ? "wuliang" : "shenminongjiale", clash.shuoyeIntroId);
+                        }
+                        return;
+                    }
+                    if (text === get.translation(domain)) {
+                        restore();
+                        return;
+                    }
+                }
+                return original.call(this, text, color, ...args);
+            }
+            // 平局、落败或被既有领域抵消时也恢复，避免影响后续技能。
+            clash.insertAfter(async () => { restore(); }, {});
+            player.$fullscreenpop = filtered;
+        },
+        // 一中杀也在决出胜者后交给这里，客机按各自的音频进度显示，不重复广播。
+        domainBackgroundLocal(domainKind) {
+            const bgPath = domainKind == "shenminongjiale" ? "extension/朔夜/image/shuoye_hzyr_bg.jpg" : "extension/朔夜/image/shuoye_if_domain.png";
+            let node = ui.shuoyeIfDomainNode;
+            if (!node) {
+                node = ui.create.div(".background.upper.shuoye-if-domain");
+                // 淡入改成 0.2s：原来 0.8s 太长，“台词已经在念领域名、背景还没出来”就是不共步
+                node.style.cssText = "position:fixed;left:0;top:0;width:100%;height:100%;background-size:cover;background-position:center;z-index:-1;pointer-events:none;opacity:0;transition:opacity .2s;";
                 try {
-                    if (lib.config && lib.config.background_audio === false) return;
-                    game.playAudio("ext:朔夜/audio/skill/shuoye_if_wuliang1.mp3");
-                } catch (e) {}
-            });
+                    document.body.insertBefore(node, ui.window);
+                } catch (e) {
+                    document.body.appendChild(node);
+                }
+                ui.shuoyeIfDomainNode = node;
+            }
+            // 领域换人或换类型时背景也要跟着换（不是只在第一次建立时设）
+            node.setBackgroundImage(bgPath);
+            // 先强制一次回流，保证 0.2s 的淡入真的跑得起来。
+            try {
+                void node.offsetWidth;
+            } catch (e) {}
+            try {
+                node.style.opacity = "1";
+            } catch (e) {}
+        },
+        domainIntroLocal(target, kind, introId) {
+            if (introId && ui.shuoyeLastDomainIntro === introId) return;
+            ui.shuoyeLastDomainIntro = introId;
+            try { lib.shuoyeIf.domainBackgroundLocal(kind); } catch (e) {}
+            ui.shuoyeStopDomainIntro?.();
+            const farm = kind === "shenminongjiale";
+            const color = farm ? "fire" : "thunder";
+            let audio, fallback, frame, title, shown = false;
+            function detach() {
+                clearTimeout(fallback);
+                cancelAnimationFrame(frame);
+                audio?.removeEventListener?.("playing", playing);
+                audio?.removeEventListener?.("error", show);
+            }
+            function stop() {
+                detach();
+                clearTimeout(title);
+                if (ui.shuoyeStopDomainIntro === stop) delete ui.shuoyeStopDomainIntro;
+            }
+            function show() {
+                if (shown || ui.shuoyeStopDomainIntro !== stop) return;
+                shown = true;
+                detach();
+                try { target?.$fullscreenpop?.("领域展开", color, undefined, false); } catch (err) { console.warn("[朔夜] 字幕失败", err); }
+                if (!farm) {
+                    // 只在本端等绘图模块，不让联机结算等待资源。
+                    const draw = () => {
+                        if (ui.shuoyeStopDomainIntro === stop) lib.shuoyePlayHeroFx?.(target, "void");
+                    };
+                    if (lib.shuoyeHeroReady) lib.shuoyeHeroReady.then(draw).catch(err => console.warn("[朔夜] 领域光线加载失败", err));
+                    else draw();
+                }
+                title = setTimeout(() => {
+                    stop();
+                    try { target?.$fullscreenpop?.(farm ? "神秘农家乐" : "无量空处", color, undefined, false); } catch (err) { console.warn("[朔夜] 字幕失败", err); }
+                }, introId ? 2250 : 1200);
+            }
+            function playing() {
+                cancelAnimationFrame(frame);
+                if (audio.currentTime >= .22) return show();
+                frame = requestAnimationFrame(playing);
+            }
+            ui.shuoyeStopDomainIntro = stop;
+            try {
+                if (farm) {
+                    _status.shuoyeHzyrDomainBgm = true;
+                    _status.tempMusic = "ext:朔夜/audio/skill/shuoye_hzyr_lingyu1.mp3";
+                    game.playBackgroundMusic();
+                    audio = ui.backgroundMusic;
+                    if (audio) audio.loop = true;
+                    if (lib.config.background_music === "music_off" || _status._aozhan) return show();
+                } else if (lib.config.background_audio !== false) {
+                    audio = game.playAudio("ext:朔夜/audio/skill/shuoye_if_wuliang1.mp3");
+                }
+                if (!audio?.addEventListener || audio.muted || audio.volume === 0) return show();
+                audio.addEventListener("playing", playing);
+                audio.addEventListener("error", show);
+                // 自动播放被拦截时仍显示字幕，不暂停对局。
+                fallback = setTimeout(show, 5000);
+            } catch (e) { show(); }
         },
         resetUsed() {
             game.broadcastAll(function () {
@@ -2901,19 +3013,10 @@ if (!lib.shuoyeIf) {
         },
         // 建立领域：状态、全局技、背景层、系统技能条
         // type：「wuliang」无量空处 / 「shenminongjiale」神秘农家乐（背景、BGM、系统栏、领域效果技都按类型选）
-        createDomain(player, count, type) {
+        createDomain(player, count, type, introId = null) {
             const kind = type === "shenminongjiale" ? "shenminongjiale" : "wuliang";
-            // 【展开】台词统一放这里，而不是各技能自己的 content：
-            // 对拼胜出的不一定是主动展开者——参与者用 shuoye_domain_duipin / shuoye_domain_defend
-            // 赢下对拼时也走 createDomain，只有这个入口能覆盖“拼领域赢了”那条路径。
-            // 语音内部有 2 秒同 key 去重，重复进入不会叠音。
-            // 【无量空处】展开台词：照一中杀走引擎音频通道，和全屏字同一个 tick 起来
-            if (kind == "wuliang") {
-                try {
-                    lib.shuoyeIf.playDomainVoiceFast();
-                } catch (e) {}
-            }
-            game.broadcastAll(function (target, num, domainKind) {
+            // 主动展开和对拼反胜共用同一个演出入口。
+            game.broadcastAll(function (target, num, domainKind, id) {
                 try {
                     _status.shuoyeIfDomainPlayer = target;
                     _status.shuoyeIfDomainCount = num;
@@ -2927,30 +3030,6 @@ if (!lib.shuoyeIf) {
                     } else {
                         if (!target.hasSkill("shuoye_if_wuliang_domain")) target.addSkill("shuoye_if_wuliang_domain");
                     }
-                    const bgPath = domainKind == "shenminongjiale" ? "extension/朔夜/image/shuoye_hzyr_bg.jpg" : "extension/朔夜/image/shuoye_if_domain.png";
-                    let node = ui.shuoyeIfDomainNode;
-                    if (!node) {
-                        node = ui.create.div(".background.upper.shuoye-if-domain");
-                        // 淡入改成 0.2s：原来 0.8s 太长，“台词已经在念领域名、背景还没出来”就是不共步
-                        node.style.cssText = "position:fixed;left:0;top:0;width:100%;height:100%;background-size:cover;background-position:center;z-index:-1;pointer-events:none;opacity:0;transition:opacity .2s;";
-                        try {
-                            document.body.insertBefore(node, ui.window);
-                        } catch (e) {
-                            document.body.appendChild(node);
-                        }
-                        ui.shuoyeIfDomainNode = node;
-                    }
-                    // 领域换人或换类型时背景也要跟着换（不是只在第一次建立时设）
-                    node.setBackgroundImage(lib.assetURL + bgPath);
-                    // 与展开台词同一个回调、同一帧出现：
-                    // 不再延后 30ms（那 30ms + 0.8s 淡入会让“音效已经响了、特效还没出现”）。
-                    // 先强制一次回流，保证 0.2s 的淡入真的跑得起来。
-                    try {
-                        void node.offsetWidth;
-                    } catch (e) {}
-                    try {
-                        node.style.opacity = "1";
-                    } catch (e) {}
                     if (ui.shuoyeIfDomainSystem) {
                         try {
                             ui.shuoyeIfDomainSystem.remove();
@@ -2965,15 +3044,7 @@ if (!lib.shuoyeIf) {
                         uiIntro.addText("剩余 " + (Number(_status.shuoyeIfDomainCount) || 0) + " 回合");
                         return uiIntro;
                     }, 200);
-                    // 【神秘农家乐】领域 BGM：循环播放，领域结束时由 endDomain 换回
-                    if (domainKind == "shenminongjiale") {
-                        try {
-                            _status.shuoyeHzyrDomainBgm = true;
-                            _status.tempMusic = "ext:朔夜/audio/skill/shuoye_hzyr_lingyu1.mp3";
-                            game.playBackgroundMusic();
-                            if (ui.backgroundMusic) ui.backgroundMusic.loop = true;
-                        } catch (e) {}
-                    } else if (_status.shuoyeHzyrDomainBgm) {
+                    if (domainKind !== "shenminongjiale" && _status.shuoyeHzyrDomainBgm) {
                         // 从神秘农家乐换到别的领域：BGM 也得换回来，不能留着上一场的曲子
                         delete _status.shuoyeHzyrDomainBgm;
                         try {
@@ -2981,6 +3052,7 @@ if (!lib.shuoyeIf) {
                             game.playBackgroundMusic();
                         } catch (e) {}
                     }
+                    lib.shuoyeIf.domainIntroLocal(target, domainKind, id);
                     // 【神秘农家乐】手牌可见入口：只给领域主人本机建按钮（纯本机 UI，不阻塞结算）
                     try {
                         if (ui.shuoyeHzyrHandBtn) {
@@ -3003,7 +3075,7 @@ if (!lib.shuoyeIf) {
                         }
                     } catch (e) {}
                 } catch (e) {}
-            }, player, count, kind);
+            }, player, count, kind, introId);
             // 兜底：退出对局/回菜单时把领域演出（背景、BGM、查看手牌按钮）收干净
             try {
                 if (!lib.shuoyeHzyrDomainFree) {
@@ -3233,7 +3305,7 @@ if (!lib.shuoyeIf) {
                         return 6 - get.value(card);
                     })
                     .forResult();
-                if (result.bool && result.cards && result.cards.length) {
+                if (result?.bool && result.cards && result.cards.length) {
                     const skill = lib.shuoyeIf.domainSkillOf(current);
                     const kind = skill == "shuoye_if_wuliang" ? "wuliang" : skill == "shuoye_hzyr_shenminongjiale" ? "shenminongjiale" : "yzs";
                     list.push({ player: current, num: result.cards.length, kind: kind, domain: kind === "yzs" ? skill : null });
@@ -3280,8 +3352,8 @@ if (!lib.shuoyeIf) {
             if (winner.kind === "yzs" && winner.domain) lib.shuoyeIf.openYzsDomain(winner.player, winner.domain, count, winner.color);
             else lib.shuoyeIf.createDomain(winner.player, count, winner.kind);
             lib.shuoyeIf.resetUsed();
-            // 对拼胜出的不是本次主动展开者时，补充领域展开的全屏字（主动展开者的技能里已经放过）
-            if (list.length > 1 && winner.player != list[0].player) {
+            // 朔夜的字幕由 createDomain 统一处理。
+            if (winner.kind === "yzs" && list.length > 1 && winner.player != list[0].player) {
                 const color = winner.kind === "yzs" ? winner.color || "thunder" : winner.kind == "shenminongjiale" ? "fire" : "thunder";
                 const domainName = winner.kind === "yzs" ? get.translation(winner.domain || "") : winner.kind == "shenminongjiale" ? "神秘农家乐" : "无量空处";
                 try {
@@ -3320,7 +3392,7 @@ if (!lib.shuoyeIf) {
         // 本包领域赢下对拼后的接管：他们的背景图（extension/一中杀/image/background/<领域>.png）
         // 与 <领域>_skill 都在他们包内，对本包两个领域不存在，所以把 _status._yzsDomain* 和 ui.domain
         // 交回本包，改走 createDomain 建立本包的背景 / BGM / 领域效果。
-        adoptFromYzs(player, kind, count) {
+        adoptFromYzs(player, kind, count, introId) {
             const num = Math.max(1, Number(count) || 0);
             game.broadcastAll(function () {
                 try {
@@ -3335,7 +3407,7 @@ if (!lib.shuoyeIf) {
             // （burnDomain 自带 isRongduan 幂等门，与展开方向自己调的那次不会重复）
             lib.shuoyeIf.burnDomain(player, kind == "shenminongjiale" ? "shuoye_hzyr_shenminongjiale" : "shuoye_if_wuliang");
             if (kind != "shenminongjiale") lib.shuoyeIf.setFlag(player, "shuoye_if_wuliang_used", 1);
-            lib.shuoyeIf.createDomain(player, num, kind);
+            lib.shuoyeIf.createDomain(player, num, kind, introId);
         },
         // ---------------- 领域对拼失败冷却（神秘农家乐 / 无量空处） ----------------
         // 对拼没拼过（主动展开被压 / 参与别人的对拼没抢赢 / 并列互相抵消）→ 到「他本人下个回合」开始前
@@ -3462,10 +3534,12 @@ if (!lib.shuoyeIf) {
         yzsSafeNode() {
             game.broadcastAll(function () {
                 try {
+                    if (ui.domain?.shuoyePlaceholder) ui.domain.destroy();
                     if (ui.domain) return;
                     if (!ui.create || typeof ui.create.div != "function") return;
                     if (!document || !document.body) return;
                     const fake = ui.create.div(".hidden");
+                    fake.shuoyePlaceholder = true;
                     fake.style.display = "none";
                     fake.style.pointerEvents = "none";
                     document.body.appendChild(fake);
@@ -3517,11 +3591,13 @@ if (!lib.shuoyeIf) {
                 target.storage.shuoye_hzyr_clash_num = value;
             }, player, Number(num));
             const participants = [{ player: player, num: Number(num), kind: domainKind }];
-            const others = await lib.shuoyeIf.askClash(player);
-            participants.push(...others);
-            game.broadcastAll(function (target) {
-                if (target.storage) delete target.storage.shuoye_hzyr_clash_num;
-            }, player);
+            try {
+                participants.push(...await lib.shuoyeIf.askClash(player));
+            } finally {
+                game.broadcastAll(function (target) {
+                    if (target.storage) delete target.storage.shuoye_hzyr_clash_num;
+                }, player);
+            }
             const resolve = lib.shuoyeIf.resolveClash(participants);
             if (resolve) resolve.native = false;
             return resolve;
@@ -3643,6 +3719,7 @@ if (!lib.shuoyeIf) {
             const kind = _status.shuoyeIfDomainType;
             game.broadcastAll(function () {
                 try {
+                    ui.shuoyeStopDomainIntro?.();
                     const node = ui.shuoyeIfDomainNode;
                     if (node) {
                         ui.shuoyeIfDomainNode = null;
@@ -4304,9 +4381,7 @@ if (!lib.shuoyeNilu) {
                 });
                 // 全屏静音视频（参考乙骨忧太）：主机本地播并回调 resolve，客机各自播
                 const runVideo = function (onDone) {
-                    // 只有主机暂停游戏。客机暂停后没有可选的操作时机，
-                    // 视频事件万一来不齐就会一直停在暂停状态，所以客机只播画面、不阻塞。
-                    const isHost = !game.online;
+                    // cheer 已返回 Promise，由调用方等待，视频回调不能解除其他操作的暂停。
                     try {
                         const video = document.createElement("video");
                         video.autoplay = true;
@@ -4322,7 +4397,6 @@ if (!lib.shuoyeNilu) {
                             video.style.opacity = "1";
                         };
                         video.src = lib.assetURL + "extension/朔夜/audio/nilu_cheer.mp4";
-                        if (isHost) game.pause();
                         document.body.appendChild(video);
                         let closed = false;
                         let pauseGuard = null;
@@ -4337,11 +4411,6 @@ if (!lib.shuoyeNilu) {
                             try {
                                 if (video.parentNode) video.parentNode.removeChild(video);
                             } catch (e) {}
-                            if (isHost) {
-                                try {
-                                    game.resume();
-                                } catch (e) {}
-                            }
                             if (typeof onDone === "function") {
                                 try {
                                     onDone();
@@ -4359,11 +4428,6 @@ if (!lib.shuoyeNilu) {
                         const p = video.play();
                         if (p && p.catch) p.catch(closeVideo);
                     } catch (e) {
-                        if (isHost) {
-                            try {
-                                game.resume();
-                            } catch (e2) {}
-                        }
                         if (typeof onDone === "function") {
                             try {
                                 onDone();
@@ -4372,7 +4436,6 @@ if (!lib.shuoyeNilu) {
                     }
                 };
                 runVideo(resolveDone);
-                // 客机也播一遍，但不 pause（见 runVideo 里的 isHost）
                 try {
                     game.broadcast(runVideo, null);
                 } catch (e) {}
@@ -7043,6 +7106,7 @@ const skills = {
             return event.player.getHistory("useCard", evt => !evt.shuoyexiaoxiang_check).indexOf(event) < limit;
         },
         async content(event, trigger, player) {
+            lib.shuoyeHeroFx(player, trigger.name === "phase" || get.is.damageCard(trigger.card) ? "tideGuard" : "tide");
             if (trigger.name == "phase") {
                 await player.changeHujia(1, null, true);
                 await player.draw();
@@ -7077,6 +7141,7 @@ const skills = {
                 )
                 .forResult();
             if (!bool) return;
+            lib.shuoyeHeroFx(trigger.player, "surge");
             if (num == 1) {
                 if (trigger.addCount !== false) {
                     trigger.addCount = false;
@@ -7250,6 +7315,7 @@ const skills = {
                     const skill = "shuoyeyingyao";
                     player.setMark(skill, delt, false);
                     player.addTip(skill, get.translation(skill) + " " + delt);
+                    lib.shuoyeHeroFx(player, "valor");
                     if (player.countCards("h") < hs) {
                         await player.drawTo(hs).set("_triggered", null);
                     } else {
@@ -7308,6 +7374,7 @@ const skills = {
         async content(event, trigger, player) {
             const num = (event.triggername == "damageBegin1" ? -1 : 1);
             trigger.num += num;
+            lib.shuoyeHeroFx(trigger.player, num > 0 ? "strike" : "aegis");
             game.log(trigger.player, "受到的伤害", "#y" + (num > 0 ? "+" : "") + num);
         },
     },
@@ -7378,6 +7445,7 @@ const skills = {
                     .forResult();
                 if (bool) {
                     target.addTempSkill("shuoyeweiqie_fengyin");
+                    lib.shuoyeHeroFx(target, "seal");
                     target.markAuto("shuoyeweiqie_fengyin", links);
                 }
             }
@@ -7440,6 +7508,7 @@ const skills = {
             const target = event.targets[0];
             player.logSkill(event.name, target);
             player.addTempSkill("shuoyetuoshi_used", "roundStart");
+            lib.shuoyeHeroFx(target, "duel");
             const next = game.createEvent("juedou");
             next.player = player;
             next.skill = event.name;
@@ -9091,39 +9160,7 @@ const skills = {
                     game.log(player, "成功完成使命");
                     player.changeSkin({ characterName: "shuoye_zuguoren" }, "shuoye_zuguoren_awaken");
                     lib.skill.shuoye_chunai.playBgmOnce(player, "skill/shuoye_zuguoren_awaken1.mp3", 1.2);
-                    game.broadcastAll(() => {
-                        const video = document.createElement("video");
-                        video.src = lib.assetURL + "extension/朔夜/audio/shuoye_zuguoren_awaken.mp4";
-                        video.autoplay = true;
-                        video.loop = false;
-                        video.muted = true;
-                        video.style.cssText = "position:fixed;left:0;top:0;width:100%;height:100%;object-fit:contain;background:#000;z-index:2147483647;";
-                        const pausedByUs = !_status.paused;
-                        if (pausedByUs) {
-                            game.pause();
-                        }
-                        document.body.appendChild(video);
-                        let closed = false;
-                        const closeVideo = () => {
-                            if (closed) {
-                                return;
-                            }
-                            closed = true;
-                            if (video.parentNode) {
-                                video.parentNode.removeChild(video);
-                            }
-                            if (pausedByUs) {
-                                game.resume();
-                            }
-                        };
-                        video.onended = closeVideo;
-                        video.onerror = closeVideo;
-                        video.onloadedmetadata = () => {
-                            const ms = Math.max(3000, (video.duration || 0) * 1000 + 5000);
-                            setTimeout(closeVideo, ms);
-                        };
-                        video.play().catch(() => closeVideo());
-                    });
+                    await lib.skill.shuoye_chunai.playVideo("shuoye_zuguoren_awaken.mp4", { muted: true, keepPlaying: true, fit: "fill" });
                     await player.removeSkills("shuoyeqiuxin");
                 },
             },
@@ -17754,62 +17791,13 @@ shuoye_diedai: {
                     await player.recoverTo(player.maxHp);
                     player.addSkill("shuoye_shenchanguyin_after");
                     player.changeSkin({ characterName: "shuoye_kongyuanxingzhe" }, "shuoye_kongyuanxingzhe_long");
-                    lib.skill.shuoye_shenchanguyin.playVideo(player);
+                    await lib.skill.shuoye_shenchanguyin.playVideo(player);
                 },
             },
         },
-        playVideo(player) {
-            game.broadcastAll(p => {
-                const video = document.createElement("video");
-                video.src = lib.assetURL + "extension/朔夜/audio/shuoye_kongyuan_mission.mp4";
-                video.autoplay = true;
-                video.loop = false;
-                video.muted = true;
-                video.style.cssText = "position:fixed;left:0;top:50%;transform:translateY(-50%);width:100%;height:auto;background:transparent;z-index:2147483647;pointer-events:none;";
-                const bgm = ui.backgroundMusic;
-                const bgmPlaying = !!(bgm && !bgm.paused);
-                if (bgmPlaying) {
-                    bgm.pause();
-                }
-                const pausedByUs = !_status.paused;
-                if (pausedByUs) {
-                    game.pause();
-                }
-                document.body.appendChild(video);
-                let closed = false;
-                const closeVideo = () => {
-                    if (closed) {
-                        return;
-                    }
-                    closed = true;
-                    if (video.parentNode) {
-                        video.parentNode.removeChild(video);
-                    }
-                    if (bgmPlaying) {
-                        try {
-                            bgm.play();
-                        } catch (e) {}
-                    }
-                    if (pausedByUs) {
-                        game.resume();
-                    }
-                    if (!game.online) {
-                        game.broadcastAll(p2 => {
-                            const skill = lib.skill.shuoye_shenchanguyin;
-                            if (skill && skill.playVoiceLocal) {
-                                skill.playVoiceLocal(p2);
-                            }
-                        }, p);
-                    }
-                };
-                video.onended = closeVideo;
-                video.onerror = closeVideo;
-                video.onloadedmetadata = () => {
-                    const ms = Math.max(3000, (video.duration || 0) * 1000 + 5000);
-                    setTimeout(closeVideo, ms);
-                };
-                video.play().catch(() => closeVideo());
-            }, player);
+        async playVideo(player) {
+            await lib.skill.shuoye_chunai.playVideo("shuoye_kongyuan_mission.mp4", { muted: true, fit: "contain" });
+            lib.skill.shuoye_shenchanguyin.playVoice(player);
         },
         playVoice(player) {
             game.broadcastAll(p => {
@@ -18118,12 +18106,13 @@ shuoye_diedai: {
                     video.src = lib.assetURL + "extension/朔夜/audio/" + name;
                     video.autoplay = true;
                     video.loop = false;
-                    video.muted = false;
+                    video.muted = !!o.muted;
                     video.volume = 1;
                     video.playsInline = true;
                     video.preload = "auto";
                     video.style.cssText =
                         "position:fixed;left:0;top:0;object-fit:cover;background:#000;z-index:2147483647;pointer-events:none;opacity:0;transition:opacity .12s linear;";
+                        if (o.fit) { video.style.objectFit = o.fit; video.style.background = "transparent"; }
                     // 页面在手机端会被 document.body 的 scale 缩小，固定用 100vw/100vh 会变成只占左上角，
                     // 这里按 body 的文档尺寸来定，缩放后正好铺满屏幕
                     const fitVideoToScreen = () => {
@@ -18146,7 +18135,7 @@ shuoye_diedai: {
                     } catch (e) {}
                     let attached = false;
                     const attachVideo = () => {
-                        if (attached) return;
+                        if (attached || closed) return;
                         attached = true;
                         try {
                             if (!video.parentNode) document.body.appendChild(video);
@@ -18156,18 +18145,18 @@ shuoye_diedai: {
                                 p.catch(() => {
                                     try {
                                         video.muted = true;
-                                        video.play().catch(() => {});
-                                    } catch (e) {}
+                                        if (!closed) video.play().catch(close);
+                                    } catch (e) { close(); }
                                 });
                             }
-                        } catch (e) {}
+                        } catch (e) { close(); }
                     };
                     video.addEventListener("canplay", attachVideo, { once: true });
                     setTimeout(attachVideo, 1200);
                     // 视频声音放大（元素音量上限是1，只能走 WebAudio 增益）
                     try {
                         const Ctx = window.AudioContext || window.webkitAudioContext;
-                        if (Ctx) {
+                        if (Ctx && !o.muted) {
                             vctx = new Ctx();
                             if (vctx.state !== "running") {
                                 try {
@@ -18192,7 +18181,7 @@ shuoye_diedai: {
                     }
                 } catch (e) {}
                 const bgm = ui.backgroundMusic;
-                const bgmPlaying = !!(bgm && !bgm.paused);
+                const bgmPlaying = !o.keepPlaying && !!(bgm && !bgm.paused);
                 if (bgmPlaying) {
                     try {
                         bgm.pause();
@@ -18202,6 +18191,8 @@ shuoye_diedai: {
                 const close = () => {
                     if (closed) return;
                     closed = true;
+                    if (o.videoId) ui.shuoyeCutscenes?.delete(o.videoId);
+                    try { video?.pause(); } catch (e) {}
                     try {
                         if (Array.isArray(lib.onresize)) {
                             const idx = lib.onresize.indexOf(resizeVideo);
@@ -18222,6 +18213,8 @@ shuoye_diedai: {
                     }
                     resolve();
                 };
+                if (o.videoId) (ui.shuoyeCutscenes ??= new Map()).set(o.videoId, close);
+                if (!video) return close();
                 if (video) {
                     video.onended = close;
                     video.onerror = close;
@@ -18233,119 +18226,19 @@ shuoye_diedai: {
                 setTimeout(close, 30000);
             });
         },
-        playVideo(name, opt) {
-            const o = opt || {};
-            game.broadcast((n, opt2) => {
-                try {
-                    const video = document.createElement("video");
-                    video.src = lib.assetURL + "extension/朔夜/audio/" + n;
-                    video.autoplay = true;
-                    video.muted = false;
-                    video.volume = 1;
-                    video.playsInline = true;
-                    video.preload = "auto";
-                    video.style.cssText =
-                        "position:fixed;left:0;top:0;object-fit:cover;background:#000;z-index:2147483647;pointer-events:none;opacity:0;transition:opacity .12s linear;";
-                    // 手机端 body 会被 scale 缩小，用文档尺寸才能铺满；全屏切换后也要重新算
-                    const fitVideoToScreen = () => {
-                        try {
-                            const zoom = game.documentZoom || 1;
-                            const width = (document.documentElement.clientWidth || window.innerWidth) / zoom;
-                            const height = (document.documentElement.clientHeight || window.innerHeight) / zoom;
-                            video.style.width = width + "px";
-                            video.style.height = height + "px";
-                        } catch (e) {}
-                    };
-                    fitVideoToScreen();
-                    const resizeVideo = () => {
-                        fitVideoToScreen();
-                        setTimeout(fitVideoToScreen, 80);
-                    };
-                    try {
-                        if (Array.isArray(lib.onresize)) lib.onresize.push(resizeVideo);
-                    } catch (e) {}
-                    let vctx = null;
-                    try {
-                        const Ctx = window.AudioContext || window.webkitAudioContext;
-                        if (Ctx) {
-                            vctx = new Ctx();
-                            if (vctx.state !== "running") {
-                                try {
-                                    vctx.close();
-                                } catch (e) {}
-                                vctx = null;
-                            }
-                        }
-                        if (vctx) {
-                            const vgain = vctx.createGain();
-                            vgain.gain.value = typeof opt2.gain === "number" ? opt2.gain : 3;
-                            vctx.createMediaElementSource(video).connect(vgain);
-                            vgain.connect(vctx.destination);
-                        }
-                    } catch (e) {
-                        if (vctx) {
-                            try {
-                                vctx.close();
-                            } catch (err) {}
-                        }
-                        vctx = null;
-                    }
-                    const bgm = ui.backgroundMusic;
-                    const bgmPlaying = !!(bgm && !bgm.paused);
-                    if (bgmPlaying) {
-                        try {
-                            bgm.pause();
-                        } catch (e) {}
-                    }
-                    let attached = false;
-                    const attachVideo = () => {
-                        if (attached) return;
-                        attached = true;
-                        try {
-                            if (!video.parentNode) document.body.appendChild(video);
-                            video.style.opacity = "1";
-                            const p = video.play();
-                            if (p && typeof p.catch === "function") {
-                                p.catch(() => {
-                                    try {
-                                        video.muted = true;
-                                        video.play().catch(() => {});
-                                    } catch (e) {}
-                                });
-                            }
-                        } catch (e) {}
-                    };
-                    video.addEventListener("canplay", attachVideo, { once: true });
-                    setTimeout(attachVideo, 1200);
-                    const close = () => {
-                        try {
-                            if (Array.isArray(lib.onresize)) {
-                                const idx = lib.onresize.indexOf(resizeVideo);
-                                if (idx >= 0) lib.onresize.splice(idx, 1);
-                            }
-                        } catch (e) {}
-                        if (video.parentNode) video.parentNode.removeChild(video);
-                        if (vctx) {
-                            try {
-                                vctx.close();
-                            } catch (e) {}
-                            vctx = null;
-                        }
-                        if (bgmPlaying && !opt2.keepBgmPaused) {
-                            try {
-                                Promise.resolve(bgm.play()).catch(() => {});
-                            } catch (e) {}
-                        }
-                    };
-                    video.onended = close;
-                    video.onerror = close;
-                    video.onloadedmetadata = () => {
-                        setTimeout(close, Math.max(3000, (video.duration || 0) * 1000 + 2000));
-                    };
-                    setTimeout(close, 30000);
-                } catch (e) {}
-            }, name, o);
-            return lib.skill.shuoye_chunai.showVideo(name, o);
+        async playVideo(name, opt) {
+            // 主机进入下一次操作前收掉慢端仍在播放或等待加载的全屏演出。
+            const options = { ...opt, videoId: get.id() };
+            game.broadcast(function (file, settings) {
+                lib.skill.shuoye_chunai?.showVideo?.(file, settings);
+            }, name, options);
+            try {
+                await lib.skill.shuoye_chunai.showVideo(name, options);
+            } finally {
+                game.broadcast(function (id) {
+                    ui.shuoyeCutscenes?.get(id)?.();
+                }, options.videoId);
+            }
         },
         playBgmOnce(player, path, rate, gain, loop) {
             const url = lib.assetURL + "extension/朔夜/audio/" + path;
@@ -18949,6 +18842,7 @@ shuoye_diedai: {
         nobracket: true,
         group: ["shuoye_zhenyanxiangai_unlock"],
         enable: "phaseUse",
+        manualConfirm: true,
         usable: 1,
         ai: { order: 8, result: { player: 1 } },
         filter(event, player) {
@@ -18990,9 +18884,6 @@ shuoye_diedai: {
                     .forResult();
                 if (!result || !result.control) return;
                 choice = result.control;
-            } else {
-                const result = await player.chooseBool("真赝相爱：是否发动？").set("ai", () => 1).forResult();
-                if (!result.bool) return;
             }
             game.broadcastAll((p) => {
                 p.storage.shuoye_zhenyan_used = true;
@@ -26236,6 +26127,7 @@ shuoye_if_liuyan: {
                 const suit = get.suit(card);
                 if (suit && suit != "none" && !suits.includes(suit)) suits.push(suit);
             }
+            lib.shuoyeHeroFx(player, "sixEyes");
             await player.gain(cards, "gain2");
             info.markSuits(player, suits, trigger);
             game.log(player, "发动【六眼】收回了", cards);
@@ -26293,6 +26185,7 @@ shuoye_if_canghe: {
             // 自指火攻的展示窗/弃牌选择叠在同端的问题在使用段单独处理。
             const cardTarget = await player.chooseTarget("苍/赫：选择" + get.translation(name) + "的目标", true).set("filterTarget", (card, player2, target) => target.isAlive()).forResult();
             if (!cardTarget.bool) return;
+            lib.shuoyeHeroFx(cardTarget.targets[0], get.tag({name, nature}, "damage") > 0 ? "red" : "blue");
             // 6. 使用：实体牌必须单独作为第二个参数交给 useCard。
             // 只传虚拟牌（get.autoViewAs 的结果）时，get.itemtype(VCard) 是 "vcard" 而不是 "cards"，
             // 引擎会把这次使用当成「没有底牌的虚拟牌」，花色牌就会留在手牌里不进入处理区/弃牌堆。
@@ -26363,6 +26256,7 @@ shuoye_if_wuliang: {
         audio: "ext:朔夜/audio/skill:2",
         logAudio: () => false,
         enable: "phaseUse",
+        manualConfirm: true,
         // 限定技：每局一次。成功展开后本术式进入「术式熔断」，
         // 只能靠反转术式一类效果恢复（mark:false → 不自带限定标记，状态统一看熔断标记）
         limited: true,
@@ -26403,15 +26297,6 @@ shuoye_if_wuliang: {
                 lib.shuoyeIf.setFlag(player, "shuoye_if_wuliang_used", 1);
                 lib.shuoyeIf.burnDomain(player, "shuoye_if_wuliang");
                 game.log(player, "展开了领域：无量空处（" + count + "回合）");
-                // 走一中杀原生通道时，全屏字与领域演出由他们的流程播，这里不再重复
-                if (!clash.native) {
-                    player.$fullscreenpop("领域展开", "thunder");
-                    setTimeout(() => {
-                        try {
-                            player.$fullscreenpop("无量空处", "thunder");
-                        } catch (e) {}
-                    }, 1200);
-                }
             } else {
                 player.popup("抵消");
                 // 没拼过：限定次数不消耗，但到自己下个回合开始前不能再展开（与虎杖的神秘农家乐同规则）
@@ -26558,6 +26443,7 @@ shuoye_if_fanzhuan: {
             const suitName = suit ? get.translation(suit) : "";
             const resetText = "弃置一张" + (suit ? suitName + "花色的" : "") + "牌并恢复一个技能";
             const zhang = function () {
+                lib.shuoyeHeroFx(player, "reverse");
                 try {
                     lib.shuoyeNilu.voice("shuoye_if_fanzhuan1.mp3", 0, 2, player);
                 } catch (e) {}
@@ -26661,6 +26547,7 @@ shuoye_if_xiangbei: {
             if (!awaken) lib.shuoyeNilu.voice("shuoye_if_xiangbei1.mp3", 0, 2, player);
             await player.discard(event.cards);
             trigger.cancel();
+            lib.shuoyeHeroFx(player, "north");
             game.log(player, "发动【向北】防止了" + num + "点" + (trigger.name == "damage" ? "伤害" : "体力减少"));
             if (awaken) {
                 lib.shuoyeIf.awaken(player);
@@ -26712,6 +26599,7 @@ shuoye_if_wuxian: {
             const num = lib.skill.shuoye_if_wuxian.countX(player) + 1;
             const ok = await lib.skill.shuoye_if_wuxian.place(player, num);
             if (!ok) return;
+            lib.shuoyeHeroFx(player, "infinity");
             lib.shuoyeNilu.voice(["shuoye_if_wuxian1.mp3", "shuoye_if_wuxian2.mp3"].randomGet(), 0, 2, player);
             if (trigger.name == "useCardToTarget") {
                 try {
@@ -26856,6 +26744,7 @@ shuoye_if_xushi: {
                 player.line(targets, "thunder");
             }
             lib.shuoyeNilu.voice("shuoye_if_xushi1.mp3", 0, 2, player);
+            lib.shuoyeHeroFx(targets, "purple");
             try {
                 player.$fullscreenpop("虚式·茈", "thunder");
             } catch (e) {}
@@ -27818,6 +27707,7 @@ shuoye_weiyan_enter: {
 //#noname-kit-end skill:shuoye_huoying_guest_keep
 //#noname-kit-begin skill:shuoye_julijialuo
     shuoye_julijialuo: {
+    nopop: true,
         audio: "ext:朔夜/audio/skill:2",
         logAudio: () => false,
         mark: true,
@@ -38621,6 +38511,7 @@ shuoye_hzyr_heishan_fx: {
 //#noname-kit-begin skill:shuoye_hzyr_shenminongjiale
 shuoye_hzyr_shenminongjiale: {
         enable: "phaseUse",
+        manualConfirm: true,
         // 限定技：每局一次（原来 usable:1 是每回合一次）。成功展开后本术式进入「术式熔断」。
         limited: true,
         mark: false,
@@ -38644,13 +38535,6 @@ shuoye_hzyr_shenminongjiale: {
         async content(event, trigger, player) {
             const cards = (event.cards || []).slice();
             if (!cards.length) return;
-            // 装了 一中杀：对拼走他们的 yzs_ExpandDomain，领域展开的全屏字/演出由他们的流程统一播，这里不再重复播
-            const native = lib.shuoyeIf.hasNativeClash(player);
-            if (!native) {
-                try {
-                    player.$fullscreenpop("领域展开", "fire");
-                } catch (e) {}
-            }
             // 展开前先走领域对拼（其他领域角色可弃牌反压，强度高者展开）
             const clash = await lib.shuoyeIf.expandWithClash(player, cards.length, "shenminongjiale");
             const count = clash && clash.player == player ? clash.count : 0;
@@ -38658,13 +38542,6 @@ shuoye_hzyr_shenminongjiale: {
                 // 只有真正开出领域才消耗限定次数并熔断；被对拼抵消不消耗
                 lib.shuoyeIf.burnDomain(player, "shuoye_hzyr_shenminongjiale");
                 game.log(player, "展开了领域：", "#g神秘农家乐", "（" + count + "回合）");
-                if (!native) {
-                    setTimeout(function () {
-                        try {
-                            player.$fullscreenpop("神秘农家乐", "fire");
-                        } catch (e) {}
-                    }, 1200);
-                }
             } else {
                 player.popup("抵消");
                 // 没拼过：限定次数不消耗，但到虎杖下个回合开始前不能再展开（幂等，与对拼结算里的那一次不重复）
@@ -38914,6 +38791,7 @@ shuoye_domain_duipin: {
                     "h"
                 )
                 .set("allowChooseAll", true)
+                .set("chooseonly", true) // cost 仅选牌，content 在主机统一弃置一次
                 .set("shuoye_hzyr_opener", trigger.player)
                 .set("ai", function (card) {
                     const me = get.player();
@@ -38924,7 +38802,7 @@ shuoye_domain_duipin: {
                     return 6 - get.value(card);
                 })
                 .forResult();
-            event.result = result.bool && result.cards && result.cards.length ? { bool: true, cards: result.cards } : { bool: false };
+            event.result = result?.bool && result.cards && result.cards.length ? { bool: true, cards: result.cards } : { bool: false };
         },
         async content(event, trigger, player) {
             const cards = (event.cards || []).slice();
@@ -38940,6 +38818,7 @@ shuoye_domain_duipin: {
             lib.shuoyeIf.yzsSafeNode();
             // 正统加入方式：强度、领域 id、颜色、animation 全交给他们的事件裁决
             trigger.addExpandPlayer(player, domainId, lib.shuoyeIf.domainColorOf(kind), cards.length, lib.shuoyeIf.nativeAnimation());
+            lib.shuoyeIf.filterNativeIntro(trigger, player, domainId);
         },
     },
 //#noname-kit-end skill:shuoye_domain_duipin
@@ -39048,7 +38927,7 @@ _shuoye_domain_yzs_end: {
                 const kind = domain == "shuoye_hzyr_shenminongjiale" ? "shenminongjiale" : "wuliang";
                 // 本包领域赢下对拼：把 _status._yzsDomain* 与 ui.domain 从一中杀那条链路收回，
                 // 改由本包 createDomain 建立背景 / BGM / 领域效果（他们的背景图与 <领域>_skill 都在他们包内）
-                lib.shuoyeIf.adoptFromYzs(player, kind, Number(_status._yzsDomainCount) || 0);
+                lib.shuoyeIf.adoptFromYzs(player, kind, Number(_status._yzsDomainCount) || 0, trigger.shuoyeIntroId);
                 const count = lib.shuoyeIf.isDomain() && lib.shuoyeIf.domainOwner() == player ? lib.shuoyeIf.domainCount() : 0;
                 if (count > 0) game.log(player, "在领域对拼中展开了", "#g" + get.translation(domain), "（" + count + "回合）");
                 return;
@@ -39090,6 +38969,9 @@ _shuoye_domain_yzs_guard: {
         silent: true,
         nopop: true,
         forced: true,
+        // 等所有人的对拼询问结束后再检查，避免慢端选牌期间占位节点过期。
+        lastDo: true,
+        priority: -100,
         // 兜底：一中杀的扣减分支（func/trigger.js:2847-2854）引用了未定义变量 node，
         // ui.domain 为空时会把 ReferenceError 抛进他们自己的事件 → 事件永不结束 → 拼领域卡死。
         // 这里在他们每个「领域展开」事件开始时（不论谁开的）补一个安全占位节点，
@@ -39102,6 +38984,7 @@ _shuoye_domain_yzs_guard: {
         },
         async content(event, trigger, player) {
             lib.shuoyeIf.yzsSafeNode();
+            lib.shuoyeIf.filterNativeIntro(trigger, player, trigger.domain);
         },
     },
 //#noname-kit-end skill:_shuoye_domain_yzs_guard
@@ -40250,22 +40133,23 @@ _shuoye_domain_yzs_guard: {
         filter(event, player) {
             if (!event || !(event.num > 0)) return false;
             if (typeof player.isAlive === "function" && !player.isAlive()) return false;
-            if (event._shuoyeJiyiActiveDone) return false;
+            if (event._shuoyeJiyiActiveDone?.includes(player)) return false;
             return true;
         },
-        check(event, player, name) {
-            if (name === "damageBegin1") {
-                const target = event.player;
-                if (!target || target === player) return true;
-                return get.attitude(player, target) >= 0;
-            }
-            return true;
-        },
+        forced: true,
+        locked: false,
         async content(event, trigger, player) {
             if (!(trigger.num > 0)) return;
-            trigger._shuoyeJiyiActiveDone = true;
+            (trigger._shuoyeJiyiActiveDone ??= []).push(player);
+            await player.draw(1);
+            if (!(trigger.num > 0) || !player.isAlive()) return;
+            const result = await player.chooseBool("極意樱花落：是否令此次伤害-1？下次造成或受到的伤害将+1")
+                .set("choice", trigger.player === player || get.attitude(player, trigger.player) >= 0)
+                .set("ai", () => _status.event.choice)
+                .forResult();
+            if (!result?.bool) return;
             trigger.num = Math.max(0, trigger.num - 1);
-            trigger._shuoyeJiyiPendingJustSet = true;
+            (trigger._shuoyeJiyiPendingJustSet ??= []).push(player);
             player.addMark("shuoye_jiyiyinghualuo", 1, false);
             game.log(player, "发动了", "#g【極意樱花落】", "令此伤害", "#y-1", "，下一次造成/受到的伤害", "#y+1");
             // 【忍战樱】極意樱花落·减伤：发动者身上的樱瓣护盾（纯展示）
@@ -40294,15 +40178,15 @@ _shuoye_domain_yzs_guard: {
                 },
                 filter(event, player) {
                     if (!event || !(event.num > 0)) return false;
-                    if (event._shuoyeJiyiBuffDone) return false;
-                    if (event._shuoyeJiyiPendingJustSet) return false;
+                    if (event._shuoyeJiyiBuffDone?.includes(player)) return false;
+                    if (event._shuoyeJiyiPendingJustSet?.includes(player)) return false;
                     return player.countMark("shuoye_jiyiyinghualuo") > 0;
                 },
                 async content(event, trigger, player) {
                     const num = player.countMark("shuoye_jiyiyinghualuo");
                     if (num <= 0) return;
                     trigger.num += num;
-                    trigger._shuoyeJiyiBuffDone = true;
+                    (trigger._shuoyeJiyiBuffDone ??= []).push(player);
                     player.removeMark("shuoye_jiyiyinghualuo", num, false);
                     game.log(player, "的", "#g【極意樱花落】", "令此伤害", "#y+" + num);
                     // 【忍战樱】極意樱花落·增伤：受伤者身上的樱星爆裂（纯展示）

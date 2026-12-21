@@ -1,5 +1,7 @@
 import { lib } from "noname";
 
+let combat;
+lib.shuoyeCombatReady = import("./combatFx.js").then(m => { combat = m; }).catch(err => console.warn("[朔夜] 术式特效加载失败", err));
 const active = new WeakMap();
 const paths = new Map();
 lib.shuoyePlayHeroFx = function (targets, kind, ticks, source) {
@@ -18,6 +20,7 @@ lib.shuoyePlayHeroFx = function (targets, kind, ticks, source) {
 };
 
 function play(seat, kind, ticks, source, light) {
+    if (kind === "void") return combat?.domain(seat, light);
     const side = Math.min(seat.offsetWidth, seat.offsetHeight) || 120;
     const size = Math.min(light ? 280 : 480, Math.ceil(side * 2.3 * (light ? 1 : Math.min(2, window.devicePixelRatio || 1))));
     const canvas = document.createElement("canvas");
@@ -26,7 +29,7 @@ function play(seat, kind, ticks, source, light) {
     if (!ctx) return;
     canvas.style.cssText = "position:absolute;left:50%;top:50%;width:" + side * 2.3 + "px;height:auto;transform:translate(-50%,-50%);pointer-events:none;z-index:100;transition:none";
     canvas.setAttribute("aria-hidden", "true");
-    const duration = (kind === "nova" || kind === "wish" || ticks === 12) ? 1100 :
+    const duration = (kind === "purple" || kind === "nova" || kind === "wish" || ticks === 12) ? 1100 :
         ["book", "rift", "stone", "kurikara"].includes(kind) ? 980 : 760;
     let angle = -.55;
     if (source?.isConnected) {
@@ -110,6 +113,7 @@ function draw(c, kind, t, ticks, angle) {
         }
         c.restore();
     }
+    if (combat?.drawCombat(c, kind, t, p, path, ring, radial)) return;
     switch (kind) {
         // 薇尔诗：花瓣汇入瞳心，祈愿的光箭落地后展开护盾。
         case "visions":
