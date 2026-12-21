@@ -62,16 +62,14 @@ async function cut(p,dying){
         喜:"双方下次受伤-1、下次造成伤害+1",
         财:"双方各摸3张牌",
     }[ch]||"随机回血1、受伤1、摸2张牌或体力上限-1";
-    const prompt="「"+ch+"」"+effect+"，选择一名"+(pair?"其他":"")+"角色";
-    const result=await p.chooseTarget(prompt,true,
-        (card,player,target)=>!_status.event.otherOnly||player!==target)
-        .set("otherOnly",pair).set("preferred",dying||null)
+    const prompt="「"+ch+"」"+effect+"，选择一名角色"+(pair?"（可选自己，仅结算一次）":"（可选自己）");
+    const result=await p.chooseTarget(prompt,true)
+        .set("preferred",dying||null)
         .set("ai",t=>get.attitude(_status.event.player,t)*(t===_status.event.preferred?10:1)).forResult();
     const q=result.targets?.[0];
     if(!q)return;
-    p.line(q,"fire");
-    if(q!==p){show(q,"seal",ch,"bafeng2");await game.delay(1.6);}
-    for(const t of pair?[p,q]:[q]){
+    if(q!==p){p.line(q,"fire");show(q,"seal",ch,"bafeng2");await game.delay(1.6);}
+    for(const t of pair&&q!==p?[p,q]:[q]){
         if(!t.isIn())continue;
         if(ch==="福"){
             t.addSkill("lsj_fu");t.addMark("lsj_fu",1);await obtain(t,()=>true);

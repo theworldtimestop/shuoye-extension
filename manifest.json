@@ -1,6 +1,6 @@
 {
   "version": "0.1.69",
-  "update": "新增鹭鸶剪",
+  "update": "新增鹭鸶剪，修复bug",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -438,9 +438,9 @@
     "character/index.js": "528a62dadf59dc8c932c8f74a93f4c24be5bda3b",
     "character/intro.js": "1f1b254b42a8c41acaa3c40c895c1b6d5bc3a32a",
     "character/izayoi.js": "621b062ec26497b2e926280d89c814a3cba3b4cb",
-    "character/lusijian.js": "430777f7b9edc04748b817c62786ec102f302403",
+    "character/lusijian.js": "067410c6916dc618259fecc61615bd800cfc4675",
     "character/lusijianVfx.js": "dab5e79e17d79b19bdbf3bfa768833a364a3572b",
-    "character/lusijianWriting.js": "d07d0c343a6ab3d9622c674e025d294fad094ee4",
+    "character/lusijianWriting.js": "05495e7c05fd709e09e83f0711a6afb81240f77e",
     "character/pinyin.js": "492e659fa0ad84f62452bd73932ac285f76b04b6",
     "character/skill.js": "624f4ccc676502ee0c114380c5fcb7ef6aed7f23",
     "character/skill.js.bak-nilu-anim": "0ca573b31e2359403c692043b2a9d7cf996476cb",

@@ -9,7 +9,63 @@ const skeletons={
     寿:"14,13 87,13;19,26 82,26;6,40 95,40;51,1 46,32 36,57 20,76 3,86;26,59 97,59;71,44 71,97 58,93;36,69 49,82",
     喜:"9,9 91,9;50,1 50,21;18,21 82,21;23,30 23,45;23,30 77,30 77,45;23,45 77,45;30,48 37,60;70,48 63,60;3,61 97,61;19,72 19,95;19,72 81,72 81,95;19,95 81,95",
     财:"9,12 9,70;9,12 41,12 41,70;25,25 25,66 18,81 2,96;30,75 44,89;48,31 98,31;80,3 80,96 68,91;76,34 63,58 45,76",
+    吉:"6,19 94,19;50,2 50,39;15,39 85,39;21,54 21,95;21,54 79,54 79,95;21,93 79,93",
+    贯:"22,5 78,5 73,36;22,5 18,36 73,36;49,5 47,36;4,20 96,20;21,46 21,78;21,46 79,46 79,78;49,56 46,77 12,96;56,80 89,96",
+    古:"5,31 95,31;50,3 50,53;20,53 20,96;20,53 80,53 80,96;20,94 80,94",
+    士:"5,40 95,40;50,2 50,91;16,91 84,91",
+    王:"11,8 89,8;17,47 83,47;50,8 50,92;4,92 96,92",
+    杀:"75,4 52,22 13,39;23,5 84,39;6,51 96,51;50,35 50,96 37,91;32,62 8,88;66,62 91,88",
+    闪:"15,3 27,15;10,22 10,97;36,11 90,11 90,96 75,91;49,27 46,53 22,79;48,48 75,78",
+    乐:"82,3 22,14;22,14 13,45 91,45;52,21 52,96 38,93;32,57 8,83;68,58 93,83",
+    无:"13,11 86,11;5,39 95,39;44,11 41,42 31,71 4,96;57,39 57,88 64,93 88,93 95,76",
+    兵:"77,4 24,13;24,13 24,62;24,32 88,32;69,32 69,62;4,62 96,62;38,72 9,95;62,72 91,95",
+    火:"15,29 10,51;86,22 65,46;52,4 48,49 37,73 6,95;50,42 64,70 94,95",
 };
+// Sample by distance so pointer speed and event frequency don't change the score.
+function describe(paths){
+    let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
+    for(const line of paths)for(const [x,y] of line){
+        left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+    }
+    const w=Math.max(right-left,1),h=Math.max(bottom-top,1);
+    return paths.map(line=>{
+        const points=line.map(([x,y])=>[(x-left)/w,(y-top)/h]);
+        const distances=[0];
+        for(let i=1;i<points.length;i++){
+            const [x,y]=points[i],prev=points[i-1];
+            distances.push(distances[i-1]+Math.hypot(x-prev[0],y-prev[1]));
+        }
+        const length=distances.at(-1),samples=[];
+        for(let i=0,j=0;i<=4;i++){
+            const d=i*length/4;
+            while(j<points.length-1&&distances[j]<d)j++;
+            const a=points[Math.max(0,j-1)],b=points[j];
+            const t=j?(d-distances[j-1])/(distances[j]-distances[j-1]||1):0;
+            samples.push(a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t);
+        }
+        return samples;
+    });
+}
+const models=new Map(Object.entries(skeletons).map(([ch,shape])=>[ch,describe(
+    shape.split(";").map(line=>line.split(" ").map(pair=>pair.split(",").map(Number)))
+)]));
+// Some writers carry the left edge of 口 straight into the bottom edge.
+const joinedJi=describe([
+    [[6,19],[94,19]],[[50,2],[50,39]],[[15,39],[85,39]],
+    [[21,54],[21,94],[79,94]],[[21,54],[79,54],[79,94]],
+]);
+function matchStrokes(input,model){
+    // Match in both directions without requiring a textbook stroke order.
+    const left=new Array(input.length).fill(0),right=new Array(model.length).fill(0);
+    for(let i=0;i<input.length;i++)for(let j=0;j<model.length;j++){
+        let d=0;
+        for(let k=0;k<10;k++)d+=(input[i][k]-model[j][k])**2;
+        const score=1/(1+6*d);
+        left[i]=Math.max(left[i],score);right[j]=Math.max(right[j],score);
+    }
+    const average=a=>a.reduce((sum,v)=>sum+v,0)/a.length;
+    return Math.min(average(left),average(right));
+}
 function handwritten(sample,ch){
     sample.clearRect(0,0,48,48);
     sample.lineCap=sample.lineJoin="round";sample.lineWidth=2.2;
@@ -43,7 +99,8 @@ function signature(c){
     const norm=Math.hypot(...a)||1;
     return a.map(v=>v/norm);
 }
-function recognize(ctx,chars,preload=false,strokes=0){
+function recognize(ctx,chars,preload=false,strokes=0,paths=[]){
+    const input=paths.length?describe(paths):null;
     const ink=preload?null:signature(ctx), sample=document.createElement("canvas");
     sample.width=sample.height=48;
     const s=sample.getContext("2d",{willReadFrequently:true});
@@ -51,8 +108,12 @@ function recognize(ctx,chars,preload=false,strokes=0){
     let best=-1,letter="";
     for(const ch of new Set(preload?chars:chars+alphabet)){
         if(!templates.has(ch)){
-            s.clearRect(0,0,48,48);s.fillText(ch,24,24);
-            const samples=[signature(s)];
+            const samples=[];
+            for(const font of ["KaiTi,SimSun,serif","SimHei,Microsoft YaHei,sans-serif"]){
+                s.font="40px "+font;
+                s.clearRect(0,0,48,48);s.fillText(ch,24,24);
+                samples.push(signature(s));
+            }
             if(skeletons[ch])samples.push(handwritten(s,ch));
             templates.set(ch,samples);
         }
@@ -62,6 +123,14 @@ function recognize(ctx,chars,preload=false,strokes=0){
             let similarity=0;
             for(let i=0;i<a.length;i++)similarity+=ink[i]*a[i];
             score=Math.max(score,similarity);
+        }
+        const model=models.get(ch);
+        if(input&&model){
+            let similarity=matchStrokes(input,model);
+            if(ch==="吉"&&strokes<=5)similarity=Math.max(similarity,matchStrokes(input,joinedJi));
+            // Reward a close pen trajectory. A loose match leaves the image classifier in control.
+            score+=Math.max(0,similarity-.55)*.82;
+            if(strokes>0&&strokes<model.length*.65)score*=.85;
         }
         // A complex ideograph is unlikely to be one Latin stroke, or vice versa.
         if(strokes>4&&alphabet.includes(ch))score*=0.78;
@@ -212,7 +281,8 @@ lib.lsjWriting=function(button,army,viewer){
     resize();
     const observer=new ResizeObserver(resize);observer.observe(host);
     let active=null,timer,strokeCount=0,last,travel=0,done=false,progress;
-    const chars=viewer?"":army?Object.keys(lib.character).map(id=>get.translation(id)).join(""):"福禄寿喜财"+lib.inpile.map(id=>get.translation(id)[0]).join("");
+    const paths=[];
+    const chars=viewer?"":army?Array.from(new Set([...Object.keys(lib.character),...Object.values(lib.characterPack||{}).flatMap(pack=>Object.keys(pack))])).map(id=>get.translation(id)).join(""):"福禄寿喜财吉"+lib.inpile.map(id=>get.translation(id)[0]).join("");
     const letters=Array.from(new Set(chars+alphabet)).filter(ch=>/^[\p{Script=Han}A-Za-z]$/u.test(ch)).join("");
     const pending=Array.from(letters).filter(ch=>!templates.has(ch));
     function warm(){
@@ -234,7 +304,7 @@ lib.lsjWriting=function(button,army,viewer){
     let watch=viewer?setTimeout(cleanup,120000):setInterval(()=>{if(!current())cleanup();},180);
     if(!viewer&&session&&session.id===event.lsjPaperId)session.closeWriter=cleanup;
     function reset(){
-        cancelCountdown();active=null;strokeCount=0;travel=0;
+        cancelCountdown();active=null;strokeCount=0;travel=0;paths.length=0;
         scissors.style.display="none";
         c.clearRect(0,0,240,240);sheet.clearRect(0,0,480,480);sheet.drawImage(base,0,0);
         root.querySelectorAll("i").forEach(node=>node.remove());
@@ -242,7 +312,7 @@ lib.lsjWriting=function(button,army,viewer){
     reset();
     function submit(){
         if(done||active!==null||!current())return;
-        const ch=recognize(c,letters,false,strokeCount);
+        const ch=recognize(c,letters,false,strokeCount,paths);
         if(!ch){reset();return;}
         button.link=ch;
         ui.selected.buttons.push(button);
@@ -262,6 +332,7 @@ lib.lsjWriting=function(button,army,viewer){
         const r=pad.getBoundingClientRect(),x=480*(e.clientX-r.left)/r.width,y=480*(e.clientY-r.top)/r.height;
         const px=Math.min(480,Math.max(0,Math.round(x))),py=Math.min(480,Math.max(0,Math.round(y)));
         if(last&&px===last[0]&&py===last[1])return;
+        paths.at(-1).push([px,py]);
         send(px+481*py);
         carve(px,py);
     }
@@ -312,7 +383,7 @@ lib.lsjWriting=function(button,army,viewer){
     find("button").onclick=()=>{reset();send(-2);};
     pad.onpointerdown=e=>{
         if(active!==null||done||e.button!==0)return;
-        e.preventDefault();cancelCountdown();active=e.pointerId;last=null;strokeCount++;
+        e.preventDefault();cancelCountdown();active=e.pointerId;last=null;strokeCount++;paths.push([]);
         if(pad.setPointerCapture){
             try{pad.setPointerCapture(active);}catch{}
         }
