@@ -52,6 +52,7 @@ async function cut(p,dying){
     p.syncStorage("lsj_round");
     show(p,"","","bafeng3");
     const ch=await write(p,false,dying?"寿":"财");
+    if(!ch)return;
     show(p,"seal",ch,"bafeng1");
     game.log(p,"剪出了","#y"+ch);
     const pair="福禄喜财".includes(ch);
@@ -110,6 +111,10 @@ async function enlist(p){
     const ids=pool();
     show(p,"","","wujun1");
     const ch=await write(p,true,ids.length?Array.from(get.translation(ids.randomGet())).find(c=>/[\p{Script=Han}a-zA-Z]/u.test(c))||"将":"将");
+    if(!ch){
+        p.addTempSkill("lsj_attempt",{global:"phaseBeforeStart"});
+        return;
+    }
     show(p,"army",ch);
     game.log(p,"剪出了","#y"+ch);
     const list=ids.filter(id=>get.translation(id).includes(ch)).randomGets(5);
