@@ -1,4 +1,5 @@
 import { lib, game, ui, get, ai, _status } from "noname";
+import * as lsj from "./lusijian.js";
 import characters from "./character.js";
 import cards from "./card.js";
 import pinyins from "./pinyin.js";
@@ -29,7 +30,7 @@ game.import("character", function () {
 			shuoye: characterSort,
 		},
 		characterFilter: { ...characterFilters },
-		characterTitle: {...characterTitles, ...epicTitles, ...wjTitles, ...izTitles, ...hyTitles},
+		characterTitle: {...characterTitles, ...epicTitles, ...wjTitles, ...izTitles, ...hyTitles, ...lsj.titles},
 		characterSubstitute: {
 			// 【十六夜咲夜】时停立绘（只在【时间操控】发动期间由 izayoi.js 切换）
 			...izSubstitutes,
@@ -75,11 +76,11 @@ game.import("character", function () {
 			],
 		},
 		dynamicTranslate: { ...dynamicTranslates },
-		characterIntro: { ...characterIntros, ...wjIntros, ...izIntros, ...hyIntros },
+		characterIntro: { ...characterIntros, ...wjIntros, ...izIntros, ...hyIntros, ...lsj.intros },
 		characterReplace: { ...characterReplaces },
 		card: { ...cards, ...wjCards, ...izCards },
-		skill: { ...skills, ...epicSkills, ...wjSkills, ...izSkills, ...hySkills },
-		translate: { ...translates, ...epicTranslates, ...wjTranslates, ...voices, ...characterSortTranslate, ...izTranslates, ...hyTranslates },
+		skill: { ...skills, ...epicSkills, ...wjSkills, ...izSkills, ...hySkills, ...lsj.skills },
+		translate: { ...translates, ...epicTranslates, ...wjTranslates, ...voices, ...characterSortTranslate, ...izTranslates, ...hyTranslates, ...lsj.translates },
 		pinyins: { ...pinyins },
 	};
     // 【阳间模式】iF五条悟的【无量空处】在该模式下整技禁用（filter 见 skill.js）。

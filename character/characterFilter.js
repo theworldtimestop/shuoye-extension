@@ -40,7 +40,7 @@ const quModeAllow = [
 	"shuoye_yizhisilang",
 	"shuoye_richekuanjian",
 	"shuoye_leidianyayi",
-	"shuoye_sanlunxia",
+	"shuoye_lusijian", "shuoye_sanlunxia",
 	"shuoye_nuolan",
 	"shuoye_make",
 	"shuoye_zhaoyun",

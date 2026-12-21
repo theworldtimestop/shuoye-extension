@@ -529,6 +529,11 @@ shuoye_weiyan: {
         trashBin: [],
     },
 //#noname-kit-end character:shuoye_leidianyayi
+    shuoye_lusijian: {
+        sex: "female", group: "shu", hp: 3,
+        skills: ["lsj_bafeng", "lsj_guanqi", "lsj_yulong", "lsj_wujun"],
+        img: "extension/朔夜/image/shuoye_lusijian.jpg", trashBin: [],
+    },
 //#noname-kit-begin character:shuoye_sanlunxia
     shuoye_sanlunxia: {
         sex: "female",

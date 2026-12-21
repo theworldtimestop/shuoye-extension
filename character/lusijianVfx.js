@@ -1,0 +1,127 @@
+﻿import {lib,game} from "noname";
+
+// Each client resolves its own seat geometry. No gameplay timers.
+export function show(target,kind,glyph="",voice=""){
+    game.broadcastAll(function(p,k,g,v){
+        lib.lsjPresent?.(p,k,g,v);
+    },target,kind,glyph,voice);
+}
+
+// Keep rapid damage cues in order locally without pausing any game event.
+let audioFree=0;
+const seatFree=new WeakMap();
+const durations={hurt1:800,hurt2:810,yulong1:730,yulong2:530,yulong3:820,guanqi1:940,guanqi2:1020,bafeng1:820,bafeng2:1790,bafeng3:1790,wujun1:3320};
+lib.lsjPresent=function(p,k,g,v){
+    const now=performance.now();
+    if(k&&p){
+        const wait=Math.max(0,(seatFree.get(p)||0)-now);
+        seatFree.set(p,now+wait+(k==="army"?1460:940));
+        const draw=()=>{if(p.isConnected)lib.lsjPaperFx?.(p,k,g);};
+        if(wait)setTimeout(draw,wait);else draw();
+    }
+    if(!v||!lib.config.background_speak)return;
+    const delay=Math.max(0,audioFree-now);
+    audioFree=now+delay+(durations[v]||850);
+    const play=()=>{
+        if(lib.config.background_speak&&p?.isConnected)game.playAudio("ext:朔夜/audio/skill/lsj_"+v+".mp3");
+    };
+    if(delay)setTimeout(play,delay);else play();
+};
+
+lib.lsjPaperFx=function(p,k,g){
+    if(!p?.getBoundingClientRect) return;
+    const layer=document.createElement("section"),canvas=document.createElement("canvas");
+    layer.className="lsj-paper-effect";
+    layer.style.cssText="position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:2147483599";
+    canvas.width=canvas.height=640;
+    canvas.style.cssText="position:absolute;pointer-events:none;transform:translate(-50%,-50%);filter:drop-shadow(0 3px 3px #370a0866)";
+    const c=canvas.getContext("2d");
+    if(!c)return;
+    layer.append(canvas);document.body.append(layer);
+    const timeout=setTimeout(()=>layer.remove(),2300);
+    function finish(){clearTimeout(timeout);layer.remove();}
+    function position(){
+        // Use the viewport of this layer for both axes. Clip the outer sparks at
+        // an edge instead of moving the center away from the actual avatar.
+        const area=layer.getBoundingClientRect();
+        if(!area.width||!area.height)return false;
+        for(const node of [p.node?.avatar,p.node?.avatar2,p]){
+            if(!node?.isConnected)continue;
+            const rect=node.getBoundingClientRect();
+            if(!rect.width||!rect.height)continue;
+            const style=getComputedStyle(node);
+            if(style.visibility==="hidden"||style.opacity==="0")continue;
+            const size=Math.min(Math.min(area.width,area.height)*.95,Math.max(155,rect.width*2.5,rect.height*1.55));
+            canvas.style.width=size/area.width*100+"%";
+            canvas.style.height=size/area.height*100+"%";
+            canvas.style.left=(rect.left+rect.width/2-area.left)/area.width*100+"%";
+            canvas.style.top=(rect.top+rect.height/2-area.top)/area.height*100+"%";
+            return true;
+        }
+        return false;
+    }
+    const gold="#ffdf91", red="#bd2b20", teal="#276059", ink="#202629", tau=Math.PI*2;
+    const path=(d,color,line=gold)=>{
+        const shape=new Path2D(d);
+        c.fillStyle=color;c.fill(shape);c.strokeStyle=line;c.lineWidth=2;c.stroke(shape);
+    };
+    const start=performance.now();
+    function draw(now){
+        if(!canvas.isConnected||!position()){finish();return;}
+        const t=Math.min(1,Math.max(0,now-start)/(k==="army"?1850:1200)), u=1-(1-t)**4;
+        c.setTransform(1,0,0,1,320,320);c.clearRect(-320,-320,640,640);
+        c.globalAlpha=Math.min(1,t*9,(1-t)*4);
+        c.save();c.rotate(tau*.18*t);
+        for(let i=0;i<8;i++){
+            c.rotate(tau/8);c.save();c.translate(0,-152*u);
+            path("M-56 8 L0 -44 56 8 20 -5 0 24 -20 -5Z M-10 -15 L0 -3 10 -15 0 -26Z",k==="loss"?ink:red);
+            c.restore();
+        }
+        c.restore();
+        if(k==="army"){
+            for(const i of [-2,2,-1,1,0]){
+                c.save();
+                const spread=Math.min(1,u*1.2);
+                const scale=(1.08-.15*Math.abs(i))*spread;
+                c.translate(i*90*spread,(-36+Math.abs(i)*35)*spread);
+                c.rotate(i*.115*spread);c.scale(scale,scale);
+                path("M-18 -36 L0 -58 18 -36 13 -17 48 -26 42 -7 17 0 34 38 15 34 22 62 6 62 0 34 -9 62 -25 62 -16 34 -34 38 -18 0 -48 -10 -48 -26 -12 -17Z",red);
+                path("M41 43 L41 -53 35 -49 43 -83 51 -49 45 -53 45 43Z",ink);
+                path("M-16 -4 L0 5 16 -4 0 16Z",gold);
+                c.restore();
+            }
+        }else if(k==="fish"||k==="rise"){
+            for(let j=0;j<2;j++){
+                c.save();c.rotate(j*Math.PI-t*5);c.translate((k==="rise"?145*u:145-85*u),0);
+                path("M0 -87 Q-66 -36 -8 45 L-42 85 0 67 37 92 6 44 Q55 -33 0 -87Z",j?teal:red);
+                path("M-25 -28 L-55 13 -18 -1 M22 -30 L52 12 14 -1",j?red:teal);
+                for(let m=0;m<4;m++)path("M-17 "+(-30+m*14)+" q17 23 34 0 q-17 14 -34 0",gold);
+                c.fillStyle=gold;c.beginPath();c.arc(-9,-55,5,0,tau);c.fill();c.restore();
+            }
+        }else if(k==="heal"||k==="loss"){
+            c.save();c.rotate((k==="heal"?1:-1)*u*tau);
+            for(const color of [ink,"#fff1c7"]){
+                path("M0 -99 A99 99 0 0 1 0 99 A49.5 49.5 0 0 1 0 0 A49.5 49.5 0 0 0 0 -99",color);
+                c.fillStyle=red;c.beginPath();c.arc(0,49,11,0,tau);c.fill();c.rotate(Math.PI);
+            }c.restore();
+        }else{
+            c.save();c.scale(u,Math.min(1,u*2));c.rotate((1-u)*.65);
+            for(let j=0;j<8;j++){
+                c.rotate(tau/8);c.save();c.scale(Math.min(1,u*1.3),u);
+                const lace=new Path2D("M-44 -96 Q-72 -140 -38 -151 Q-18 -183 0 -156 Q18 -183 38 -151 Q72 -140 44 -96 L0 -72Z M0 -151 Q-23 -132 0 -108 Q23 -132 0 -151Z M-33 -145 Q-10 -136 -16 -108 Q-49 -117 -33 -145Z M33 -145 Q10 -136 16 -108 Q49 -117 33 -145Z");
+                c.fillStyle=red;c.fill(lace,"evenodd");c.strokeStyle=gold;c.lineWidth=1.5;c.stroke(lace);c.restore();
+            }
+            path("M0 -124 124 0 0 124 -124 0Z",red);
+            path("M0 -112 112 0 0 112 -112 0Z","transparent");
+            c.font="bold 108px KaiTi,STKaiti,serif";c.textAlign="center";
+            c.globalCompositeOperation="destination-out";c.fillText(g,0,36);
+            c.globalCompositeOperation="source-over";c.fillStyle="#ffe7a2";c.fillText(g,0,36);c.restore();
+        }
+        for(let i=0;i<32;i++){
+            c.save();c.rotate(i*2.4);c.translate((75+i%6*36)*u,0);c.rotate(i+t*7);
+            c.fillStyle=i%3?gold:red;c.fillRect(-6,-3,12,6);c.restore();
+        }
+        if(t<1)requestAnimationFrame(draw);else finish();
+    }
+    requestAnimationFrame(draw);
+};
