@@ -47,7 +47,7 @@ function shuoyeInstallFumoStyle() {
 const SHUOYE_EMOTION_PACK = "shuoye_emotion";
 const SHUOYE_EMOTION_SRC = "extension/朔夜/image/emotion/shuoye_emotion/";
 const SHUOYE_EMOTION_DEST = "image/emotion/shuoye_emotion/";
-const SHUOYE_EMOTION_NAMES = Array.from({ length: 18 }, (_, i) => `${i + 1}.gif`);
+const SHUOYE_EMOTION_NAMES = Array.from({ length: 19 }, (_, i) => `${i + 1}.gif`);
 
 // ===== 【幻·天将士】时罪：应变效果兜底 =====
 // 引擎在 useCard 里无条件触发 "yingbian" 事件，但真正结算应变效果的 _yingbian / yingbian_changeTarget

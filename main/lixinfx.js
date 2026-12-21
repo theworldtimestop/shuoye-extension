@@ -46,6 +46,32 @@ const COLORS = {
 	gray: { rgb: "186,196,206", hi: "#f2f6fa", h: 11 },
 };
 
+// 静态水墨底图只编码一次。外圈用断笔和墨点，内圈的阴阳鱼在小尺寸下保持清晰。
+const taijiInk = encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+<defs>
+  <filter id="wash" x="-30%" y="-30%" width="160%" height="160%">
+    <feTurbulence type="fractalNoise" baseFrequency=".074" numOctaves="3" seed="7" result="n"/>
+    <feDisplacementMap in="SourceGraphic" in2="n" scale="16" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+  <linearGradient id="paper" x2=".75" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#deddd9"/></linearGradient>
+  <linearGradient id="ink" x2=".4" y2="1"><stop stop-color="#090909"/><stop offset=".55" stop-color="#2b2929"/><stop offset="1" stop-color="#080809"/></linearGradient>
+</defs>
+<g fill="none" stroke-linecap="round">
+  <g filter="url(#wash)">
+    <circle cx="60" cy="60" r="46" stroke="#ebebeb" opacity=".66" stroke-width="14" stroke-dasharray="39 12 78 18"/>
+    <circle cx="60" cy="60" r="47" stroke="#101012" opacity=".85" stroke-width="11" stroke-dasharray="21 10 63 14 4 12"/>
+  </g>
+  <path d="M11 71 Q3 16 60 10 M24 95 Q61 128 99 90 M106 42 Q98 18 77 15" stroke="#141414" stroke-width="2"/>
+  <path d="M7 54 Q10 21 44 10 M82 105 Q111 91 110 55" stroke="#efefef" stroke-width="1.3"/>
+</g>
+<g fill="#141414"><circle cx="15" cy="88" r="3"/><circle cx="22" cy="96" r="1.5"/><circle cx="102" cy="25" r="2"/><circle cx="61" cy="5" r="2"/></g>
+<g transform="rotate(-7 60 60)">
+  <circle cx="60" cy="60" r="40" fill="url(#paper)" stroke="#191919" stroke-width="2"/>
+  <path d="M60 20a40 40 0 0 0 0 80a20 20 0 0 1 0-40a20 20 0 0 0 0-40Z" fill="url(#ink)"/>
+  <path d="M60 20a20 20 0 0 1 0 40a20 20 0 0 0 0 40" stroke="#a29f99" stroke-width=".8" fill="none"/>
+  <circle cx="60" cy="40" r="4.9" fill="white"/><circle cx="60" cy="80" r="4.9" fill="#111"/>
+  <circle cx="60" cy="60" r="39" fill="none" stroke="#999" stroke-width=".7"/>
+</g></svg>`);
 const CSS = `
 .shj-taiji-link{cursor:pointer;font-weight:700;background:linear-gradient(90deg,#111 0%,#fff 16%,#000 32%,#f2f2f2 48%,#000 64%,#fff 80%,#111 100%);background-size:300% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;text-shadow:none !important;animation:shjTaijiFlow 5s linear infinite;}
 @keyframes shjTaijiFlow{0%{background-position:0 0}100%{background-position:300% 0}}
@@ -103,34 +129,34 @@ filter:blur(7px);animation:shjAuraDrift 9s ease-in-out infinite alternate;}
 @keyframes shjAuraDrift{0%{transform:translate3d(-4%,2%,0) scale(1)}50%{transform:translate3d(3%,-3%,0) scale(1.08)}100%{transform:translate3d(-2%,3%,0) scale(1.03)}}
 
 /* ===== 太极（阴/阳）进度条：挂在 player 上（不靠头像内部，原版 UI 不裁剪） ===== */
-.shj-taiji{position:absolute;pointer-events:none;z-index:6;width:16px;overflow:visible;}
-/* 双条区：只扣掉底部一小段，让两条尾端插进太极图里 */
-.shj-taiji-bars{position:absolute;left:0;top:0;width:100%;height:calc(100% - 10px);display:flex;gap:3px;align-items:flex-end;}
-.shj-taiji-col{position:relative;flex:1 1 0;height:100%;border-radius:5px;overflow:hidden;
-background:rgba(0,0,0,.72);border:1px solid rgba(255,255,255,.38);
-box-shadow:0 0 6px rgba(0,0,0,.9),inset 0 0 6px rgba(0,0,0,.95);}
-.shj-taiji-fill{position:absolute;left:0;right:0;bottom:0;height:0%;transition:height .38s ease-out;}
-.shj-taiji-yang .shj-taiji-fill{background:linear-gradient(180deg,#fff6cf,#ffd54a 42%,#c8901a);box-shadow:0 0 8px rgba(255,213,74,.95),0 0 16px rgba(255,213,74,.55);}
-.shj-taiji-yin .shj-taiji-fill{background:linear-gradient(180deg,#ff9a88,#c6342a 42%,#5e0d07);box-shadow:0 0 8px rgba(198,52,40,.95),0 0 16px rgba(198,52,40,.55);}
-.shj-taiji-col::after{content:"";position:absolute;inset:0;background-image:repeating-linear-gradient(0deg,rgba(255,255,255,.16) 0 1px,rgba(255,255,255,0) 1px 6px);opacity:.5;animation:shjTaijiQi 3.6s linear infinite;}
-@keyframes shjTaijiQi{from{background-position:0 0}to{background-position:0 -24px}}
-/* 阳/阴 对应颜色的雾气（高度跟着填充涨） */
-.shj-taiji-mist{position:absolute;left:-9px;right:-9px;bottom:0;height:0%;pointer-events:none;filter:blur(7px);opacity:.85;transition:height .38s ease-out,opacity .3s linear;}
-.shj-taiji-mist-yang{background:radial-gradient(ellipse at 50% 100%,rgba(255,230,150,.9),rgba(255,213,74,.38) 46%,rgba(255,213,74,0) 76%);animation:shjMistBreath 3.6s ease-in-out infinite;}
-.shj-taiji-mist-yin{background:radial-gradient(ellipse at 50% 100%,rgba(255,130,110,.85),rgba(198,52,40,.42) 46%,rgba(198,52,40,0) 76%);animation:shjMistBreath 4.4s ease-in-out infinite;}
-@keyframes shjMistBreath{0%,100%{opacity:.5;transform:scaleX(.88)}50%{opacity:.95;transform:scaleX(1.14)}}
-/* 缓缓旋转的太极底座 + 黑白雾气 */
-.shj-taiji-base{position:absolute;left:50%;bottom:0;width:26px;height:26px;margin-left:-13px;border-radius:50%;pointer-events:none;
-background:linear-gradient(90deg,#f6f6f6 0 50%,#0a0a0a 50% 100%);
-box-shadow:0 0 10px rgba(255,255,255,.6),0 0 20px rgba(0,0,0,.9);animation:shjTaijiSpin 16s linear infinite;}
-.shj-taiji-base::before,.shj-taiji-base::after{content:"";position:absolute;left:50%;width:10px;height:10px;margin-left:-5px;border-radius:50%;}
-.shj-taiji-base::before{top:1px;background:#f6f6f6;}
-.shj-taiji-base::after{bottom:1px;background:#0a0a0a;}
-@keyframes shjTaijiSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
-.shj-taiji-base i{position:absolute;inset:-13px;border-radius:50%;pointer-events:none;filter:blur(8px);}
-.shj-taiji-base .shj-tb-light{background:radial-gradient(circle,rgba(255,255,255,.9),rgba(255,255,255,0) 70%);animation:shjMistBreath 5s ease-in-out infinite;}
-.shj-taiji-base .shj-tb-dark{background:radial-gradient(circle,rgba(0,0,0,.92),rgba(0,0,0,0) 70%);animation:shjMistBreath 6.2s ease-in-out infinite reverse;}
-
+/* 条身由武将牌的上下边界约束，头像的缩放、旋转和计数刷新都不参与测量。 */
+.player > .shj-taiji{position:absolute;inset:0 auto 0 -24px;width:16px;height:auto;min-height:0;max-height:100%;margin:0;padding:0;box-sizing:border-box;pointer-events:none;z-index:6;overflow:visible;transition:none;isolation:isolate;}
+.shj-taiji-bars{position:absolute;inset:0 0 19px;display:flex;gap:2px;align-items:flex-end;}
+.shj-taiji-col{position:relative;flex:1 1 0;min-width:0;height:100%;box-sizing:border-box;border-radius:5px;overflow:hidden;
+background:linear-gradient(90deg,#100f12,#29272a,#0b0a0a);border:1px solid #d5c9a9a6;box-shadow:0 1px 4px #000b;}
+.shj-taiji-fill{position:absolute;left:0;right:0;bottom:0;height:0;max-height:100%;transition:height .38s ease-out;}
+.shj-taiji-yang .shj-taiji-fill{background:linear-gradient(#fffbd8,#ffcf41 40%,#c47b0c);}
+.shj-taiji-yin .shj-taiji-fill{background:linear-gradient(#ffb6a4,#f5392e 40%,#8c0c09);}
+.shj-taiji-col::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,#1a0e0ea8 1px,transparent 1px) 0 bottom/100% calc(100% / 7);}
+/* 两股雾分居左右，底雾常驻，能量越高雾色越浓。 */
+.shj-taiji-mist{position:absolute;top:-5px;bottom:-4px;width:25px;opacity:.48;transition:opacity .4s;filter:blur(3px);
+background:radial-gradient(ellipse at center,currentColor,transparent 71%);}
+.shj-taiji-mist-yang{left:-15px;color:#ffbd22;}
+.shj-taiji-mist-yin{right:-15px;color:#ff2517;}
+.shj-taiji-mist::before,.shj-taiji-mist::after{content:"";position:absolute;inset:0;
+background:radial-gradient(ellipse 44% 23% at 40% 21%,currentColor,transparent),
+radial-gradient(ellipse 38% 24% at 70% 58%,currentColor,transparent),
+radial-gradient(ellipse 45% 19% at 36% 83%,currentColor,transparent);
+animation:shjInkMist 3.8s ease-in-out infinite alternate;}
+.shj-taiji-mist::after{animation-delay:-2.3s;animation-duration:5.1s;}
+.shj-taiji-mist-yin::before{animation-delay:-1.6s;}
+@keyframes shjInkMist{from{transform:translate(-3px,5px) scaleX(.85);opacity:.55}to{transform:translate(3px,-6px) scaleX(1.22);opacity:1}}
+.shj-taiji-base{position:absolute;left:50%;bottom:-4px;width:44px;height:44px;margin-left:-22px;pointer-events:none;
+background:center/contain no-repeat url("data:image/svg+xml,${taijiInk}");animation:shjTaijiSpin 32s linear infinite;}
+@keyframes shjTaijiSpin{to{transform:rotate(360deg)}}
+.shj-taiji-static .shj-taiji-base,.shj-taiji-static .shj-taiji-mist::before,.shj-taiji-static .shj-taiji-mist::after{animation:none}
+.shj-taiji-static .shj-taiji-fill,.shj-taiji-static .shj-taiji-mist{transition:none}
+@media(prefers-reduced-motion:reduce){.shj-taiji-base,.shj-taiji-mist::before,.shj-taiji-mist::after{animation:none}.shj-taiji-fill,.shj-taiji-mist{transition:none}}
 .shj-shunfa-btn{position:fixed;width:90px;height:40px;line-height:40px;text-align:center;border-radius:5px;
 font-size:14px;font-weight:bold;color:#fff;cursor:move;user-select:none;-webkit-user-select:none;touch-action:none;
 background-color:rgba(0,0,0,.85);background-image:url(extension/错乱时空/瞬发技按钮.png);background-size:120%;background-position:center;background-repeat:no-repeat;
@@ -792,44 +818,6 @@ function clearAura(pid) {
 }
 
 // ---------------------------------------------------------------- 太极（阴/阳）进度条
-// 把进度条定位到武将牌左侧：以 player 为宿主（原版 UI 的 .avatar 会 overflow:hidden 裁掉它）
-function layoutTaiji(player, host) {
-	try {
-		if (!player || !host) {
-			return;
-		}
-		const pr = player.getBoundingClientRect();
-		if (!pr || !pr.width) {
-			return;
-		}
-		const av = (player.node && player.node.avatar) || null;
-		const ar = av && av.getBoundingClientRect ? av.getBoundingClientRect() : null;
-		// 处理 body zoom / 缩放：rect 是视觉尺寸，offsetWidth 是布局尺寸
-		let scale = 1;
-		try {
-			if (player.offsetWidth > 0 && pr.width > 0) {
-				scale = pr.width / player.offsetWidth;
-			}
-		} catch (e) {}
-		if (!(scale > 0.05)) {
-			scale = 1;
-		}
-		let left = 0;
-		let top = 0;
-		let height = player.offsetHeight || 120;
-		if (ar && ar.width && ar.height) {
-			left = (ar.left - pr.left) / scale;
-			top = (ar.top - pr.top) / scale;
-			height = ar.height / scale;
-		}
-		// 位置：整组贴着武将牌左侧（在牌外面），顶端与牌顶齐平，
-		// 两条尾端插入底部太极图；#arena / .player 都没有 overflow:hidden，不会被裁
-		host.style.left = Math.round(left) - 22 + "px";
-		host.style.top = Math.round(top) + "px";
-		host.style.height = Math.round(height) + "px";
-	} catch (e) {}
-}
-
 function taiji(pid, yin, yang, max, mode) {
 	try {
 		const player = findPlayerByPid(pid);
@@ -837,13 +825,7 @@ function taiji(pid, yin, yang, max, mode) {
 			return;
 		}
 		let host = player.querySelector ? player.querySelector(".shj-taiji") : null;
-		// 旧版把进度条建在头像内部且没有太极底座：发现残骸就重建
-		if (host && !host.querySelector(".shj-taiji-base")) {
-			if (host.parentNode) {
-				host.parentNode.removeChild(host);
-			}
-			host = null;
-		}
+		if (host && !host.hasAttribute('data-ink')) { host.remove(); host = null; }
 		if (mode === "hide") {
 			if (host) {
 				host.remove();
@@ -853,6 +835,7 @@ function taiji(pid, yin, yang, max, mode) {
 		if (!host) {
 			host = document.createElement("div");
 			host.className = "shj-taiji";
+			host.dataset.ink = '1';
 			host.innerHTML =
 				'<div class="shj-taiji-bars">' +
 				'<div class="shj-taiji-mist shj-taiji-mist-yang"></div>' +
@@ -860,44 +843,25 @@ function taiji(pid, yin, yang, max, mode) {
 				'<div class="shj-taiji-col shj-taiji-yang"><div class="shj-taiji-fill"></div></div>' +
 				'<div class="shj-taiji-col shj-taiji-yin"><div class="shj-taiji-fill"></div></div>' +
 				'</div>' +
-				'<div class="shj-taiji-base"><i class="shj-tb-light"></i><i class="shj-tb-dark"></i></div>';
+				'<div class="shj-taiji-base"></div>';
 			player.appendChild(host);
 		}
-		layoutTaiji(player, host);
+
+		host.classList.toggle('shj-taiji-static', animationOff());
 		const m = Math.max(1, Number(max) || TAIJI_MAX);
 		const yg = Math.max(0, Math.min(100, ((Number(yang) || 0) / m) * 100));
 		const yv = Math.max(0, Math.min(100, ((Number(yin) || 0) / m) * 100));
 		const set = (sel, val) => {
 			const el = host.querySelector(sel);
 			if (el) {
-				el.style.height = val + "%";
+				if (el.classList.contains("shj-taiji-mist")) el.style.opacity = String(.48 + .005 * val);
+				else el.style.height = val + "%";
 			}
 		};
 		set(".shj-taiji-yang .shj-taiji-fill", yg);
 		set(".shj-taiji-yin .shj-taiji-fill", yv);
 		set(".shj-taiji-mist-yang", yg);
 		set(".shj-taiji-mist-yin", yv);
-	} catch (e) {}
-}
-
-// 窗口尺寸变化时重新定位所有进度条
-function relayoutTaiji() {
-	try {
-		// 场上根本没有进度条就直接返回：一次选择器换掉 N 次子树查询 + 布局读取
-		if (typeof document === "undefined" || !document.querySelector(".shj-taiji")) {
-			return;
-		}
-		const list = (game.players || []).concat(game.dead || []);
-		for (let i = 0; i < list.length; i++) {
-			const p = list[i];
-			if (!p || !p.querySelector) {
-				continue;
-			}
-			const host = p.querySelector(".shj-taiji");
-			if (host) {
-				layoutTaiji(p, host);
-			}
-		}
 	} catch (e) {}
 }
 
@@ -1806,19 +1770,12 @@ export function installLixinFx() {
 	api.markHpDown = markHpDown;
 	api.hasOtherHpDown = hasOtherHpDown;
 	api.resetHpSnap = resetHpSnap;
-	api.relayoutTaiji = relayoutTaiji;
-
-	// 窗口尺寸变化时重新定位进度条（只做几个 rect 读取）
-	try {
-		if (typeof window !== "undefined" && !window._shjTaijiResize) {
-			window._shjTaijiResize = true;
-			window.addEventListener("resize", function () {
-				try {
-					relayoutTaiji();
-				} catch (e) {}
-			});
-		}
-	} catch (e) {}
+	// 保留旧版入口，清除旧会话残留的内联定位。新条身随 CSS 自动布局。
+	api.relayoutTaiji = function () {
+		document.querySelectorAll('.player > .shj-taiji').forEach(el => {
+			for (const key of ['height', 'left', 'top']) el.style.removeProperty(key);
+		});
+	};
 
 	api.beamBetween = function (from, to, colorKey) {
 		try {
@@ -2281,7 +2238,7 @@ export function installLixinFx() {
 				try {
 					syncLixinPackVisibility();
 				} catch (e) {}
-				// relayoutTaiji 不在这里：窗口尺寸有 resize 监听，进度条创建时也会自己定位
+				// 阴阳条由 CSS 跟随武将牌，不需要定时重排
 				try {
 					syncButtons();
 				} catch (e) {}

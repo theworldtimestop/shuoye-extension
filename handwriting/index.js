@@ -1,3 +1,4 @@
+﻿import {parts} from "./components.js";
 import {encode,dimensions} from "./features.js";
 import {labels,bytes} from "./model.js";
 
@@ -65,45 +66,86 @@ function shapeScore(strokes,offset){
     return .5*(sum/n+other/m);
 }
 
-// Measure the two short strokes relative to the stem even for a slanted 忄.
-// A crossbar through the stem (木) or a lower branching stroke (火) rules it out.
-function hasHeartRadical(strokes){
-    for(let i=0;i<strokes.length;i+=10){
-        const dx=strokes[i+8]-strokes[i],dy=strokes[i+9]-strokes[i+1];
-        if(Math.abs(dy)<.69||Math.abs(dx)>.19||strokes[i+4]>.32)continue;
-        let left=false,right=false,conflict=false;
-        for(let j=0;j<strokes.length;j+=10){
-            if(i===j)continue;
-            let low=Infinity,high=-Infinity,top=Infinity,bottom=-Infinity;
-            for(let k=j;k<j+10;k+=2){
-                const y=strokes[k+1],offset=strokes[k]-strokes[i]-(y-strokes[i+1])*dx/dy;
-                low=Math.min(low,offset);high=Math.max(high,offset);
-                top=Math.min(top,y);bottom=Math.max(bottom,y);
+// Minimum-cost one-to-one matching. A dot cannot simultaneously explain
+// several strokes of a component. Dummy rows/columns allow joined or split strokes.
+function assign(cost,n){
+    const u=new Float64Array(n+1),v=new Float64Array(n+1),best=new Float64Array(n+1);
+    const row=new Int16Array(n+1),via=new Int16Array(n+1),used=new Uint8Array(n+1);
+    for(let i=1;i<=n;i++){
+        row[0]=i;best.fill(Infinity);used.fill(0);
+        let col=0;
+        do{
+            used[col]=1;
+            const r=row[col],start=(r-1)*n-1;
+            let delta=Infinity,next=0;
+            for(let j=1;j<=n;j++){
+                if(used[j])continue;
+                const d=cost[start+j]-u[r]-v[j];
+                if(d<best[j]){best[j]=d;via[j]=col;}
+                if(best[j]<delta){delta=best[j];next=j;}
             }
-            if(low<-.065&&high>.065){conflict=true;break;}
-            if(low>.2)continue;
-            if(bottom>.76&&low<.06){conflict=true;break;}
-            if(top<.055||bottom>.76||bottom-top>.35||high-low>.23)continue;
-            if(low<-.045&&high<.035)left=true;
-            if(high>.045&&low>-.035&&(top+bottom)/2<.59)right=true;
-        }
-        if(left&&right&&!conflict)return true;
+            for(let j=0;j<=n;j++){
+                if(used[j]){u[row[j]]+=delta;v[j]-=delta;}
+                else best[j]-=delta;
+            }
+            col=next;
+        }while(row[col]);
+        do{
+            const previous=via[col];
+            row[col]=row[previous];col=previous;
+        }while(col);
     }
-    return false;
+    return row;
 }
 
-// Derive the component from the model once per shortlisted sample.
-const heartCache=new Int8Array(labels.length);
-function templateHeart(i){
-    if(!heartCache[i]){
-        const pos=offsets[i],points=[];
-        for(let j=1;j<=raw[pos]*5;j++){
-            const xy=raw[pos+j];
-            points.push((xy>>4)/15,(xy&15)/15);
+// Compare each component after compensating for small placement differences.
+// Group membership comes from the candidate, never from the input's stroke order.
+function componentScore(strokes,id){
+    const offset=offsets[id],m=raw[offset],n=strokes.length/10,size=Math.max(m,n);
+    const layout=parts[labels[id]];
+    const useParts=layout?.length===m;
+    const cost=new Float32Array(size*size);
+    const dx=new Float32Array(size*size),dy=new Float32Array(size*size);
+    for(let i=0;i<n;i++)for(let j=0;j<m;j++){
+        let x=0,y=0,a=0,b=0;
+        for(let s=0;s<5;s++){
+            const xy=raw[offset+5*j+1+s],tx=(xy>>4)/15,ty=(xy&15)/15;
+            const k=i*10+2*s,l=i*10+8-2*s;
+            const ex=strokes[k]-tx,ey=strokes[k+1]-ty;
+            x+=ex;y+=ey;
+            a+=ex*ex+ey*ey;
+            b+=(strokes[l]-tx)**2+(strokes[l+1]-ty)**2;
         }
-        heartCache[i]=hasHeartRadical(points)?1:-1;
+        const index=i*size+j;
+        dx[index]=x/5;dy[index]=y/5;
+        const position=(x*x+y*y)/5;
+        const shape=Math.max(0,Math.min(a,b+.03)-position);
+        cost[index]=1-1/(1+3*position+13*shape);
     }
-    return heartCache[i]===1;
+    const row=assign(cost,size);
+    const groups=new Map();
+    for(let j=0;j<m;j++){
+        const key=useParts?layout[j]:"0";
+        if(!groups.has(key))groups.set(key,{x:0,y:0,count:0,score:0});
+        const g=groups.get(key),i=row[j+1]-1;
+        g.count++;
+        if(i>=n)continue;
+        const p=i*size+j;
+        g.x+=dx[p];g.y+=dy[p];
+    }
+    let sum=0;
+    for(let j=0;j<m;j++){
+        const i=row[j+1]-1;
+        if(i>=n)continue;
+        const g=groups.get(useParts?layout[j]:"0"),p=i*size+j;
+        const x=g.x/(g.count+1),y=g.y/(g.count+1);
+        const correction=15*(2*dx[p]*x+2*dy[p]*y-x*x-y*y);
+        const similarity=1/(1/(1-cost[p])-.72*correction);
+        sum+=similarity;g.score+=similarity;
+    }
+    let local=0;
+    for(const g of groups.values())local+=g.score/g.count;
+    return .72*sum/size+.28*(local/groups.size)*m/size;
 }
 
 export function recognize(paths){
@@ -115,7 +157,6 @@ export function recognize(paths){
     if(size<4||paths.length>64)return "？";
     const lines=paths.filter(p=>p.length).map(p=>simplify(p,size*.014));
     const {cells,strokes}=encode(lines);
-    const heart=hasHeartRadical(strokes);
     const shortlist=[];
     for(let i=0;i<labels.length;i++){
         const count=raw[offsets[i]];
@@ -130,10 +171,15 @@ export function recognize(paths){
         shortlist.splice(at,0,{i,score});
         if(shortlist.length>72)shortlist.pop();
     }
+    for(const candidate of shortlist){
+        candidate.base=.57*candidate.score+.43*shapeScore(strokes,offsets[candidate.i]);
+    }
+    shortlist.sort((a,b)=>b.base-a.base);
     let best=0,letter="？";
-    for(const {i,score} of shortlist){
-        const bonus=heart&&templateHeart(i) ? .05 : 0;
-        const value=.57*score+.43*shapeScore(strokes,offsets[i])+bonus;
+    for(const {i,base} of shortlist.slice(0,18)){
+        // Reward agreement on the number of distinct strokes, without excluding cursive forms.
+        const countMatch=lines.length===raw[offsets[i]];
+        const value=.36*base+.64*componentScore(strokes,i)+(countMatch ? .028 : 0);
         if(value>best){best=value;letter=labels[i];}
     }
     return best>=.52?letter:"？";

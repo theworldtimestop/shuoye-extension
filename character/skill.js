@@ -1,4 +1,17 @@
 import { lib, game, ui, get, ai, _status } from "noname";
+// 旧版更新清单可能缺绘图文件。广播入口与技能一起注册，渲染器单独加载，缺失不阻断武将包。
+import("./heroVfx.js").catch(err => console.warn("[朔夜] 角色特效模块加载失败", err));
+// 仅主机发起；回调只引用引擎全局 lib 与显式参数，绝不把绘图闭包放入事件。
+lib.shuoyeHeroFx = function (seats, kind, ticks = 0, source = null) {
+    if (!seats || game.online) return;
+    try {
+        game.broadcastAll(function (targets, effect, count, from) {
+            lib.shuoyePlayHeroFx?.(targets, effect, count, from);
+        }, seats, kind, ticks, source);
+    } catch (err) {
+        console.warn("[朔夜] 特效广播失败", kind, err);
+    }
+};
 
 // ===== 【英卡洛斯】目标视觉特效（纯展示：不改技能结算、不弹技能名） =====
 // 技能处只调用 lib.shuoyeYingkaluosiVfx(目标, 类型)：经 game.broadcastAll 下发，各端按本机座位与缩放自行绘制，结束后自动清理。
@@ -1164,234 +1177,6 @@ lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
                 chain.style.transform = "rotate(" + chainAng + "deg)";
                 T(chain, [{ opacity: 0, width: "0px" }, { opacity: 1, offset: .45, width: chainLen * .8 + "px" }, { opacity: 0, width: chainLen + "px" }], 760, 140, "cubic-bezier(.2,.8,.2,1)");
                 shake(pl, 5, 340, 140);
-            }
-            return;
-        }
-        // ===== 长枪刺击（帝皇之戎·阳形态）=====
-        // 枪尖朝「使用者→目标」，从使用者侧破空刺入：银三棱枪头 + 金色龙形吞口 + 缠绳杆 + 尾端蓝宝石
-        if (th === "spear") {
-            screenTint("rgba(255,208,110,.8)", 0.16, 420);
-            const fromPl = opts && opts.from ? find(opts.from) : null;
-            for (const pl of list) {
-                const b = boxOf(pl);
-                const R = Math.max(b.W, b.H);
-                let ang = 0;
-                // 同时量出使用者到目标的距离：长枪要真的「从帝皇之戎飞到敌人」
-                let dist = R * 2.2;
-                if (fromPl && fromPl !== pl) {
-                    const fw = fromPl.offsetWidth || 240, fh = fromPl.offsetHeight || 120;
-                    const fx = (fromPl.getLeft ? fromPl.getLeft() : fromPl.offsetLeft || 0) + fw / 2;
-                    const fy = (fromPl.getTop ? fromPl.getTop() : fromPl.offsetTop || 0) + fh / 2;
-                    const tx = (pl.getLeft ? pl.getLeft() : pl.offsetLeft || 0) + b.W / 2;
-                    const ty = (pl.getTop ? pl.getTop() : pl.offsetTop || 0) + b.H / 2;
-                    const ddx = tx - fx, ddy = ty - fy;
-                    ang = (Math.atan2(ddy, ddx) * 180) / Math.PI;
-                    dist = Math.sqrt(ddx * ddx + ddy * ddy) || dist;
-                }
-                const L = R * 2.6, VBH = R * 1.25;
-                const svg = doc.createElementNS(NS, "svg");
-                svg.setAttribute("viewBox", -L / 2 + " " + -VBH / 2 + " " + L + " " + VBH);
-                svg.setAttribute("width", String(Math.ceil(L)));
-                svg.setAttribute("height", String(Math.ceil(VBH)));
-                svg.style.cssText = "position:absolute;left:" + -L / 2 + "px;top:" + -VBH / 2 + "px;width:" + L + "px;height:" + VBH + "px;overflow:visible;opacity:0;transform-origin:50% 50%;";
-                b.box.appendChild(svg);
-                const uid = "sp" + Math.random().toString(36).slice(2, 8);
-                const defs = doc.createElementNS(NS, "defs");
-                svg.appendChild(defs);
-                const mkGrad = function (id, stops) {
-                    const g = doc.createElementNS(NS, "linearGradient");
-                    g.setAttribute("id", id);
-                    g.setAttribute("x1", "0"); g.setAttribute("y1", "0");
-                    g.setAttribute("x2", "0"); g.setAttribute("y2", "1");
-                    stops.forEach(function (s) {
-                        const st = doc.createElementNS(NS, "stop");
-                        st.setAttribute("offset", s[0]);
-                        st.setAttribute("stop-color", s[1]);
-                        g.appendChild(st);
-                    });
-                    defs.appendChild(g);
-                    return "url(#" + id + ")";
-                };
-                const steel = mkGrad(uid + "b", [["0", "#fbfdff"], ["0.32", "#c8d3de"], ["0.62", "#7c8b99"], ["1", "#46525e"]]);
-                const gold = mkGrad(uid + "g", [["0", "#fff2c2"], ["0.45", "#e2b551"], ["1", "#95661d"]]);
-                const wood = mkGrad(uid + "w", [["0", "#4b2f1c"], ["0.5", "#33200f"], ["1", "#1e1208"]]);
-                const P = function (d, fill, op) {
-                    const p = doc.createElementNS(NS, "path");
-                    p.setAttribute("d", d);
-                    p.setAttribute("fill", fill);
-                    if (op != null) p.setAttribute("opacity", String(op));
-                    svg.appendChild(p);
-                    return p;
-                };
-                const sh = R * 0.055;
-                P("M " + -L * 0.42 + " " + -sh + " L " + L * 0.26 + " " + -sh + " L " + L * 0.26 + " " + sh + " L " + -L * 0.42 + " " + sh + " Z", wood);
-                for (let i = 0; i < 11; i++) {
-                    const x = -L * 0.4 + i * L * 0.058;
-                    P("M " + x + " " + -sh + " L " + (x + L * 0.024) + " " + -sh + " L " + (x + L * 0.024) + " " + sh + " L " + x + " " + sh + " Z", "#170c05", 0.85);
-                }
-                P("M " + -L * 0.47 + " " + -sh * 1.8 + " L " + -L * 0.42 + " " + -sh * 1.8 + " L " + -L * 0.42 + " " + sh * 1.8 + " L " + -L * 0.47 + " " + sh * 1.8 + " Z", gold);
-                P("M " + -L * 0.5 + " 0 L " + -L * 0.468 + " " + -sh * 2.5 + " L " + -L * 0.436 + " 0 L " + -L * 0.468 + " " + sh * 2.5 + " Z", "#2d80d8");
-                P("M " + -L * 0.5 + " 0 L " + -L * 0.468 + " " + -sh * 1.1 + " L " + -L * 0.446 + " 0 L " + -L * 0.468 + " " + sh * 1.1 + " Z", "#7ec2ff", 0.9);
-                P("M " + L * 0.19 + " " + -sh * 1.1 + " L " + L * 0.28 + " " + -sh * 1.1 + " L " + L * 0.28 + " " + sh * 1.1 + " L " + L * 0.19 + " " + sh * 1.1 + " Z", gold);
-                P("M " + L * 0.2 + " " + -sh * 1.1 + " L " + L * 0.31 + " " + -sh * 3.8 + " L " + L * 0.34 + " " + -sh * 1.2 + " Z", gold);
-                P("M " + L * 0.2 + " " + sh * 1.1 + " L " + L * 0.31 + " " + sh * 3.8 + " L " + L * 0.34 + " " + sh * 1.2 + " Z", gold);
-                P("M " + L * 0.28 + " " + -sh * 1.5 + " L " + L * 0.34 + " " + -sh * 2.7 + " L " + L * 0.36 + " " + -sh * 0.9 + " Z", "#b9852c");
-                P("M " + L * 0.28 + " " + sh * 1.5 + " L " + L * 0.34 + " " + sh * 2.7 + " L " + L * 0.36 + " " + sh * 0.9 + " Z", "#b9852c");
-                const tipX = L * 0.5;
-                P("M " + L * 0.26 + " " + -sh * 1.4 + " L " + L * 0.3 + " " + -sh * 2.1 + " L " + L * 0.41 + " " + -sh * 0.95 + " L " + tipX + " 0 L " + L * 0.41 + " " + sh * 0.95 + " L " + L * 0.3 + " " + sh * 2.1 + " L " + L * 0.26 + " " + sh * 1.4 + " Z", steel);
-                P("M " + L * 0.31 + " 0 L " + tipX + " 0 L " + L * 0.31 + " " + sh * 0.5 + " Z", "#ffffff", 0.85);
-                P("M " + L * 0.26 + " " + -sh * 1.4 + " L " + L * 0.3 + " " + -sh * 2.1 + " L " + L * 0.41 + " " + -sh * 0.95 + " L " + tipX + " 0 L " + L * 0.32 + " 0 Z", "#e8f1fa", 0.5);
-                // 枪尖（本地 x=+L/2）落在原点即敌人中心：translateX = -L/2
-                const tipEnd = -L * 0.5;
-                const tipStart = -dist - L * 0.5;
-                const T3 = function (d) { return "rotate(" + ang + "deg) translateX(" + d + "px)"; };
-                // 全程可见地从帝皇之戎飞向敌人：分多段标出航迹，走到 55% 才命中敌人中心
-                const FLY = 1000, HIT = FLY * 0.55;
-                T(svg, [
-                    { opacity: 0, transform: T3(tipStart) },
-                    { opacity: 1, offset: 0.07, transform: T3(tipStart + (tipEnd - tipStart) * 0.08) },
-                    { opacity: 1, offset: 0.22, transform: T3(tipStart + (tipEnd - tipStart) * 0.3) },
-                    { opacity: 1, offset: 0.38, transform: T3(tipStart + (tipEnd - tipStart) * 0.62) },
-                    { opacity: 1, offset: 0.55, transform: T3(tipEnd) },
-                    { opacity: 1, offset: 0.88, transform: T3(tipEnd) },
-                    { opacity: 0, transform: T3(tipEnd + L * 0.015) },
-                ], FLY, 0, "cubic-bezier(.2,.58,.42,1)");
-                const fl = mk(b.box, "opacity:0;border-radius:50%;width:" + R * 1.6 + "px;height:" + R * 1.6 + "px;background:radial-gradient(circle,rgba(255,255,235,.98) 0%,rgba(255,205,90,.8) 22%,rgba(255,150,40,.35) 52%,rgba(255,140,40,0) 76%);");
-                T(fl, [{ opacity: 0, transform: "translate(-50%,-50%) scale(.18)" }, { opacity: 1, offset: .3, transform: "translate(-50%,-50%) scale(1)" }, { opacity: 0, transform: "translate(-50%,-50%) scale(1.3)" }], 380, HIT, "cubic-bezier(.12,.76,.24,1)");
-                shockRing(b.box, R * 2.6, "#ffd27a", 460, HIT, 5);
-                shockRing(b.box, R * 1.7, "#fff0c2", 360, HIT + 70, 3);
-                sparks(b.box, { n: low ? 8 : 18, color: pick(["#ffe9a8", "#fff6d8", "#ffb452"]), dmin: 50, dmax: 210, dur: 460, jitter: 110, delay: HIT });
-                shake(pl, 6, 280, HIT);
-            }
-            return;
-        }
-        // ===== 龙头吐息（帝皇之戎·阴形态）=====
-        // 金龙首自使用者侧探出、张口吐火扑向目标：锥形火流 + 火舌 + 飞溅火星 + 热浪
-        if (th === "dragonfire") {
-            screenTint("rgba(255,120,40,.8)", 0.2, 520);
-            const fromPl2 = opts && opts.from ? find(opts.from) : null;
-            for (const pl of list) {
-                const b = boxOf(pl);
-                const R = Math.max(b.W, b.H);
-                let ang = 0;
-                // 龙首要落在使用者（帝皇之戎）身上，所以也要量出两人距离
-                let dist = R * 2.2;
-                if (fromPl2 && fromPl2 !== pl) {
-                    const fw = fromPl2.offsetWidth || 240, fh = fromPl2.offsetHeight || 120;
-                    const fx = (fromPl2.getLeft ? fromPl2.getLeft() : fromPl2.offsetLeft || 0) + fw / 2;
-                    const fy = (fromPl2.getTop ? fromPl2.getTop() : fromPl2.offsetTop || 0) + fh / 2;
-                    const tx = (pl.getLeft ? pl.getLeft() : pl.offsetLeft || 0) + b.W / 2;
-                    const ty = (pl.getTop ? pl.getTop() : pl.offsetTop || 0) + b.H / 2;
-                    const ddx = tx - fx, ddy = ty - fy;
-                    ang = (Math.atan2(ddy, ddx) * 180) / Math.PI;
-                    dist = Math.sqrt(ddx * ddx + ddy * ddy) || dist;
-                }
-                // 画布要盖住「使用者侧龙首 → 敌人」整段
-                const W2 = Math.max(R * 5.2, (dist + R * 2.6) * 2), H2 = R * 3.2;
-                const svg = doc.createElementNS(NS, "svg");
-                svg.setAttribute("viewBox", -W2 / 2 + " " + -H2 / 2 + " " + W2 + " " + H2);
-                svg.setAttribute("width", String(Math.ceil(W2)));
-                svg.setAttribute("height", String(Math.ceil(H2)));
-                svg.style.cssText = "position:absolute;left:" + -W2 / 2 + "px;top:" + -H2 / 2 + "px;width:" + W2 + "px;height:" + H2 + "px;overflow:visible;transform-origin:50% 50%;transform:rotate(" + ang + "deg);";
-                b.box.appendChild(svg);
-                const P2 = function (d, fill, op) {
-                    const p = doc.createElementNS(NS, "path");
-                    p.setAttribute("d", d);
-                    p.setAttribute("fill", fill);
-                    if (op != null) p.setAttribute("opacity", String(op));
-                    svg.appendChild(p);
-                    return p;
-                };
-                const flame = function (x0, x1, h0, h1, wob, phase, segs) {
-                    let d = "M " + x0 + " " + -h0;
-                    for (let i = 1; i <= segs; i++) {
-                        const t = i / segs, x = x0 + (x1 - x0) * t, h = h0 + (h1 - h0) * t;
-                        d += " L " + x + " " + (-h + Math.sin(t * Math.PI * 3 + phase) * wob * Math.sin(Math.PI * t));
-                    }
-                    // 末端不是平口：用几瓣向外鼓的二次曲线收成火舌
-                    const licks = 3;
-                    for (let k = 0; k < licks; k++) {
-                        const yA = -h1 + (2 * h1 * k) / licks;
-                        const yB = -h1 + (2 * h1 * (k + 1)) / licks;
-                        const ym = (yA + yB) / 2;
-                        const tip = x1 + h1 * (0.5 + 0.34 * Math.sin(phase * 1.3 + k * 2.2));
-                        d += " Q " + tip + " " + ym + " " + x1 + " " + yB;
-                    }
-                    for (let i = segs; i >= 0; i--) {
-                        const t = i / segs, x = x0 + (x1 - x0) * t, h = h0 + (h1 - h0) * t;
-                        d += " L " + x + " " + (h + Math.sin(t * Math.PI * 2.4 + phase + 1.7) * wob * Math.sin(Math.PI * t));
-                    }
-                    return d + " Z";
-                };
-                // 龙首落在帝皇之戎身上：原点是敌人中心，使用者在 -dist 处
-                const hx = -dist, sc = R / 175;
-                const mouthX = hx + 72 * sc;
-                const fireEnd = R * 0.32;   // 喷到敌人身上即可，不过度延伸
-                const mx = mouthX;
-                // 动态火焰：保留各层生成器，按时间片重绘火舌轮廓，做出真实的流动/跳动
-                const layers = [];
-                const addFlame = function (x1, h0, h1, wob, color, op, segs) {
-                    const p = P2(flame(mx, x1, h0, h1, wob, 0, segs), color, op);
-                    layers.push({ el: p, gen: function (ph) { return flame(mx, x1, h0, h1, wob, ph, segs); } });
-                };
-                // 火焰收细：口径与末端都明显变小
-                addFlame(fireEnd, R * 0.1, R * 0.3, R * 0.075, "#e02a08", 0.5, 12);
-                addFlame(fireEnd, R * 0.075, R * 0.225, R * 0.058, "#ff7a14", 0.72, 12);
-                addFlame(fireEnd * 0.92, R * 0.055, R * 0.16, R * 0.042, "#ffc23c", 0.85, 11);
-                addFlame(fireEnd * 0.8, R * 0.035, R * 0.095, R * 0.028, "#fff4c0", 0.95, 10);
-                // 末端独立火舌：几条细焰向外出，随时间伸缩抖动，让收尾真的像火
-                const addTongue = function (yy, baseLen, color, op, k) {
-                    const gen = function (ph) {
-                        const len = baseLen * (1 + 0.3 * Math.sin(ph * 1.7 + k * 2.1));
-                        // 用三次贝塞尔做出弯曲、收尖的火苗舔舐状，而不是直尖刺
-                        const bend = R * 0.11 * Math.sin(ph * 1.15 + k * 1.7);
-                        return "M " + fireEnd + " " + yy +
-                            " C " + (fireEnd + len * 0.34) + " " + (yy - R * 0.085 + bend) +
-                            " " + (fireEnd + len * 0.72) + " " + (yy - R * 0.028 + bend) +
-                            " " + (fireEnd + len) + " " + (yy + R * 0.012) +
-                            " C " + (fireEnd + len * 0.7) + " " + (yy + R * 0.082 + bend) +
-                            " " + (fireEnd + len * 0.28) + " " + (yy + R * 0.058 + bend) +
-                            " " + fireEnd + " " + (yy + R * 0.03) + " Z";
-                    };
-                    const p = P2(gen(0), color, op);
-                    layers.push({ el: p, gen: gen });
-                };
-                addTongue(-R * 0.13, R * 0.4, "#ff8a22", 0.82, 0);
-                addTongue(R * 0.015, R * 0.48, "#ffc24c", 0.86, 1);
-                addTongue(R * 0.15, R * 0.36, "#ff7a18", 0.78, 2);
-                let fphase = 0;
-                const fireLife = Math.round(520 * SPEED);
-                const fireTick = setInterval(function () {
-                    fphase += 0.7;
-                    for (let i = 0; i < layers.length; i++) {
-                        layers[i].el.setAttribute("d", layers[i].gen(fphase + i * 1.25));
-                    }
-                }, 65);
-                setTimeout(function () { clearInterval(fireTick); }, fireLife);
-                const T2 = function (pts) { return pts.map(function (p) { return (hx + p[0] * sc) + " " + p[1] * sc; }); };
-                const poly = function (pts, fill, op) { P2("M " + T2(pts).join(" L ") + " Z", fill, op); };
-                const goldD = "#d9a946", goldL = "#f2d387", goldDk = "#a4731f";
-                poly([[-52, -14], [-96, -32], [-64, -8]], goldDk, 0.95);
-                poly([[-56, 0], [-100, -4], [-62, 8]], goldD, 0.95);
-                poly([[-50, 12], [-88, 32], [-56, 16]], goldDk, 0.95);
-                poly([[-32, -28], [-58, -60], [-86, -84], [-70, -54], [-44, -30]], goldL);
-                poly([[-14, -32], [-30, -66], [-52, -100], [-38, -62], [-22, -34]], "#f7e0a2");
-                poly([[-38, -34], [-58, -50], [-78, -56], [-62, -42], [-42, -28]], goldD);
-                poly([[-58, -20], [-42, -38], [-6, -32], [30, -20], [66, -6], [74, -1], [74, 6], [8, 11], [-24, 10], [-52, 2], [-60, -6]], goldD);
-                poly([[-22, 10], [6, 10], [42, 6], [62, 1], [66, 6], [58, 14], [18, 22], [-16, 19]], goldL);
-                poly([[-16, 2], [8, 5], [42, 2], [66, -2], [66, 6], [40, 10], [6, 12], [-16, 9]], "#5a2410");
-                poly([[4, 7], [10, 17], [15, 6]], "#fff8e6");
-                poly([[24, 5], [30, 15], [35, 4]], "#fff8e6");
-                poly([[42, 3], [47, 12], [52, 2]], "#fff8e6");
-                poly([[-20, -14], [-8, -22], [4, -14], [-8, -8]], "#ffd23a");
-                poly([[-9, -19], [-6, -12], [-11, -12]], "#170b02");
-                // 整体收短：火焰淡出后就收尾
-                T(svg, [{ opacity: 1 }, { opacity: 1, offset: 0.62 }, { opacity: 0 }], fireLife, 0, "ease-in");
-                sparks(b.box, { n: low ? 8 : 18, color: pick(["#ffb84a", "#ffd98a", "#ff6a22", "#fff2c0"]), r0: R * 0.4, dmin: R * 0.6, dmax: R * 1.8, dur: 400, jitter: 110 });
-                const heat = mk(b.box, "opacity:0;border-radius:50%;width:" + R * 1.9 + "px;height:" + R * 1.9 + "px;background:radial-gradient(circle,rgba(255,240,180,.85) 0%,rgba(255,150,50,.45) 36%,rgba(255,90,20,0) 72%);");
-                T(heat, [{ opacity: 0, transform: "translate(-50%,-50%) scale(.3)" }, { opacity: 1, offset: .35, transform: "translate(-50%,-50%) scale(1)" }, { opacity: 0, transform: "translate(-50%,-50%) scale(1.25)" }], 380, 40, "ease-out");
-                shockRing(b.box, R * 2.1, "#ff9436", 380, 120, 5);
-                shake(pl, 7, 280, 80);
             }
             return;
         }
@@ -2571,6 +2356,7 @@ if (!lib.shuoyeLei) {
             }).forResult();
             const card = result && result.card;
             if (result && result.bool === false) {
+                lib.shuoyeHeroFx(target, 'bolt');
                 await target.damage(1, "thunder", source);
             } else {
                 game.log(target, "的【浮雷】判定", "#g失效");
@@ -6794,6 +6580,7 @@ const skills = {
                             })
                             .forResult();
                         if (result?.cards?.length) {
+
                             await target.lose(result.cards, ui.cardPile, "insert");
                             await target.draw(result.cards.length, "bottom");
                         }
@@ -6809,6 +6596,7 @@ const skills = {
 //#noname-kit-end skill:shuoyekuangren
 //#noname-kit-begin skill:shuoyejitao
     shuoyejitao: {
+        group: 'shuoyejitao_visual',
         mod: {
             cardname(card, player, name) {
                 const vcard = get.autoViewAs({ name: card.name });
@@ -6852,6 +6640,7 @@ const skills = {
                 })
                 .forResult();
             if (result?.cards?.length) {
+
                 await player.recast(result.cards);
                 const types = player.getCards("h").reduce((list, card) => list.add(get.type2(card, false)), []);
                 if (list.length == types.length) {
@@ -6862,6 +6651,22 @@ const skills = {
             }
         },
         subSkill: {
+            // 兵临城下只在宣布用牌时演出一次，不依赖结算后是否可以重铸。
+            visual: {
+                trigger: { player: "useCard" },
+                forced: true,
+                silent: true,
+                popup: false,
+                charlotte: true,
+                filter(event, player) {
+                    return event.card?.name === "binglinchengxiax";
+                },
+                content(event, trigger, player) {
+                    lib.shuoyeHeroFx(player, "breaker");
+                    const targets = (trigger.targets || []).filter(target => target !== player && target.isIn());
+                    if (targets.length) lib.shuoyeHeroFx(targets, "edge");
+                },
+            },
             effect: {
                 trigger: {
                     player: "useCard",
@@ -8980,6 +8785,7 @@ const skills = {
         },
         async content(event, trigger, player) {
             player.addMark(event.name, 1, false);
+            lib.shuoyeHeroFx(player, 'dial', player.countMark(event.name));
             await player.gainMaxHp();
             await player.recover();
             if (player.countMark(event.name) >= 12) {
@@ -9013,6 +8819,7 @@ const skills = {
                 },
                 async content(event, trigger, player) {
                     player.removeMark("shuoyezhouke", 1, false);
+                    lib.shuoyeHeroFx(player, 'rewind', player.countMark('shuoyezhouke'));
                     await player.draw();
                     await player.loseMaxHp();
                     if (player.countMark("shuoyezhouke") <= 0) {
@@ -9374,7 +9181,8 @@ const skills = {
         },
         forced: true,
         content: function () {
-            "step 0"
+            "step 0";
+            lib.shuoyeHeroFx(player, 'visions');
             // 恢复至1点体力（体力≤0时至少回1点），伤害量等于本次实际回复量
             var num = Math.max(0, 1 - player.hp);
             player.recover(num);
@@ -9402,6 +9210,7 @@ const skills = {
         },
         forced: true,
         content: function () {
+            lib.shuoyeHeroFx(player, 'visions');
             player.discard(player.getCards("j"));
             player.gainMaxHp();
             player.changeHujia(1);
@@ -9426,6 +9235,7 @@ const skills = {
             });
             "step 1"
             if (result.bool) {
+                lib.shuoyeHeroFx(player, 'visions');
                 event.list = ["lebu", "bingliang", "shandian"];
                 event.target = result.targets[0];
                 event.list2 = event.list.randomGet();
@@ -9469,6 +9279,7 @@ const skills = {
                 },
                 forced: true,
                 async content(event, trigger, player) {
+                    lib.shuoyeHeroFx(player, 'visions');
                     trigger.num++;
                 },
             },
@@ -9483,6 +9294,7 @@ const skills = {
             return Array.isArray(event.respondTo) && event.respondTo[0] != event.player && event.respondTo[0] == player && get.tag(event.respondTo[1], "damage");
         },
         content: function () {
+            lib.shuoyeHeroFx(player, 'visions');
             player.addSkill("shuoye_mengya");
             player.removeSkill("shuoye_chudan");
         },
@@ -9498,6 +9310,8 @@ const skills = {
         prompt2: "令一名其他角色失去X点体力并增加X点护甲（X为此技能已发动次数，首次为1，之后递增，至多为目标体力值），然后你摸X张牌；若其未因此死亡，则你的下个回合开始时刷新此技能",
         async content(event, trigger, player) {
             const target = event.target;
+            lib.shuoyeHeroFx(player, 'visions');
+            lib.shuoyeHeroFx(target, 'wish');
             player.awakenSkill("shuoye_qiyuan");
             const times = (player.storage.shuoye_qiyuan_stack || 0) + 1;
             player.storage.shuoye_qiyuan_stack = times;
@@ -9505,6 +9319,7 @@ const skills = {
             const num = Math.max(0, Math.min(times, target.hp));
             game.log(player, "发动了", "【祈愿】");
             if (num > 0) {
+
                 await target.loseHp(num);
                 await target.changeHujia(num, null, true);
             }
@@ -9542,6 +9357,7 @@ const skills = {
                     return player.storage.shuoye_wanxiang_draw > 0;
                 },
                 content: function () {
+                    lib.shuoyeHeroFx(player, 'visions');
                     var num = player.storage.shuoye_wanxiang_draw;
                     player.gainMaxHp(num);
                     player.draw(num);
@@ -9575,6 +9391,7 @@ const skills = {
         },
         async content(event, trigger, player) {
             var num = get.distance(player, trigger.player);
+            lib.shuoyeHeroFx(player, 'visions');
             if (num == 1) {
                 await player.disableJudge();
             }
@@ -10552,6 +10369,7 @@ shuoye_weituan: {
         },
         async content(event, trigger, player) {
             player.logSkill(event.name);
+            lib.shuoyeHeroFx(player, 'orbit');
             player.addToExpansion(event.cards).gaintag.add('shuoye_xinghuan');
             player.loseMaxHp(event.cards.length);
         },
@@ -10705,6 +10523,7 @@ shuoye_weituan: {
         },
         async content(event, trigger, player) {
             player.awakenSkill(event.name);
+            lib.shuoyeHeroFx(player, 'nova');
             player.addSkills('shuoye_huangguan');
         },
         ai: {
@@ -17700,6 +17519,7 @@ shuoye_diedai: {
             return null;
         },
         async apply(player, trigger, pos) {
+            lib.shuoyeHeroFx(player, 'folio', pos + 1);
             if (pos === 0) {
                 if (!Array.isArray(trigger.directHit)) {
                     trigger.directHit = [];
@@ -17847,6 +17667,7 @@ shuoye_diedai: {
             const before = player.getCards("h").slice();
             await target.gain(cards, "gain2");
             if (target.countCards("h") > target.maxHp) {
+                lib.shuoyeHeroFx(player, 'book');
                 await player.draw(num);
                 const drawn = player.getCards("h").filter(card => !before.includes(card));
                 if (!Array.isArray(player.storage.shuoyeYueshiCards)) {
@@ -17856,6 +17677,7 @@ shuoye_diedai: {
                 player.markSkill("shuoyeYueshiCards");
             } else {
                 target.link(true);
+                lib.shuoyeHeroFx(target, 'chain');
                 await target.damage(1, "thunder");
             }
         },
@@ -21886,10 +21708,12 @@ shuoye_diedai: {
                     return me.hp > 1 && get.attitude(me, get.event().shuoye_target) < 0;
                 }).forResult();
                 if (!result.bool) return;
+                lib.shuoyeHeroFx(target, 'edict');
                 await target.loseHp(1).set("source", player);
                 if (player.isIn()) await player.loseHp(1);
                 return;
             }
+            lib.shuoyeHeroFx(target, 'edict');
             const evt = target.loseHp(1).set("source", player);
             await evt;
             const num = Math.max(0, evt.num || 0);
@@ -21953,6 +21777,7 @@ shuoye_diedai: {
             }
             player.removeMark("shuoye_cangshu", player.countMark("shuoye_cangshu"), false);
             player.logSkill(event.name);
+            lib.shuoyeHeroFx(player, 'scroll');
             await player.draw(1);
             await player.recover(1);
         },
@@ -22027,6 +21852,7 @@ shuoye_diedai: {
         },
         async content(event, trigger, player) {
             player.addTempSkill("shuoye_mingfu_used", "phaseAfter");
+            lib.shuoyeHeroFx(player, 'stone');
             await player.changeHujia(1);
             await player.recover(1);
             const source = trigger.source;
@@ -22053,6 +21879,7 @@ shuoye_diedai: {
             return player.isIn() && event.player && event.player.isIn() && event.num > 0;
         },
         async content(event, trigger, player) {
+            lib.shuoyeHeroFx(trigger.player, 'rift');
             trigger.num += 1;
             trigger._shuoye_luli = true;
         },
@@ -31928,7 +31755,7 @@ shuoye_shanxian: {
     },
 //#noname-kit-end skill:shuoye_silie_snap
 //#noname-kit-begin skill:shuoye_wanhuang
-    //【帝皇之戎·阳形态】长枪刺击（纯演出，不改规则）：阳形态使用【杀】或【决斗】时，长枪刺向目标。
+    //【帝皇之戎·阳形态】杀或决斗：按出牌者与目标的相对方向刺入金钺。
     // 写成顶层技能而非 subSkill：subSkill 只在 game.finishCards() 展开，热重载/局内新增可能没展开。
     shuoye_dihuang_spear: {
         charlotte: true,
@@ -31949,7 +31776,7 @@ shuoye_shanxian: {
                 return t && t !== player && t.isIn();
             });
             if (!targets.length) return;
-            lib.shuoyeFxShow(targets, "spear", { from: player });
+            lib.shuoyeHeroFx(targets, "sunLance", 0, player);
         },
     },
 
@@ -32003,6 +31830,7 @@ shuoye_shanxian: {
             try {
                 player.changeSkin({ characterName: "shuoye_dihuangzhirong" }, yin ? "shuoye_dihuangzhirong_yu" : "shuoye_dihuangzhirong");
             } catch (e) {}
+            lib.shuoyeHeroFx(player, yin ? 'moonWings' : 'sunWings');
             // 形态性别
             try {
                 game.broadcastAll(function (p, sex) {
@@ -32197,6 +32025,7 @@ shuoye_shanxian: {
                 async content(event, trigger, player) {
                     const num = Math.max(1, trigger.num || 1);
                     game.log(player, "发动了", "#g【列卿】", "：", trigger.source, "受到等量无来源【绝毁伤害】");
+                    lib.shuoyeHeroFx(trigger.source, 'ivoryDragon');
                     await lib.shuoyeDihuang.juehui(trigger.source, num, null);
                 },
             },
@@ -32277,7 +32106,7 @@ shuoye_shanxian: {
                     const count = Math.min(num * 2, can);
                     if (count > 0) {
                         await target.chooseToDiscard("he", count, true);
-                        lib.shuoyeFxShow(target, "dragonfire", { from: player });
+                        lib.shuoyeHeroFx(target, "plume");
                     }
                     await lib.skill.shuoye_wanhuang.afterDamage(player, target);
                 },
@@ -32540,11 +32369,12 @@ shuoye_shanxian: {
                 const picked = cards.randomGet();
                 game.log(player, "对", target, "发动了", "#g【幻羽】", "：随机弃置", picked);
                 await target.discard(picked).set("discarder", player);
-                if (player.storage.shuoye_wanhuang) lib.shuoyeFxShow(target, "dragonfire", { from: player });
+                if (player.storage.shuoye_wanhuang) lib.shuoyeHeroFx(target, "plume");
             } else {
                 // 阳间模式：去除「若无同花色牌则造成【绝毁伤害】」
                 if (lib.shuoyeIf && typeof lib.shuoyeIf.qumoshi === "function" && lib.shuoyeIf.qumoshi()) return;
                 game.log(player, "对", target, "发动了", "#g【幻羽】", "：没有同花色的牌，造成1点【绝毁伤害】");
+                lib.shuoyeHeroFx(target, 'ivoryDragon');
                 await lib.shuoyeDihuang.juehui(target, 1, player);
             }
         },
@@ -33781,6 +33611,7 @@ shuoye_shanxian: {
         },
         async content(event, trigger, player) {
             // 昂扬技：主动段暂时失效，直到【激昂】结算
+            lib.shuoyeHeroFx(player, 'thread');
             lib.shuoyeChan.setStorage(player, "shuoye_chanliuzi_shenyi_off", true);
             game.log(player, "发动了", "#g【神衣】", "，主动效果暂时失效，直至【激昂】结算");
             await player.damage({ num: 1, nosource: true });
@@ -34142,6 +33973,7 @@ shuoye_shanxian: {
         },
         content(event, trigger, player) {
             const target = trigger.target;
+            lib.shuoyeHeroFx(target, 'cut');
             target.addTempSkill("qinggang2");
             if (!target.storage.qinggang2) target.storage.qinggang2 = [];
             target.storage.qinggang2.add(trigger.card);
@@ -35451,6 +35283,7 @@ shuoye_shanxian: {
         async content(event, trigger, player) {
             const target = trigger.player;
             const suit = get.suit(trigger.card, player);
+            lib.shuoyeHeroFx(target, 'eye');
             await target.loseHp(1);
             if (_status.over || !player.isIn()) return;
             // 候选：其手牌中的同花色牌 + 你自己手牌中的同花色牌（都要求按牌自身规则可用，不计次数）
@@ -38141,6 +37974,7 @@ shuoye_shanxian: {
                 choice = picked;
             }
             if (choice === cancelChoice) return false;
+            lib.shuoyeHeroFx(player, 'wave');
             if (optional) game.log(player, "执行了", "#g【上善】");
             if (choice === drawChoice) {
                 await player.draw(2);
@@ -38159,6 +37993,7 @@ shuoye_shanxian: {
                         .forResult();
                     if (result2 && result2.bool && result2.cards && result2.cards.length) cards = result2.cards.slice(0);
                 }
+
                 await water.putWater(player, cards);
                 return true;
             }
@@ -38189,6 +38024,7 @@ shuoye_shanxian: {
             const triggername = event.triggername || (trigger && trigger.name) || "";
             // 摸牌阶段：摸牌数 +【水】数（trigger 是 phaseDraw 事件，num 就是摸牌数）
             if (triggername == "phaseDrawBegin2" || triggername == "phaseDraw") {
+                if (water.waterNum(player) > 0) lib.shuoyeHeroFx(player, 'wave');
                 trigger.num += water.waterNum(player);
                 return;
             }
@@ -38234,6 +38070,7 @@ shuoye_shanxian: {
                 const wantIn = cardsOf(result.moved[1]).filter((card) => !hand.includes(card));
                 if (wantOut.length && wantOut.length === wantIn.length) {
                     pushs = wantOut;
+                    lib.shuoyeHeroFx(player, 'wave');
                     gains = wantIn;
                 }
             }
@@ -38320,6 +38157,7 @@ shuoye_shanxian: {
             const water = lib.skill.shuoye_shi_shui;
             const card = event.cards && event.cards[0];
             if (!card) return;
+            lib.shuoyeHeroFx(player, 'shark');
             const before = water.waterNum(player);
             let used = false;
             try {
@@ -38341,6 +38179,7 @@ shuoye_shanxian: {
                 delete card._shuoyeShiKuangsha;
             }
             if (!used) return;
+
             water.refreshWater(player);
             // 使用前【水】为8张 → 结算后可执行一次【上善】
             if (before >= water.waterMax && typeof player.isIn === "function" && player.isIn()) {
