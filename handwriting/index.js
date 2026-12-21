@@ -65,6 +65,47 @@ function shapeScore(strokes,offset){
     return .5*(sum/n+other/m);
 }
 
+// Measure the two short strokes relative to the stem even for a slanted 忄.
+// A crossbar through the stem (木) or a lower branching stroke (火) rules it out.
+function hasHeartRadical(strokes){
+    for(let i=0;i<strokes.length;i+=10){
+        const dx=strokes[i+8]-strokes[i],dy=strokes[i+9]-strokes[i+1];
+        if(Math.abs(dy)<.69||Math.abs(dx)>.19||strokes[i+4]>.32)continue;
+        let left=false,right=false,conflict=false;
+        for(let j=0;j<strokes.length;j+=10){
+            if(i===j)continue;
+            let low=Infinity,high=-Infinity,top=Infinity,bottom=-Infinity;
+            for(let k=j;k<j+10;k+=2){
+                const y=strokes[k+1],offset=strokes[k]-strokes[i]-(y-strokes[i+1])*dx/dy;
+                low=Math.min(low,offset);high=Math.max(high,offset);
+                top=Math.min(top,y);bottom=Math.max(bottom,y);
+            }
+            if(low<-.065&&high>.065){conflict=true;break;}
+            if(low>.2)continue;
+            if(bottom>.76&&low<.06){conflict=true;break;}
+            if(top<.055||bottom>.76||bottom-top>.35||high-low>.23)continue;
+            if(low<-.045&&high<.035)left=true;
+            if(high>.045&&low>-.035&&(top+bottom)/2<.59)right=true;
+        }
+        if(left&&right&&!conflict)return true;
+    }
+    return false;
+}
+
+// Derive the component from the model once per shortlisted sample.
+const heartCache=new Int8Array(labels.length);
+function templateHeart(i){
+    if(!heartCache[i]){
+        const pos=offsets[i],points=[];
+        for(let j=1;j<=raw[pos]*5;j++){
+            const xy=raw[pos+j];
+            points.push((xy>>4)/15,(xy&15)/15);
+        }
+        heartCache[i]=hasHeartRadical(points)?1:-1;
+    }
+    return heartCache[i]===1;
+}
+
 export function recognize(paths){
     let l=Infinity,r=-Infinity,t=Infinity,b=-Infinity;
     for(const path of paths)for(const [x,y] of path){
@@ -74,6 +115,7 @@ export function recognize(paths){
     if(size<4||paths.length>64)return "？";
     const lines=paths.filter(p=>p.length).map(p=>simplify(p,size*.014));
     const {cells,strokes}=encode(lines);
+    const heart=hasHeartRadical(strokes);
     const shortlist=[];
     for(let i=0;i<labels.length;i++){
         const count=raw[offsets[i]];
@@ -90,7 +132,8 @@ export function recognize(paths){
     }
     let best=0,letter="？";
     for(const {i,score} of shortlist){
-        const value=.57*score+.43*shapeScore(strokes,offsets[i]);
+        const bonus=heart&&templateHeart(i) ? .05 : 0;
+        const value=.57*score+.43*shapeScore(strokes,offsets[i])+bonus;
         if(value>best){best=value;letter=labels[i];}
     }
     return best>=.52?letter:"？";

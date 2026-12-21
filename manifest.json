@@ -1,6 +1,6 @@
 {
   "version": "0.1.69",
-  "update": "新增鹭鸶剪，添加识别模型",
+  "update": "新增鹭鸶剪，优化识别模型",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -469,10 +469,10 @@
     "extension.js": "7356116ce92c6691a6bf2032599068abcddc9c96",
     "handwriting/ARPHICPL.TXT": "a41ce2c79ea337ff84ff6949a8d56e581da57f67",
     "handwriting/features.js": "ba4e4044f2c6bc3e04b2d98f999f45876856c89f",
-    "handwriting/index.js": "c8907d9e1743cdad4f6bd9f10bd7b9f45c82c611",
-    "handwriting/model.js": "2a4c1a20c55ec9476e14fd38ecb0f3a31a13e85f",
+    "handwriting/index.js": "0a1bea2dd0a8a57c6d05ab48b0e8c59a45d786c5",
+    "handwriting/model.js": "f9abbfb05eb85488d2551071c781d9c8504d8af7",
     "handwriting/README.md": "d46218b3d15dadb4be01d45ca707e3edb6fee47e",
-    "handwriting/train.mjs": "de2fb6fda6be8c206f6b13347642b2a9e1c21592",
+    "handwriting/train.mjs": "5468a62579fdf1c621aeee7e1a61c98a50f50b0a",
     "image/card/shuoye_abishu.jpg": "80342d8db5844a3619c952041cc901fbdd9401e0",
     "image/card/shuoye_feidao.png": "1a1a0ceab02641da42233ac50d06af4a6b15f38b",
     "image/card/shuoye_xiaotiqin.png": "598fcd046d2f225707d140e68f101d804a47f000",
