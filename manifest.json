@@ -1,6 +1,6 @@
 {
   "version": "0.1.70",
-  "update": "新增V，修复bug，维吉尔新增开局满装备模式",
+  "update": "李信特效优化，修复bug，新增V",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -444,7 +444,7 @@
     "character/lusijianVfx.js": "dab5e79e17d79b19bdbf3bfa768833a364a3572b",
     "character/lusijianWriting.js": "8d97444528e82d7254d31536b7e3ddfdebc4d402",
     "character/pinyin.js": "492e659fa0ad84f62452bd73932ac285f76b04b6",
-    "character/skill.js": "4b71925175ce74e9cb7e73d35d48a17d2a6330b7",
+    "character/skill.js": "5edc0f4f6986ca458c5de531aca0763225e8cb16",
     "character/skill.js.bak-nilu-anim": "0ca573b31e2359403c692043b2a9d7cf996476cb",
     "character/skill.js.bak-nilu-anim2": "67cabbd602699bc5dd1f19dc9f2c4e5f9313343d",
     "character/skillPatch.js": "f6b50867d3c162a8f824ef1f4b2fbed067574be2",
@@ -672,7 +672,7 @@
     "main/config.js": "b37fe9febdb6b33b22ad789d8f8d8ac8c4a0bd17",
     "main/content.js": "fbc35deadc661def9de64db165c8d3e8691723cf",
     "main/izayoi_fx.js": "88e04a669988cc6dcd985047002fa66ee7ba4f81",
-    "main/lixinfx.js": "14329bc8039f3b35560dbe1a8307ed7ac387b183",
+    "main/lixinfx.js": "77b2609bc521f9aee0daa57d319f22454b0efae4",
     "main/package.js": "507519d13fd04ac018ca427d7b9f6fea7f14126f",
     "main/precontent.js": "f93dc4f19278b6c3573021c000a1ac263c949b5b",
     "main/taotai.js": "b025588b7d2a66b5dcacef594493a43e60c966ed",

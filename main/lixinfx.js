@@ -46,25 +46,12 @@ const COLORS = {
 	gray: { rgb: "186,196,206", hi: "#f2f6fa", h: 11 },
 };
 
-// 静态水墨底图只编码一次。外圈用断笔和墨点，内圈的阴阳鱼在小尺寸下保持清晰。
+// 静态水墨底图只编码一次。只保留阴阳鱼和细边。
 const taijiInk = encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
 <defs>
-  <filter id="wash" x="-30%" y="-30%" width="160%" height="160%">
-    <feTurbulence type="fractalNoise" baseFrequency=".074" numOctaves="3" seed="7" result="n"/>
-    <feDisplacementMap in="SourceGraphic" in2="n" scale="16" xChannelSelector="R" yChannelSelector="G"/>
-  </filter>
   <linearGradient id="paper" x2=".75" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#deddd9"/></linearGradient>
   <linearGradient id="ink" x2=".4" y2="1"><stop stop-color="#090909"/><stop offset=".55" stop-color="#2b2929"/><stop offset="1" stop-color="#080809"/></linearGradient>
 </defs>
-<g fill="none" stroke-linecap="round">
-  <g filter="url(#wash)">
-    <circle cx="60" cy="60" r="46" stroke="#ebebeb" opacity=".66" stroke-width="14" stroke-dasharray="39 12 78 18"/>
-    <circle cx="60" cy="60" r="47" stroke="#101012" opacity=".85" stroke-width="11" stroke-dasharray="21 10 63 14 4 12"/>
-  </g>
-  <path d="M11 71 Q3 16 60 10 M24 95 Q61 128 99 90 M106 42 Q98 18 77 15" stroke="#141414" stroke-width="2"/>
-  <path d="M7 54 Q10 21 44 10 M82 105 Q111 91 110 55" stroke="#efefef" stroke-width="1.3"/>
-</g>
-<g fill="#141414"><circle cx="15" cy="88" r="3"/><circle cx="22" cy="96" r="1.5"/><circle cx="102" cy="25" r="2"/><circle cx="61" cy="5" r="2"/></g>
 <g transform="rotate(-7 60 60)">
   <circle cx="60" cy="60" r="40" fill="url(#paper)" stroke="#191919" stroke-width="2"/>
   <path d="M60 20a40 40 0 0 0 0 80a20 20 0 0 1 0-40a20 20 0 0 0 0-40Z" fill="url(#ink)"/>
@@ -72,6 +59,25 @@ const taijiInk = encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" vie
   <circle cx="60" cy="40" r="4.9" fill="white"/><circle cx="60" cy="80" r="4.9" fill="#111"/>
   <circle cx="60" cy="60" r="39" fill="none" stroke="#999" stroke-width=".7"/>
 </g></svg>`);
+// 两侧的光线与魔焰绘制在卦爻后面，不参与计数。
+const sunRays = encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="-200 -200 400 400">
+<defs><radialGradient id="sun"><stop stop-color="#fff9bd"/><stop offset=".54" stop-color="#ffb300" stop-opacity=".74"/><stop offset="1" stop-color="#ff8c00" stop-opacity="0"/></radialGradient></defs>
+<ellipse cx="-71" cy="8" rx="81" ry="103" fill="url(#sun)"/>
+${Array.from({length:29},(_,i)=>{
+ const r = i%4===0 ? 153 : 103+(i*23)%35;
+ const w = i%4===0 ? 3 : 1.25;
+ return `<path transform="rotate(${-62+i*4.8})" fill="${i%2?'#ffcf55':'#fff5ae'}" d="M-72 -${w} L-${r} 0 -72 ${w}Z"/>`;
+}).join("")}
+<path fill="#fffde3" d="M-154 0L-110 -2 -107 -15 -104 -2 -80 0 -104 2 -107 15 -110 2Z M-97 -83L-78 -74 -73 -88 -73 -71 -57 -63 -75 -67 -82 -53 -79 -70Z"/>
+</svg>`);
+const demonFire = encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="-200 -200 400 400">
+<defs><radialGradient id="blood"><stop stop-color="#200018"/><stop offset=".54" stop-color="#8e001f" stop-opacity=".9"/><stop offset="1" stop-color="#e00031" stop-opacity="0"/></radialGradient></defs>
+<ellipse cx="76" cy="0" rx="70" ry="110" fill="url(#blood)" opacity=".8"/>
+<g fill="#230617" stroke="#870023" stroke-width="1.6">
+<path d="M51 -48Q104 -57 77 -113Q122 -66 64 -39 M87 -20C132 -49 93 -67 116 -100C103 -67 154 -47 87 -20 M95 15Q126 -3 132 -48Q149 -10 95 15 M84 45Q130 40 144 -2Q143 49 84 45 M62 69Q98 51 123 51Q92 62 88 87Q86 67 62 69"/>
+</g>
+<path fill="#f10b36" d="M67 -53Q99 -68 83 -96Q107 -65 67 -53 M96 -28Q127 -45 112 -70Q138 -42 96 -28 M99 7Q127 -4 132 -34Q132 -1 99 7 M92 42Q132 34 140 16Q129 39 92 42 M73 67Q90 56 105 57Q87 62 73 67"/>
+<path fill="#ff5160" d="M123 -66Q117 -77 126 -86Z M137 -43L143 -58 142 -47Z M129 48L138 41 135 47Z M99 75L105 65 104 73Z"/></svg>`);
 const CSS = `
 .shj-taiji-link{cursor:pointer;font-weight:700;background:linear-gradient(90deg,#111 0%,#fff 16%,#000 32%,#f2f2f2 48%,#000 64%,#fff 80%,#111 100%);background-size:300% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;text-shadow:none !important;animation:shjTaijiFlow 5s linear infinite;}
 @keyframes shjTaijiFlow{0%{background-position:0 0}100%{background-position:300% 0}}
@@ -129,34 +135,25 @@ filter:blur(7px);animation:shjAuraDrift 9s ease-in-out infinite alternate;}
 @keyframes shjAuraDrift{0%{transform:translate3d(-4%,2%,0) scale(1)}50%{transform:translate3d(3%,-3%,0) scale(1.08)}100%{transform:translate3d(-2%,3%,0) scale(1.03)}}
 
 /* ===== 太极（阴/阳）进度条：挂在 player 上（不靠头像内部，原版 UI 不裁剪） ===== */
-/* 条身由武将牌的上下边界约束，头像的缩放、旋转和计数刷新都不参与测量。 */
-.player > .shj-taiji{position:absolute;inset:0 auto 0 -24px;width:16px;height:auto;min-height:0;max-height:100%;margin:0;padding:0;box-sizing:border-box;pointer-events:none;z-index:6;overflow:visible;transition:none;isolation:isolate;}
-.shj-taiji-bars{position:absolute;inset:0 0 19px;display:flex;gap:2px;align-items:flex-end;}
-.shj-taiji-col{position:relative;flex:1 1 0;min-width:0;height:100%;box-sizing:border-box;border-radius:5px;overflow:hidden;
-background:linear-gradient(90deg,#100f12,#29272a,#0b0a0a);border:1px solid #d5c9a9a6;box-shadow:0 1px 4px #000b;}
-.shj-taiji-fill{position:absolute;left:0;right:0;bottom:0;height:0;max-height:100%;transition:height .38s ease-out;}
-.shj-taiji-yang .shj-taiji-fill{background:linear-gradient(#fffbd8,#ffcf41 40%,#c47b0c);}
-.shj-taiji-yin .shj-taiji-fill{background:linear-gradient(#ffb6a4,#f5392e 40%,#8c0c09);}
-.shj-taiji-col::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,#1a0e0ea8 1px,transparent 1px) 0 bottom/100% calc(100% / 7);}
-/* 两股雾分居左右，底雾常驻，能量越高雾色越浓。 */
-.shj-taiji-mist{position:absolute;top:-5px;bottom:-4px;width:25px;opacity:.48;transition:opacity .4s;filter:blur(3px);
-background:radial-gradient(ellipse at center,currentColor,transparent 71%);}
-.shj-taiji-mist-yang{left:-15px;color:#ffbd22;}
-.shj-taiji-mist-yin{right:-15px;color:#ff2517;}
-.shj-taiji-mist::before,.shj-taiji-mist::after{content:"";position:absolute;inset:0;
-background:radial-gradient(ellipse 44% 23% at 40% 21%,currentColor,transparent),
-radial-gradient(ellipse 38% 24% at 70% 58%,currentColor,transparent),
-radial-gradient(ellipse 45% 19% at 36% 83%,currentColor,transparent);
-animation:shjInkMist 3.8s ease-in-out infinite alternate;}
-.shj-taiji-mist::after{animation-delay:-2.3s;animation-duration:5.1s;}
-.shj-taiji-mist-yin::before{animation-delay:-1.6s;}
-@keyframes shjInkMist{from{transform:translate(-3px,5px) scaleX(.85);opacity:.55}to{transform:translate(3px,-6px) scaleX(1.22);opacity:1}}
-.shj-taiji-base{position:absolute;left:50%;bottom:-4px;width:44px;height:44px;margin-left:-22px;pointer-events:none;
-background:center/contain no-repeat url("data:image/svg+xml,${taijiInk}");animation:shjTaijiSpin 32s linear infinite;}
+.player > .shj-taiji{position:absolute;left:50%;bottom:0;transform:translate(-50%,20%);width:clamp(56px,50%,76px);aspect-ratio:1;height:auto;pointer-events:none;z-index:6;overflow:visible;transition:none;}
+.shj-taiji > svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;}
+.shj-taiji path{fill:#242738;stroke:#827d79;stroke-width:1;transition:fill .28s,stroke .28s;}
+.shj-taiji .lit{fill:currentColor;stroke:var(--light);stroke-width:1.4;filter:drop-shadow(0 0 4px currentColor);}
+.shj-taiji::before,.shj-taiji::after{content:"";position:absolute;inset:-38%;pointer-events:none;transition:opacity .35s;
+background:center/contain no-repeat url("data:image/svg+xml,${sunRays}");opacity:var(--sun-mist,0);
+animation:shjSunMist 4.2s ease-in-out infinite alternate;}
+.shj-taiji::after{background-image:url("data:image/svg+xml,${demonFire}");opacity:var(--blood-mist,0);
+animation:shjBloodMist 2.4s ease-in-out infinite alternate;}
+.shj-taiji > svg,.shj-taiji-base{z-index:1}
+@keyframes shjSunMist{from{transform:rotate(-4deg)}to{transform:rotate(7deg)}}
+@keyframes shjBloodMist{from{transform:translateY(1.5%) skewX(1deg)}to{transform:translateY(-2%) skewX(-3deg)}}
+.shj-taiji-static::before,.shj-taiji-static::after,.shj-taiji:not(.shj-has-sun)::before,.shj-taiji:not(.shj-has-blood)::after{content:none;animation:none}
+@media(prefers-reduced-motion:reduce){.shj-taiji::before,.shj-taiji::after{animation:none;transition:none}}
+.shj-taiji-base{position:absolute;inset:21%;background:center/contain no-repeat url("data:image/svg+xml,${taijiInk}");animation:shjTaijiSpin 18s linear infinite;}
 @keyframes shjTaijiSpin{to{transform:rotate(360deg)}}
-.shj-taiji-static .shj-taiji-base,.shj-taiji-static .shj-taiji-mist::before,.shj-taiji-static .shj-taiji-mist::after{animation:none}
-.shj-taiji-static .shj-taiji-fill,.shj-taiji-static .shj-taiji-mist{transition:none}
-@media(prefers-reduced-motion:reduce){.shj-taiji-base,.shj-taiji-mist::before,.shj-taiji-mist::after{animation:none}.shj-taiji-fill,.shj-taiji-mist{transition:none}}
+.shj-taiji-static .shj-taiji-base{animation:none}
+.shj-taiji-static path{transition:none;filter:none}
+@media(prefers-reduced-motion:reduce){.shj-taiji-base{animation:none}.shj-taiji path{transition:none}}
 .shj-shunfa-btn{position:fixed;width:90px;height:40px;line-height:40px;text-align:center;border-radius:5px;
 font-size:14px;font-weight:bold;color:#fff;cursor:move;user-select:none;-webkit-user-select:none;touch-action:none;
 background-color:rgba(0,0,0,.85);background-image:url(extension/错乱时空/瞬发技按钮.png);background-size:120%;background-position:center;background-repeat:no-repeat;
@@ -818,51 +815,60 @@ function clearAura(pid) {
 }
 
 // ---------------------------------------------------------------- 太极（阴/阳）进度条
-function taiji(pid, yin, yang, max, mode) {
-	try {
-		const player = findPlayerByPid(pid);
-		if (!player) {
-			return;
+// 每侧四卦，共十二爻。按座位和卦位打乱卦内的亮爻次序，不消耗对局随机数。
+function taijiGlyphs(pid) {
+	const symbols = ["000", "110", "111", "010", "001", "100", "011", "101"];
+	let seed = 17;
+	for (const ch of String(pid)) seed = (Math.imul(seed, 31) + ch.charCodeAt(0)) >>> 0;
+	return symbols.map((symbol, i) => {
+		const order = [0, 1, 2];
+		for (let j = 2; j > 0; j--) {
+			seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+			const k = Math.floor(seed / 4294967296 * (j + 1));
+			[order[j], order[k]] = [order[k], order[j]];
 		}
-		let host = player.querySelector ? player.querySelector(".shj-taiji") : null;
-		if (host && !host.hasAttribute('data-ink')) { host.remove(); host = null; }
-		if (mode === "hide") {
-			if (host) {
-				host.remove();
-			}
-			return;
-		}
-		if (!host) {
-			host = document.createElement("div");
-			host.className = "shj-taiji";
-			host.dataset.ink = '1';
-			host.innerHTML =
-				'<div class="shj-taiji-bars">' +
-				'<div class="shj-taiji-mist shj-taiji-mist-yang"></div>' +
-				'<div class="shj-taiji-mist shj-taiji-mist-yin"></div>' +
-				'<div class="shj-taiji-col shj-taiji-yang"><div class="shj-taiji-fill"></div></div>' +
-				'<div class="shj-taiji-col shj-taiji-yin"><div class="shj-taiji-fill"></div></div>' +
-				'</div>' +
-				'<div class="shj-taiji-base"></div>';
-			player.appendChild(host);
-		}
+		const color = i < 4 ? "color:#ffc021;--light:#fff1a0" : "color:#ce001b;--light:#ff4351";
+		const rows = [...symbol].map((bit, j) => {
+			const y = -60 - 18*j, w = 17 + 6*j;
+			const d = bit === "1" ? `M-${w} ${y}h${2*w}v11h-${2*w}Z` :
+				`M-${w} ${y}H-5v11H-${w}Z M5 ${y}H${w}v11H5Z`;
+			return `<path data-step="${i%4*3+order[j]}" d="${d}"/>`;
+		}).join("");
+		return `<g transform="rotate(${180+45*i})" style="${color}">${rows}</g>`;
+	}).join("");
+}
 
-		host.classList.toggle('shj-taiji-static', animationOff());
-		const m = Math.max(1, Number(max) || TAIJI_MAX);
-		const yg = Math.max(0, Math.min(100, ((Number(yang) || 0) / m) * 100));
-		const yv = Math.max(0, Math.min(100, ((Number(yin) || 0) / m) * 100));
-		const set = (sel, val) => {
-			const el = host.querySelector(sel);
-			if (el) {
-				if (el.classList.contains("shj-taiji-mist")) el.style.opacity = String(.48 + .005 * val);
-				else el.style.height = val + "%";
-			}
-		};
-		set(".shj-taiji-yang .shj-taiji-fill", yg);
-		set(".shj-taiji-yin .shj-taiji-fill", yv);
-		set(".shj-taiji-mist-yang", yg);
-		set(".shj-taiji-mist-yin", yv);
-	} catch (e) {}
+function taiji(pid, yin, yang, max, mode, localSeat) {
+	const player = localSeat || findPlayerByPid(pid);
+	if (!player) return;
+	let host = player.querySelector(".shj-taiji");
+	if (mode === "hide" || (host && host.dataset.bagua !== String(pid))) {
+		host?.remove();
+		if (mode === "hide") return;
+		host = null;
+	}
+	if (!host) {
+		host = document.createElement("div");
+		host.className = "shj-taiji";
+		host.dataset.bagua = String(pid);
+		host.innerHTML = `<svg viewBox="-106 -106 212 212">${taijiGlyphs(pid)}</svg><div class="shj-taiji-base"></div>`;
+		player.appendChild(host);
+	}
+	host.classList.toggle("shj-taiji-static", animationOff());
+	const m = Math.max(1, Number(max) || TAIJI_MAX);
+	const levels = [yang, yin].map(n => Math.max(0, Math.min(m, Number(n) || 0)));
+	const state = [pid, m, ...levels].join("/");
+	if (host.dataset.levels === state) return;
+	host.classList.toggle("shj-has-sun", levels[0] > 0);
+	host.classList.toggle("shj-has-blood", levels[1] > 0);
+	host.style.setProperty("--sun-mist", levels[0] ? .42 + .53 * levels[0] / m : 0);
+	host.style.setProperty("--blood-mist", levels[1] ? .48 + .52 * levels[1] / m : 0);
+	host.setAttribute("aria-label", `光 ${levels[0]}/${m}，暗 ${levels[1]}/${m}`);
+	host.querySelectorAll("g").forEach((group, i) => {
+		const lit = Math.floor(levels[i < 4 ? 0 : 1] * 12 / m);
+		for (const row of group.children) row.classList.toggle("lit", Number(row.dataset.step) < lit);
+	});
+	host.dataset.levels = state;
 }
 
 // ---------------------------------------------------------------- 太极技 关键词弹窗
@@ -911,7 +917,7 @@ function taijiIntro() {
 		} catch (e) {}
 		const body = ui.create.div(".shj-tip-body", box);
 		body.innerHTML =
-			"此技能拥有持恒技效果，于武将牌侧添加【阴/阳】进度条，该角色回合结束后，阴阳进度条同时等量消耗至仅有其中之一。" +
+			"此技能拥有持恒技效果，于武将牌下缘显示八卦，左侧为阳，右侧为阴，该角色回合结束后，阴阳进度条同时等量消耗至仅有其中之一。" +
 			"回合结束时任一计数满后触发极效果，然后触发对应阴/阳/调合效果。";
 		try {
 			body.style.cssText =
@@ -1874,9 +1880,9 @@ export function installLixinFx() {
 				} catch (e) {}
 			};
 			try {
-				game.broadcast(run, pid, yin, yang, TAIJI_MAX, mode || "show");
+				if (!game.online && pid != null) game.broadcast(run, pid, yin, yang, TAIJI_MAX, mode || "show");
 			} catch (e) {}
-			run(pid, yin, yang, TAIJI_MAX, mode || "show");
+			taiji(pid, yin, yang, TAIJI_MAX, mode || "show", player);
 		} catch (e) {}
 	};
 

@@ -22935,6 +22935,7 @@ shuoye_diedai: {
     //【李信】一念（太极技）
 //#noname-kit-begin skill:shuoye_lx_yinian
     shuoye_lx_yinian: {
+        persevereSkill: true,
         audio: "ext:朔夜/audio/skill:1",
         group: ["shuoye_lx_yinian_yang", "shuoye_lx_yinian_yin", "shuoye_lx_yinian_end"],
         locked: true,
@@ -22959,6 +22960,7 @@ shuoye_diedai: {
     //【李信】一念·阳计数（每摸1张+1）
 //#noname-kit-begin skill:shuoye_lx_yinian_yang
     shuoye_lx_yinian_yang: {
+        persevereSkill: true,
         charlotte: true,
         nopop: true,
         popup: false,
@@ -22974,6 +22976,7 @@ shuoye_diedai: {
     //【李信】一念·阴计数（每1点造成/受到伤害+1）
 //#noname-kit-begin skill:shuoye_lx_yinian_yin
     shuoye_lx_yinian_yin: {
+        persevereSkill: true,
         charlotte: true,
         nopop: true,
         popup: false,
@@ -22994,6 +22997,7 @@ shuoye_diedai: {
     //【李信】一念·回合结束结算（满则极 → 阳/阴/调和；然后两侧相消）
 //#noname-kit-begin skill:shuoye_lx_yinian_end
     shuoye_lx_yinian_end: {
+        persevereSkill: true,
         charlotte: true,
         nopop: true,
         popup: false,
