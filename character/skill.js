@@ -5508,30 +5508,16 @@ if (!lib.shuoyeSpChan) {
             if (armor && armor.name) return [armor];
             return [];
         },
-        // 已累计获得的装备数（存在【抽丝】自己的 storage 上，标记的 intro 直接读它）
-        getCount(player) {
-            if (!player || !player.storage) return 0;
-            return Number(player.storage.shuoye_sp_chanliuzi_chousi) || 0;
+        // 同名装备只记一次，失去后仍保留记录。
+        equipNames(player) {
+            const names = player.storage.shuoye_sp_chanliuzi_chousi;
+            return Array.isArray(names) ? names : [];
         },
-        // 计数：storage 走广播（客机的 filter 也读得到），标记由 markSkill 自己广播
-        setCount(player, num) {
-            if (!player) return;
-            game.broadcastAll(
-                function (p, value) {
-                    if (!p) return;
-                    if (!p.storage) p.storage = {};
-                    p.storage.shuoye_sp_chanliuzi_chousi = value;
-                },
-                player,
-                num
-            );
-            // 标记只在主机刷新（markSkill 自带广播）；客机跟着广播走，不用本地旧值覆盖
-            if (!game.online) {
-                try {
-                    if (num > 0) player.markSkill("shuoye_sp_chanliuzi_chousi");
-                    else player.unmarkSkill("shuoye_sp_chanliuzi_chousi");
-                } catch (e) {}
-            }
+        setEquipNames(player, names) {
+            game.broadcastAll(function (p, list) {
+                p.storage.shuoye_sp_chanliuzi_chousi = list;
+            }, player, names);
+            player.markSkill("shuoye_sp_chanliuzi_chousi");
         },
         // 变身只做一次：标记同样以广播写，避免两端读到不一样的值
         setDone(player) {
@@ -34454,18 +34440,20 @@ shuoye_shanxian: {
 //#noname-kit-end skill:shuoye_sp_chanliuzi_shuangjian
 //#noname-kit-begin skill:shuoye_sp_chanliuzi_chousi
     //【SP缠流子】抽丝：装备复制【青釭剑】时任意伤害牌都无视防具；
-    // 造成伤害后摸一张牌并选择复制其一张装备；累计获得5张装备→切换武将牌为【缠流子】。
+    // 造成伤害后摸一张牌并选择复制其一张装备；累计获得5张不同装备→切换武将牌为【缠流子】。
     shuoye_sp_chanliuzi_chousi: {
         group: ["shuoye_sp_chanliuzi_chousi_po", "shuoye_sp_chanliuzi_chousi_hit", "shuoye_sp_chanliuzi_chousi_count"],
         mark: true,
         marktext: "装",
         intro: {
             content(storage) {
-                const num = Number(storage) || 0;
-                return "已累计获得装备：" + num + "/" + lib.shuoyeSpChan.need + "<br>达到" + lib.shuoyeSpChan.need + "张后切换武将牌为【缠流子】。";
+                const names = Array.isArray(storage) ? storage : [];
+                return "已累计获得不同装备：" + names.length + "/" + lib.shuoyeSpChan.need +
+                    "<br>" + names.map(name => get.translation(name)).join("、") +
+                    "<br>达到" + lib.shuoyeSpChan.need + "张后切换武将牌为【缠流子】。";
             },
             markcount(storage) {
-                return Number(storage) || 0;
+                return Array.isArray(storage) ? storage.length : 0;
             },
         },
         // 【青釭剑】的无视防具靠 unequip / unequip2 两个技能标签实现，这里给所有伤害牌开绿灯
@@ -34567,7 +34555,7 @@ shuoye_shanxian: {
     },
 //#noname-kit-end skill:shuoye_sp_chanliuzi_chousi_hit
 //#noname-kit-begin skill:shuoye_sp_chanliuzi_chousi_count
-    //【SP缠流子】抽丝：累计获得5张装备后切换武将牌为【缠流子】（不受禁将限制，只做一次）
+    //【SP缠流子】抽丝：累计获得5张不同装备后切换武将牌为【缠流子】（不受禁将限制，只做一次）
     shuoye_sp_chanliuzi_chousi_count: {
         charlotte: true,
         forced: true,
@@ -34578,22 +34566,23 @@ shuoye_shanxian: {
             if (!event.cards || !event.cards.length) return false;
             if (lib.shuoyeSpChan.isDone(player)) return false;
             return event.cards.some(function (card) {
-                if (lib.shuoyeSpChan.isStartCard(card)) return false;
-                return lib.shuoyeSpChan.isEquip(card);
+                return !lib.shuoyeSpChan.isStartCard(card) && lib.shuoyeSpChan.isEquip(card) &&
+                    card.name && !lib.shuoyeSpChan.equipNames(player).includes(card.name);
             });
         },
         async content(event, trigger, player) {
             if (lib.shuoyeSpChan.isDone(player)) return;
-            let num = 0;
+            const previous = lib.shuoyeSpChan.equipNames(player);
+            const names = previous.slice();
             for (const card of trigger.cards) {
-                // 开局【双剪】自带的那张【青釭剑】不计入
-                if (lib.shuoyeSpChan.isStartCard(card)) continue;
-                if (lib.shuoyeSpChan.isEquip(card)) num++;
+                if (lib.shuoyeSpChan.isStartCard(card) || !lib.shuoyeSpChan.isEquip(card)) continue;
+                if (card.name && !names.includes(card.name)) names.push(card.name);
+                if (names.length >= lib.shuoyeSpChan.need) break;
             }
-            if (num <= 0) return;
-            const total = lib.shuoyeSpChan.getCount(player) + num;
-            lib.shuoyeSpChan.setCount(player, total);
-            game.log(player, "【抽丝】累计获得装备", "#y" + total + "/" + lib.shuoyeSpChan.need);
+            const total = names.length;
+            if (total === previous.length) return;
+            lib.shuoyeSpChan.setEquipNames(player, names);
+            game.log(player, "【抽丝】累计获得不同装备", "#y" + total + "/" + lib.shuoyeSpChan.need);
             if (total < lib.shuoyeSpChan.need) return;
             if (lib.shuoyeSpChan.isDone(player)) return;
             if (typeof _status != "undefined" && _status.over) return;
@@ -34601,7 +34590,7 @@ shuoye_shanxian: {
             // 目标武将不存在时不变身，也不置「已变身」标记，避免白白吃掉机会
             if (!lib.character || !lib.character.shuoye_chanliuzi) return;
             lib.shuoyeSpChan.setDone(player);
-            game.log(player, "累计获得" + lib.shuoyeSpChan.need + "张装备，武将牌切换为", "#g【缠流子】");
+            game.log(player, "累计获得" + lib.shuoyeSpChan.need + "张不同装备，武将牌切换为", "#g【缠流子】");
             await lib.shuoyeSpChan.changeToChanliuzi(player);
         },
     },

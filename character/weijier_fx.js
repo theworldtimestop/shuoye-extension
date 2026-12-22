@@ -1478,3 +1478,30 @@ if (lib.shuoyeWj && typeof lib.shuoyeWj == "object") {
         }
     };
 }
+
+// 头像上短暂交错的刀光，使用原武将节点，不改皮肤或点击区域。
+lib.shuoyeWj.burst = function (player, color) {
+    lib.shuoyeWj.syncState((p, tone) => {
+        if (!p?.appendChild || !p.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        const blue = tone === "blue";
+        const glow = blue ? "#32baff" : "#ac5aff";
+        const layer = document.createElement("div");
+        layer.style.cssText = "position:absolute;inset:0;pointer-events:none;z-index:99;overflow:visible;border-radius:12px;box-shadow:inset 0 0 26px " + glow;
+        p.appendChild(layer);
+        setTimeout(() => layer.remove(), 950);
+        layer.animate([{opacity:0},{opacity:1,offset:0.24},{opacity:0}], {duration:900,fill:"both"});
+        const angles = blue ? [-32, 23, -12, 54, -47] : [62, 70, 78];
+        angles.forEach((angle, i) => {
+            const ray = document.createElement("div");
+            ray.style.cssText = "position:absolute;left:-23%;width:146%;height:2px;top:" + (35+i*9) +
+                "%;background:linear-gradient(90deg,transparent,white 35%,white 65%,transparent);filter:drop-shadow(0 0 4px " + glow + ")";
+            layer.appendChild(ray);
+            const rotate = "rotate(" + angle + "deg) ";
+            ray.animate([
+                {transform:rotate+"translateX(-42%) scaleX(0)",opacity:0},
+                {transform:rotate+"scaleX(1)",opacity:1,offset:0.32},
+                {transform:rotate+"translateX(28%) scaleY(0)",opacity:0},
+            ], {duration:510,delay:i*66,fill:"both"});
+        });
+    }, player, color);
+};

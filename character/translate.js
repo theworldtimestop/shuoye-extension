@@ -1695,7 +1695,7 @@ shuoye_kuanggu: "狂骨",
 //#noname-kit-end translate:shuoye_sp_chanliuzi_shuangjian
 //#noname-kit-begin translate:shuoye_sp_chanliuzi_chousi
     shuoye_sp_chanliuzi_chousi: "抽丝",
-    shuoye_sp_chanliuzi_chousi_info: "你的伤害牌均可触发【青釭剑】。你造成伤害后，若其有装备，你摸一张牌并选择复制其一张装备。你累计获得过5张装备后切换武将牌为【缠流子】",
+    shuoye_sp_chanliuzi_chousi_info: "你的伤害牌均可触发【青釭剑】。你造成伤害后，若其有装备，你摸一张牌并选择复制其一张装备。你累计获得五张不同装备后切换武将牌为【缠流子】",
 //#noname-kit-end translate:shuoye_sp_chanliuzi_chousi
 //#noname-kit-begin translate:shuoye_sp_chanliuzi_qixue
     shuoye_sp_chanliuzi_qixue: "气血",

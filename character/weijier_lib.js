@@ -241,12 +241,11 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             if (target.hasSkill("shuoye_wj_ym_xuwu_mark")) target.removeSkill("shuoye_wj_ym_xuwu_mark");
         },
         // ---- SP沧岚式选项框（本机人类玩家时取消放在控制栏；客机/AI 把取消写进选项）----
-        async choiceBox(player, skill, controls, aiFn) {
+        async choiceBox(player, skill, controls, choiceIndex) {
             const external = player.isMine() && !ui.confirm;
             const list = controls.slice(0);
             if (!external) list.push("取消发动");
-            const next = player.chooseControl(list).set("prompt", get.prompt2(skill)).set("dialogcontrol", true);
-            if (typeof aiFn == "function") next.set("ai", aiFn);
+            const next = player.chooseControl(list, choiceIndex).set("prompt", get.prompt2(skill)).set("dialogcontrol", true);
             let bar = null;
             if (external) {
                 ui.create.confirm("c");
@@ -259,8 +258,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             } finally {
                 if (bar && bar.parentNode) bar.close();
             }
-            if (!choice || choice === "取消发动") return null;
-            return choice;
+            return controls.includes(choice) ? choice : null;
         },
         // ---- 真魔人形态：进入 / 退出判定 ----
         zhenCheck(player) {
@@ -276,11 +274,10 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 try {
                     player.markSkill("shuoye_wj_zhenmoren");
                 } catch (e) {}
+                lib.shuoyeWj.burst(player, "blue");
                 game.log(player, "进入了", "#g真魔人形态");
                 try {
-                    game.broadcastAll((p) => {
-                        p.changeSkin({ characterSkinName: lib.shuoyeWj.char }, "shuoye_weijier_zhenmoren");
-                    }, player);
+                    // 本机引擎的 changeSkin 已向所有客机广播。
                     player.changeSkin({ characterSkinName: lib.shuoyeWj.char }, "shuoye_weijier_zhenmoren");
                 } catch (e) {}
                 return;
@@ -292,9 +289,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 player.storage.shuoye_wj_zhenmode = false;
                 game.log(player, "退出了", "#g真魔人形态");
                 try {
-                    game.broadcastAll((p) => {
-                        p.changeSkin({ characterSkinName: "shuoye_weijier_zhenmoren" }, lib.shuoyeWj.char);
-                    }, player);
+                    // 本机引擎的 changeSkin 已向所有客机广播。
                     player.changeSkin({ characterSkinName: "shuoye_weijier_zhenmoren" }, lib.shuoyeWj.char);
                 } catch (e) {}
             }

@@ -5,6 +5,7 @@ import "./weijier_lib.js";
 import "./weijier_fx.js";
 // 【评分角标】DMC 风格 D/C/B/A/S/SS/SSS：仅对局里有维吉尔时启用（依赖 lib.shuoyeWj.dispatch）
 import "./weijier_rank.js";
+import vSkills from './weijier_v.js';
 import bodySkills from "./weijier_skill.js";
 import equipSkills from "./weijier_equip.js";
 
@@ -85,6 +86,15 @@ function wjName(name, id) {
 }
 
 const characters = {
+    shuoye_v: {
+        sex: "male",
+        group: "devil",
+        hp: 3,
+        maxHp: 3,
+        skills: ["shuoye_v_griffon", "shuoye_v_heibao", "shuoye_v_emeng", "shuoye_v_heart"],
+        img: "extension/朔夜/image/shuoye_wj_v.png",
+        trashBin: [],
+    },
     //#noname-kit-begin character:shuoye_weijier
     shuoye_weijier: {
         sex: "male",
@@ -421,7 +431,22 @@ for (const id of ["shuoye_wj_yanmodao", "shuoye_wj_beiaowufu", "shuoye_wj_meiyin
     if (lines.length) translates[id + "_info"] = lines.join("<br>");
 }
 
+Object.assign(translates, {
+    shuoye_v: "“V”",
+    shuoye_v_griffon: translates.shuoye_wjv_griffon,
+    shuoye_v_griffon_info: "你的回合开始时可令一名角色进行【浮雷】判定。",
+    shuoye_v_heibao: translates.shuoye_wjv_heibao,
+    shuoye_v_heibao_info: "你失去非【影】牌后获得等量【影】。每回合限一次，你可将两张【影】当做任意非因此法使用过的牌使用或打出。",
+    shuoye_v_heibao_use: "暗影黑豹",
+    shuoye_v_emeng: translates.shuoye_wjv_emeng,
+    shuoye_v_emeng_info: "你的防御距离+1，你对攻击距离内没有你的角色造成伤害+1。",
+    shuoye_v_heart: translates.shuoye_wjv_morenxin,
+    shuoye_v_heart_return: "魔人之心",
+    shuoye_v_heart_info: "一名角色于其回合内首次造成伤害时，来源视为你。你击杀角色后，首次脱离濒死时，改变武将牌为“维吉尔”",
+});
+
 const intros = {
+    shuoye_v: "维吉尔的善之半身。",
     shuoye_weijier:
         "维吉尔（Vergil）是《鬼泣》系列的核心角色之一，他是传奇魔剑士斯巴达与人类女性EVA的长子，也是主角但丁的双胞胎哥哥、尼禄的生父。他拥有恶魔与人类的混血力量，性格沉默寡言、冷酷无情，一生都在盲目追求极致的力量，并以魔剑士的身份自居",
     shuoye_wj_moying: "维吉尔以【魔影】之力幻化出的分身，替他挥出那些他懒得亲自挥的刀。",
@@ -429,12 +454,13 @@ const intros = {
 };
 
 const titles = {
+    shuoye_v: "维吉尔的善之半身",
     shuoye_weijier: "斯巴达的血脉",
     shuoye_wj_moying: "分身",
     shuoye_wj_v: "善之半身",
 };
 
-const skills = Object.assign({}, bodySkills, equipSkills);
+const skills = Object.assign({}, bodySkills, equipSkills, vSkills);
 
 // 隐藏召唤物：不进选将池 / 点将 / 图鉴
 try {

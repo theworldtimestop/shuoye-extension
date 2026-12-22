@@ -301,7 +301,7 @@ const skills = {
         trigger: { global: "useCard1" },
         filter(event, player) {
             if (player.storage.shuoye_wj_zhenmode !== true) return false;
-            if (!event.card) return false;
+            if (!event.card || event.all_excluded) return false;
             const name = get.name(event.card, event.player);
             return player.getExpansions("shuoye_wj_zhenmoren").some((card) => get.name(card) === name);
         },
@@ -311,31 +311,24 @@ const skills = {
                 player,
                 "shuoye_wj_zhenmoren",
                 ["①令其无效", "②令其额外结算一次（由使用者摸一张牌）"],
-                // 下发客机时只有全局 get/lib 可用，不能引用这里的 player / trigger：
-                // 客机（或托管）会把这个 ai 当普通函数重新构造，闭包变量在下发后是 undefined。
-                function () {
-                    const evt = get.event();
-                    const trig = evt && typeof evt.getTrigger == "function" ? evt.getTrigger() : null;
-                    const self = get.player();
-                    if (trig && trig.player && self && get.attitude(self, trig.player) <= 0) return "①令其无效";
-                    return "②令其额外结算一次（由使用者摸一张牌）";
-                },
+                // 主机算好默认选项，chooseControl 只传数字和选项文本。
+                trigger.player && get.attitude(player, trigger.player) <= 0 ? 0 : 1,
             );
-            if (!choice) return;
+            if (!choice || trigger.all_excluded || !player.storage.shuoye_wj_zhenmode) return;
             const expansion = player.getExpansions("shuoye_wj_zhenmoren").filter((card) => get.name(card) === name)[0];
             if (!expansion) return;
             await player.loseToDiscardpile([expansion]);
+            lib.shuoyeWj.zhenCheck(player);
             if (choice.indexOf("①") == 0) {
-                await trigger.neutralize(trigger);
+                // 跳过本次用牌的全部效果（含无目标的闪），保留用牌收尾和外层杀的结算。
+                trigger.all_excluded = true;
+                if (trigger.targets) trigger.targets.length = 0;
                 game.log(player, "移去了一个", "#y【能】", "，令", trigger.card, "无效");
             } else {
                 trigger.effectCount = (trigger.effectCount || 1) + 1;
                 game.log(player, "移去了一个", "#y【能】", "，令", trigger.card, "额外结算一次");
-                try {
-                    if (trigger.player && trigger.player.isAlive()) await trigger.player.draw();
-                } catch (e) {}
+                if (trigger.player && trigger.player.isAlive()) await trigger.player.draw();
             }
-            lib.shuoyeWj.zhenCheck(player);
         },
     },
 //#noname-kit-end skill:shuoye_wj_zhenmoren_a
@@ -374,11 +367,11 @@ const skills = {
             const expansion = player.getExpansions("shuoye_wj_zhenmoren")[0];
             if (!expansion) return;
             await player.loseToDiscardpile([expansion]);
+            lib.shuoyeWj.zhenCheck(player);
             const target = result.targets[0];
             player.line(target, "fire");
             await lib.shuoyeWj.juehui(target, 1, player);
             game.log(player, "移去了一个", "#y【能】", "，对", target, "造成一点伤害");
-            lib.shuoyeWj.zhenCheck(player);
         },
     },
 //#noname-kit-end skill:shuoye_wj_zhenmoren_b
