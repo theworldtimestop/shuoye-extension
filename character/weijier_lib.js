@@ -97,13 +97,59 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             delete player._shuoyeXujie;
             return lib.shuoyeWj.isXujie(player);
         },
-        // ---- 绝毁伤害：复用【帝皇之戎】的实现，缺失时退回普通伤害 ----
-        async juehui(target, num, source) {
+        // damage() 已解析显式及隐式来源，尚未进入 damageBefore。
+        protectDamage(evt) {
+            if (!evt || evt.name !== "damage" || evt._wjProtected || !this.isXujie(evt.source)) return;
+            const finish = evt.finish.bind(evt);
+            const untrigger = evt.untrigger.bind(evt);
+            const content = evt.content;
+            const target = evt.player;
+            let peak = evt.num;
+            evt._wjProtected = true;
+            evt._shuoye_juehui = true;
+            evt.cancel = evt.untrigger = evt.finish = () => {};
+            evt.filterStop = () => false;
+            evt.goto = () => evt;
+            Object.defineProperties(evt, {
+                unreal: { configurable: true, get: () => false, set() {} },
+                player: { configurable: true, get: () => target, set() {} },
+                num: {
+                    configurable: true,
+                    get: () => peak,
+                    set(value) { if (typeof value === "number" && value > peak) peak = value; },
+                },
+            });
+            // 数组编译器末步调用 finish 后 break。内容返回后真正收尾，避免重复执行。
+            evt.content = async function (...args) {
+                try {
+                    return await content.apply(this, args);
+                } finally {
+                    finish();
+                }
+            };
+            // 仅虚无刀界可移交原伤害；补伤及主动绝毁不再记账。
+            // eventInfoOL 枚举父事件；捕获本机事件的方法不能下发。
+            Object.defineProperty(evt, "_wjDefer", {
+                enumerable: false,
+                value() {
+                    if (evt.finished || evt._wjDirect) return false;
+                    untrigger(true); // 同原生 cancel：停止当前触发队列，不再触发 damageEnd/After
+                    evt._cancelled = true;
+                    evt.trigger("damageCancelled");
+                    finish();
+                    return true;
+                },
+            });
+        },
+        async juehui(target, num, source, replay = false) {
             if (!target || typeof target.damage != "function" || typeof num != "number" || num <= 0) return null;
             if (typeof lib.shuoyeDihuang == "object" && typeof lib.shuoyeDihuang.juehui == "function") {
-                return lib.shuoyeDihuang.juehui(target, num, source);
+                return lib.shuoyeDihuang.juehui(target, num, source, replay);
             }
-            return target.damage(num, source);
+            const next = target.damage(num, source);
+            next._wjDirect = true;
+            if (replay) next._wjReplay = true;
+            return next;
         },
         // ---- 【次元斩·绝】结算：技能全部失效 + 获得【不屈】+ 锁定体力 + 记录翻倍立即结算 ----
         // 【虚无刀界】与调试主动技测试都用这一份，避免两处结算逻辑跑偏。
@@ -223,7 +269,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 const hp = typeof target.hp === "number" && isFinite(target.hp) ? target.hp : 0;
                 // 单次最多把体力打到 -1（hp + 1 就是打到 -1 所需的量），不再往下压
                 const num = Math.max(1, Math.min(base, hp + 1));
-                await lib.shuoyeWj.juehui(target, num, player);
+                await lib.shuoyeWj.juehui(target, num, player, true);
             }
             // “技能失效 / 不可回复或调整体力”都持续到**本回合结束**（用户确认）：这里**不**恢复、
             // 不解体力锁，统一交给目标身上的 shuoye_wj_ym_jue_lock 到期（本回合 phaseAfter）时处理：
@@ -1035,8 +1081,17 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                     lib.element.content.rest = patchedRest;
                 }
             } catch (e) {}
-            // 3）免疫跳过阶段
             const proto = (lib.element && lib.element.Player && lib.element.Player.prototype) || lib.element.player;
+            if (proto && typeof proto.damage === "function" && !proto.damage._shuoyeWjPatched) {
+                const baseDamage = proto.damage;
+                proto.damage = function (...args) {
+                    const evt = baseDamage.apply(this, args);
+                    lib.shuoyeWj.protectDamage(evt);
+                    return evt;
+                };
+                proto.damage._shuoyeWjPatched = true;
+            }
+            // 3）免疫跳过阶段
             if (proto && typeof proto.skip == "function" && !proto.skip._shuoyeWjPatched) {
                 const baseSkip = proto.skip;
                 const patchedSkip = function (name) {
@@ -2243,54 +2298,11 @@ try {
         popup: false,
         forced: true,
         priority: 100,
-        trigger: { source: ["damageBegin1", "damageEnd"] },
+        trigger: { source: "damageEnd" },
         filter(event, player) {
             return !!event.player && lib.shuoyeWj.isXujie(player);
         },
         async content(event, trigger, player) {
-            // 触发名在 event.triggername 上（官方【孤脉】huicui.js:2269 就是这么写的）；
-            // 伤害事件本身的 name 恒为 "damage"，旧代码写 trigger.name == "damageBegin1" 永远不成立，
-            // 导致下面那一整套锁从未装上 —— 魂帝【宁论】④之类可以随意减免维吉尔的伤害。
-            if (event.triggername == "damageBegin1") {
-                // 锁死「取消 / 终止 / 免疫 / 转移 / 减免」四条通路（与【绝毁伤害】同款）
-                trigger._shuoye_juehui = true;
-                // 注意：不锁 cancel / filterStop ——【虚无刀界】要靠 cancel 把伤害延后，
-                // 实际结算由 lib.shuoyeDihuang.juehui（内部自带全套锁）交付。
-                try {
-                    trigger.goto = function () {
-                        return trigger;
-                    };
-                    Object.defineProperty(trigger, "unreal", {
-                        configurable: true,
-                        get: function () {
-                            return false;
-                        },
-                        set: function () {},
-                    });
-                    let wjTarget = trigger.player;
-                    Object.defineProperty(trigger, "player", {
-                        configurable: true,
-                        get: function () {
-                            return wjTarget;
-                        },
-                        set: function (value) {
-                            if (value) wjTarget = value;
-                        },
-                    });
-                    let peak = typeof trigger.num == "number" ? trigger.num : 1;
-                    Object.defineProperty(trigger, "num", {
-                        configurable: true,
-                        get: function () {
-                            return peak;
-                        },
-                        set: function (value) {
-                            if (typeof value == "number" && value > peak) peak = value;
-                        },
-                    });
-                } catch (e) {}
-                // 不在这里打日志：虚界持有者的每次伤害都会走这条，逐次打会把记录刷爆
-                return;
-            }
             // damageEnd：体力不大于 -1 时强制阵亡
             const target = trigger.player;
             if (!target || target.isDead() || !target.isAlive()) return;

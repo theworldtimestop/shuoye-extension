@@ -199,18 +199,17 @@ const equipSkills = {
         trigger: { source: "damageBegin3" },
         filter(event, player) {
             if (!event.player || event.player === player || !(event.num > 0)) return false;
-            // 【绝毁伤害】这类“不可取消”的伤害：lib.shuoyeDihuang.juehui 把 cancel 写成了事件自己的属性
-            // （character/skill.js:2446），这种伤害当场就结算了，虚无刀界拦不住它；若仍然记账，会在对方回合结束
-            // 再打一次，而那次结算又是绝毁伤害 → 每回合重复，金额够上限还会连锁触发【次元斩·绝】。
-            // 注意：不能用 event._shuoye_juehui 判断——虚界技会给持有者的**所有**伤害打上这个标记
-            // （weijier_lib.js 的 shuoye_wj_xujie_juehui），照那样改会把【虚无刀界】整条关掉。
-            if (Object.prototype.hasOwnProperty.call(event, "cancel")) return false;
-            return true;
+            if (event._wjDirect) return false;
+            return !!event._wjDefer || !Object.prototype.hasOwnProperty.call(event, "cancel");
         },
         async content(event, trigger, player) {
             const target = trigger.player;
             const num = trigger.num;
-            trigger.cancel();
+            if (trigger._wjDefer) {
+                if (!trigger._wjDefer()) return;
+            } else {
+                trigger.cancel();
+            }
             const data = player.storage.shuoye_wj_ym_xuwu || {};
             const key = target.playerid;
             data[key] = (data[key] || []).concat([{ num: num, source: player.playerid }]);
@@ -328,7 +327,7 @@ const equipSkills = {
             for (const item of list) {
                 const target = game.players.concat(game.dead).find((p) => p.playerid == key);
                 if (!target || target.isDead()) continue;
-                await lib.shuoyeWj.juehui(target, item.num, player);
+                await lib.shuoyeWj.juehui(target, item.num, player, true);
             }
             // 结算完毕：清掉目标身上的【阎魔刀】标记
             try {
@@ -556,7 +555,8 @@ const equipSkills = {
         },
         trigger: { source: "damageBegin2" },
         filter(event, player) {
-            return event.num > 0;
+            // 阎魔刀记录的是流星脚加成后的伤害，补伤和次元斩·绝不再加一次。
+            return !event._wjReplay && event.num > 0;
         },
         async content(event, trigger, player) {
             trigger.num += 1;

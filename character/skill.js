@@ -4659,7 +4659,7 @@ if (!lib.shuoyeNilu) {
 // 写法参考鸽府包【伤害】(gf_damage_a) 在伤害最早期封掉 cancel / filterStop，
 // 以及错乱时空 cl_abdamage 的「峰值保底 + 强制目标」；这里直接锁事件字段，
 // 不额外挂监听技能，联机时只在主机结算，客机不需要额外状态。
-async function shuoyeJuehuiDamage(target, num, source) {
+async function shuoyeJuehuiDamage(target, num, source, replay = false) {
     if (!target || typeof target.damage !== "function" || typeof num !== "number" || num <= 0) return null;
     // 顺序照老周泰：伤害先打出去（体力先变成 0 / -1），之后才由目标自己的【不屈】翻「创」免死。
     // 【不屈】的实现是 shuoye_wj_buqu（trigger: player changeHp，照官方 gzbuqu）：体力已经扣完
@@ -4671,6 +4671,23 @@ async function shuoyeJuehuiDamage(target, num, source) {
     const next = source ? target.damage({ num, source }) : target.damage({ num, nosource: true });
     // 标记：【万煌】阴形态的「伤害改为弃牌」跳过绝毁伤害
     next._shuoye_juehui = true;
+    if (replay) next._wjReplay = true;
+    if (next._wjProtected) {
+        // 虚界技已在创建时保护 finish，直接交付的绝毁不能再被阎魔刀延后。
+        next._wjDirect = true;
+    } else {
+        // 通用绝毁（含无来源）：拦截外部提前终止，保留编译器退出后的正常收尾。
+        const finish = next.finish.bind(next);
+        const content = next.content;
+        next.finish = () => {};
+        next.content = async function (...args) {
+            try {
+                return await content.apply(this, args);
+            } finally {
+                finish();
+            }
+        };
+    }
     // 不可取消 / 不可终止
     next.cancel = () => {};
     next.untrigger = () => {};
@@ -4876,7 +4893,7 @@ async function shuoyeForceDeath(target, source) {
 // 回调里只依赖 lib/game/get 等全局，不引用模块闭包变量
 if (!lib.shuoyeDihuang) {
     lib.shuoyeDihuang = {
-        juehui: (target, num, source) => shuoyeJuehuiDamage(target, num, source),
+        juehui: (target, num, source, replay = false) => shuoyeJuehuiDamage(target, num, source, replay),
         forceDeath: (target, source) => shuoyeForceDeath(target, source),
         deathSkills: (player) => shuoyeDeathConditionSkills(player),
     };
