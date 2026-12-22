@@ -16005,10 +16005,15 @@ shuoye_diedai: {
                         const result = await player.chooseButton(['选择要使用的牌', cards]).set('ai', function (button) {
                             return get.order(button.link);
                         }).forResult();
-                        if (result.bool) {
+                        if (result?.bool && result.links?.[0]) {
                             const card = result.links[0];
                             player.logSkill(event.name);
-                            const { bool } = await player.chooseUseTarget(card, true, false).forResult();
+                            // 先结算 logSkillBegin（包括五月雨），再决定影是否还能使用这张愿。
+                            await event.waitNext();
+                            if (!player.isIn() || !trigger.player.isIn()) return;
+                            if (!trigger.player.getExpansions('shuoye_zhuyuan').includes(card) || !player.hasUseTarget(card)) return;
+                            const used = await player.chooseUseTarget(card, true, false).forResult();
+                            if (!used?.bool || !player.isIn()) return;
                             if (player.hasHistory('sourceDamage', evt => evt.getParent(4) == event)) {
                                 const count = player.getHistory('sourceDamage', evt => evt.getParent(4) == event).map(evt => evt.num).reduce((p, c) => p + c, 0);
                                 await player.addMark('shuoye_eyao', count);

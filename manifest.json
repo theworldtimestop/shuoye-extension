@@ -1,6 +1,6 @@
 {
   "version": "0.1.70",
-  "update": "新增V，修复bug，维吉尔添加开局满装备开关",
+  "update": "新增V，修复bug，维吉尔新增开局满装备模式",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -444,7 +444,7 @@
     "character/lusijianVfx.js": "dab5e79e17d79b19bdbf3bfa768833a364a3572b",
     "character/lusijianWriting.js": "8d97444528e82d7254d31536b7e3ddfdebc4d402",
     "character/pinyin.js": "492e659fa0ad84f62452bd73932ac285f76b04b6",
-    "character/skill.js": "a9649ed14d425268d8f52498ee2605b1c3cf5536",
+    "character/skill.js": "4b71925175ce74e9cb7e73d35d48a17d2a6330b7",
     "character/skill.js.bak-nilu-anim": "0ca573b31e2359403c692043b2a9d7cf996476cb",
     "character/skill.js.bak-nilu-anim2": "67cabbd602699bc5dd1f19dc9f2c4e5f9313343d",
     "character/skillPatch.js": "f6b50867d3c162a8f824ef1f4b2fbed067574be2",
