@@ -1,4 +1,4 @@
-﻿// 沿用 heroVfx 的座位坐标、路径缓存和生命周期。
+// 沿用 heroVfx 的座位坐标、路径缓存和生命周期。
 export function drawCombat(c, kind, t, p, path, ring, radial) {
     const gold = "#ffc65a", ice = "#79edff", white = "#fffef2", violet = "#977aff";
     const pulse = Math.sin(Math.PI * t);
@@ -18,67 +18,187 @@ export function drawCombat(c, kind, t, p, path, ring, radial) {
         });
     }
     switch (kind) {
+        // 卫岳：烟雨汇流、双角护舰、金色踏浪。浪头与尾迹分两层运动。
         case "tide": case "surge": case "tideGuard": {
-            c.rotate((kind==="surge"?-1:1)*p*2.2);
-            radial(3,i=>{
-                c.translate(0,-15*p);
-                path("M-88 7Q-90 -70 -24 -85C40 -98 55 -47 19 -44Q36 -67 3 -65Q-44 -62 -88 7Z","#2253ba");
-                path("M-83 -17Q-62 -84 -9 -85Q45 -86 31 -52Q30 -72 6 -70L-6 -59L-2 -70Q-48 -63 -83 -17Z",ice);
-                path("M-62 -55Q-8 -110 28 -73Q11 -84 -2 -77L-1 -84Z",white);
-                ring(49,-64-20*p,3,5,white);
-                ring(56,-72-24*p,2,2,ice);
-            });
-            c.rotate(-(kind==="surge"?-1:1)*p*2.2);
-            if(kind==="tideGuard"){
-                c.scale(.6+.4*p,.6+.4*p);
-                path("M0 -47L40 -30Q43 27 0 56Q-43 27 -40 -30Z","#13366daf");
-                path("M0 -47L40 -30Q43 27 0 56Q-43 27 -40 -30Z",gold,3);
-                path("M0 41L-28 -16L-6 -5L0 -30L6 -5L28 -16Z",white);
-            } else sparks(ice,p,15);
-            break;
-        }
-        case "valor": case "aegis": case "strike": case "seal": case "duel": {
-            const seal=kind==="seal", blades=kind==="strike"||kind==="duel";
-            if(!blades){
-                radial(6,i=>{
-                    c.rotate(.5*t);
-                    c.translate(0,seal?-103+48*p:-32-34*p);
-                    path("M0 -37L12 -5L0 18L-12 -5Z","#34296f");
-                    path("M0 -37L12 -5L0 18Z",i%2?ice:violet);
-                    path("M0 -37L12 -5L0 18L-12 -5Z",gold,1.5);
-                });
-                if(seal){
-                    c.rotate(Math.PI/4);
-                    radial(4,()=>path("M-48 -30H48L29 -24H-29Z",gold));
-                    orb(0,0,27,violet);
-                } else if(kind==="aegis"){
-                    path("M0 -53L49 -30L38 24L0 60L-38 24L-49 -30Z","#30268eaa");
-                    path("M0 -53L49 -30L38 24L0 60L-38 24L-49 -30Z",gold,3);
-                    path("M0 -47L20 -7L0 46L-20 -7Z",ice);
-                    path("M0 -47L0 46L-20 -7Z",white);
-                } else {
-                    for(const sign of [-1,1]){
-                        c.save(); c.scale(sign,1);
-                        for(let j=0;j<4;j++){
-                            c.rotate(.17+.14*p);
-                            path("M5 17L40 -48L70 -75L54 -28Z",j%2?ice:violet);
-                            path("M5 17L70 -75L45 -30Z",white);
-                        }
-                        c.restore();
-                    }
-                    orb(0,7,39,gold);
-                }
-            } else {
-                for(const sign of kind==="duel"?[-1,1]:[1]){
-                    c.save(); c.rotate(sign*(.55+.4*p));
-                    c.translate(0,-57+72*p);
-                    path("M0 100L-15 -39L0 -64L15 -39Z",violet);
-                    path("M0 100L0 -64L12 -39Z",white);
-                    path("M-46 -64L0 -48L46 -64L25 -43L0 -35L-25 -43Z",gold);
-                    path("M0 -89L8 -62L0 -43L-8 -62Z",ice);
+            const guard = kind === "tideGuard", dash = kind === "surge";
+            const blue = "#1264bc", foam = "#baffff", navy = "#092655";
+            c.shadowBlur *= .35;
+            const wave = (side, x, y, scale) => {
+                c.save();
+                c.translate(x, y);
+                c.scale(side * scale, scale);
+                path("M-98 2Q-46 27 -6 -15C20 -42 9 -85 53 -84Q83 -83 76 -56Q69 -38 54 -48Q64 -46 64 -60Q51 -77 44 -52Q39 -27 69 -29Q55 -12 39 -18Q46 -5 68 -8C11 22 -30 39 -98 2Z",blue);
+                path("M-94 4Q-33 32 1 -14C20 -39 25 -83 52 -82Q33 -73 35 -45Q36 -20 55 -26Q43 -14 32 -21Q35 -9 53 -6Q25 -8 17 -28Q2 23 -68 16Z","#25c8ec");
+                path("M-88 6Q-21 28 4 -28Q16 -57 11 -66Q20 -64 20 -53C30 -96 77 -95 78 -64Q72 -38 54 -48C81 -47 68 -90 42 -71L39 -61Q30 -68 27 -45L22 -49Q-2 29 -88 6Z",foam);
+                path("M-51 17Q-5 29 26 -12 M-23 16Q6 20 33 0",white,1.4);
+                for (let i=0; i<6; i++) {
+                    c.save();
+                    c.translate(17+i*11, -55-(17+i%3*13)*pulse+8*Math.sin(i*4+t*6));
+                    c.rotate(i*.7);
+                    path("M0 -6Q6 3 0 4Q-4 3 0 -6Z",i%2 ? ice : white);
                     c.restore();
                 }
-                sparks(gold,p,20);
+                c.restore();
+            };
+            if (dash) {
+                c.rotate(-.45);
+                const u = Math.min(1,t*2.1);
+                c.translate(-70+112*u, 24-33*u);
+                c.scale(.87,.87);
+                wave(1,-21,34,.76);
+                path("M-151 32Q-37 27 49 -23L16 2 42 -2Q-35 31 -151 32Z","#ffad32");
+                path("M-154 30Q-18 19 54 -26Q-21 30 -154 30Z","#fff7ae");
+                for (let i=0;i<3;i++) {
+                    c.translate(i ? -32 : 22,i ? 11 : -10);
+                    c.scale(.84,.84);
+                    path("M0 -20Q2 -3 15 0Q1 2 0 21Q-1 2 -15 0Q-2 -3 0 -20Z",white);
+                }
+            } else if (guard) {
+                c.translate(0,46-24*p);
+                wave(-1,4,28,.8*p);
+                wave(1,-4,36,.81*p);
+                c.scale(p,p);
+                const hull="M0 -25L38 -36Q41 20 0 52Q-41 20 -38 -36Z";
+                path(hull,"#092655df");
+                path(hull,"#ffd782",2.4);
+                for (const side of [-1,1]) {
+                    c.save();
+                    c.scale(side,1);
+                    path("M0 41L6 12 28 -17Q27 13 0 41Z",blue);
+                    path("M2 32L6 9 27 -12 12 13Z",ice);
+                    path("M5 -7Q27 -32 12 -66Q40 -41 19 -13L10 -4Z",navy);
+                    path("M7 -8Q24 -31 17 -53Q33 -34 18 -15Z",ice);
+                    path("M17 -20L24 -25M18 -28L26 -33M17 -37L25 -41",blue,2);
+                    c.restore();
+                }
+                path("M0 -20L7 -6 0 12 -7 -6Z",gold);
+                orb(0,-5,10,"#ffca56");
+            } else {
+                for (let i=0;i<20;i++) {
+                    c.save();
+                    c.translate(i*41%135-66,(i*61+225*t)%171-91);
+                    c.globalAlpha *= .34+i%4*.13;
+                    path("M5 -16L0 0",i%3 ? ice : white,1.2);
+                    c.restore();
+                }
+                c.translate(0,63-14*p);
+                ring(0,0,74*p,13*p,ice,1.5);
+                ring(0,0,58*p,9*p,white,1);
+                wave(1,-3,1,.48+.44*p);
+                c.translate(-22, -64*p);
+                path("M0 -24C-4 -12 -21 5 0 11C19 6 6 -10 0 -24Z",blue);
+                path("M0 -24C-4 -12 -21 5 0 11C19 6 6 -10 0 -24Z",foam,2);
+                orb(-2,0,7,ice);
+            }
+            break;
+        }
+        // 无极圣武：金色拳铠、蓝白机械翼和长锋共用同一套装甲层次。
+        case "valor": case "aegis": case "strike": case "seal": case "duel": {
+            const navy="#151c49", steel="#a0b6ff", core="#39eaff";
+            const impact = Math.min(1,Math.max(0,(t-.32)/.55));
+            c.shadowBlur *= .32;
+            function fin() {
+                path("M0 0L13 -39 68 -80 55 -43 25 -3 10 7Z",navy);
+                path("M5 -4L18 -38 68 -80 35 -35 22 -9Z",white);
+                path("M18 -4L42 -43 62 -68 52 -44 28 -10Z",steel);
+                path("M14 -9L29 -34 23 -15Z",core);
+                path("M5 -3L15 -38 37 -55M32 -15L49 -39",gold,2);
+            }
+            function flare() {
+                if (!impact) return;
+                c.save();
+                c.globalAlpha *= 1-impact*.8;
+                ring(0,0,87*impact,87*impact,core,2);
+                radial(12,i=>{
+                    c.translate(0,impact*(53+i%3*12));
+                    c.scale(.8,.5+i%4*.23);
+                    path("M0 -9L3 3 0 30 -2 3Z",i%2?white:gold);
+                });
+                c.restore();
+            }
+            if (kind==="valor" || kind==="aegis") {
+                const block = kind==="aegis";
+                c.translate(0,36-10*p);
+                if (block) flare();
+                for (const side of [-1,1]) {
+                    c.save();
+                    c.scale(side,1);
+                    c.translate(block ? 62-61*p : 12,block ? -14 : 0);
+                    for(let j=0;j<3;j++){
+                        c.save();
+                        c.rotate(block ? -.18+j*.64 : -.55+j*.54*p);
+                        const size = block ? (.61+j*.05) : (1-j*.14)*(.58+.42*p);
+                        c.scale(size,size);
+                        fin();
+                        c.restore();
+                    }
+                    c.restore();
+                }
+                if (block) {
+                    c.scale(p,p);
+                    path("M0 -44L28 -4 0 35 -28 -4Z",navy);
+                    path("M0 -44L28 -4 0 35 -28 -4Z",gold,2);
+                    path("M-17 -7L0 4 17 -7 0 22Z",steel);
+                    orb(0,-8,21,"#34dfff");
+                } else {
+                    path("M-39 -20L-7 -5 0 -29 8 -5 39 -20 0 23Z",gold);
+                    path("M-26 -12L0 1 26 -12 0 15Z",white);
+                    orb(0,-3,14,"#ffac33");
+                }
+            } else if (kind==="strike") {
+                c.rotate(-.42);
+                const u=Math.min(1,t/.32);
+                c.translate(-86+94*u-14*impact,0);
+                c.scale(.51+.36*u,.51+.36*u);
+                flare();
+                path("M-98 -28L-30 -25 -10 27 -95 17 -62 8Z",navy);
+                path("M-97 -27L-42 -22 -27 -2 -82 -15Z",steel);
+                path("M-98 12L-45 1 -39 12 -85 11Z",core);
+                path("M-52 -32L-5 -39 30 -21 22 26 -34 32 -58 9Z",navy);
+                path("M-51 -30L-8 -35 7 -15 -24 -7 -48 -12Z",white);
+                path("M-45 -5L-16 0 2 24 -30 27Z",steel);
+                for(let i=0;i<4;i++){
+                    c.save();
+                    c.translate(5+Math.sin(i)*5,-32+i*15);
+                    path("M-8 0L17 -2 25 4 21 13 -1 14 -9 9Z","#b75e11");
+                    path("M-8 0L17 -2 23 4 17 9 -2 9Z",gold);
+                    path("M-6 1L14 -1 19 2 -1 5Z",white);
+                    c.restore();
+                }
+                path("M-19 7L-2 -9 9 -3 2 17 -16 22Z",navy);
+                path("M-16 9L-2 -6 5 -2 0 13 -13 18Z",gold);
+                orb(34,0,7+14*pulse,"#ffab24");
+            } else if (kind==="seal") {
+                c.rotate(Math.PI*.25);
+                radial(4,()=>{
+                    c.translate(0,-102+64*p);
+                    path("M-32 -13L-11 -9 0 1 11 -9 32 -13 7 13 0 25 -7 13Z",navy);
+                    path("M-30 -12L0 5 30 -12 0 16Z",gold);
+                    path("M-16 -3L0 8 16 -3",white,1.7);
+                });
+                c.rotate(-Math.PI*.25);
+                c.scale(p,p);
+                path("M-28 -5L0 -16 28 -5 0 12Z",navy);
+                path("M-28 -5L0 -16 28 -5 0 12Z",core,2);
+                path("M0 -13L5 -3 0 9 -5 -3Z",white);
+            } else {
+                c.translate(0,8);
+                flare();
+                for (const side of [-1,1]) {
+                    c.save();
+                    c.rotate(side*.76);
+                    c.scale(.89,.89);
+                    c.translate(0,-84+93*Math.min(1,t/.32));
+                    path("M0 44L-13 -53 -5 -83 4 -83 13 -53Z",navy);
+                    path("M0 44L-11 -54 -4 -75 0 -37Z",white);
+                    path("M0 44L0 -37 5 -65 10 -52Z",steel);
+                    path("M-7 -57L0 -85 7 -57 0 -30Z",core);
+                    path("M-31 -89L0 -69 31 -89 15 -62 0 -51 -15 -62Z",gold);
+                    path("M-22 -80L0 -68 22 -80 0 -61Z",white);
+                    c.restore();
+
+                }
+                orb(0,0,29*pulse,"#ffac27");
             }
             break;
         }

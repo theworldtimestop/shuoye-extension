@@ -1,6 +1,6 @@
 {
   "version": "0.1.69",
-  "update": "修复bug，新增一些特效",
+  "update": "修复bug，新增特效",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -432,11 +432,11 @@
     "character/characterFilter.js": "3ef86f0ef580e3e0c161f95aa46edf6b37c0f7cd",
     "character/characterReplace.js": "91b76594707537eb24282ff0eb749d139ae3876d",
     "character/characterTitle.js": "88f89285ba114d95d7134f0c2add080a487a64d8",
-    "character/combatFx.js": "0fc1f2f726b807c3690d8986241487dd27568b48",
+    "character/combatFx.js": "2333620933c8c7e38a6ebd6fa7da425ec4937a9e",
     "character/dynamicTranslate.js": "30ef5426b3ede052daebc968dce847331857f7c3",
     "character/epicThree.js": "2f7110a8640e1307210bcfe1f49cdf3abafa3ee6",
     "character/heroVfx.js": "1b8e4e60c8c9d5bebf56b1e618513100fe95daf4",
-    "character/hunyuantianzun.js": "69cbc512a6bc62cb31f5f0ef778d0096bbee3cd1",
+    "character/hunyuantianzun.js": "d5fab8ecc3a63389d6f347bae423d477a02f79f0",
     "character/index.js": "528a62dadf59dc8c932c8f74a93f4c24be5bda3b",
     "character/intro.js": "1f1b254b42a8c41acaa3c40c895c1b6d5bc3a32a",
     "character/izayoi.js": "621b062ec26497b2e926280d89c814a3cba3b4cb",
