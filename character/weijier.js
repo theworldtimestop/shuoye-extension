@@ -252,7 +252,7 @@ const translates = {
     // 四件装备名走 lib.poptip 的【卡牌】链接：点开是「牌面图 + 该装备的 5~6 条技能说明」，
     // 名称自体由组件补【】（library/poptip.js:263-273），所以正文里不要再手写【】，否则会变成【【阎魔刀】】。
     // 官方同款写法：character/bingshi.js:7570 的 ${get.poptip("dz_mantianguohai")}、character/clan.js:923。
-    shuoye_wj_nashou_info: `${get.poptip("shuoye_wj_xujie_term")}，你的技能均具有“${get.poptip("shuoye_wj_xujie_term")}”标签。每轮开始时，你移除所有其他角色的护甲，令体力上限不等于你的角色将体力上限调整至与你相同，你获得所有人上限总改变量的护甲。然后获得${get.poptip("shuoye_wj_yanmodao")}，${get.poptip("shuoye_wj_beiaowufu")}，${get.poptip("shuoye_wj_meiyingren")}，${get.poptip("shuoye_wj_huanjingjian")}中首个未获得的。以此法获得的装备不可被销毁，不计入手牌上限，非因使用离开你区域时改为进入你手牌区。`,
+    shuoye_wj_nashou_info: `${get.poptip("shuoye_wj_xujie_term")}，你的技能均具有“${get.poptip("shuoye_wj_xujie_term")}”标签。每轮开始时，你移除所有其他角色的护甲，令体力上限不等于你的角色将体力上限调整至与你相同，你获得所有人上限总改变量的护甲。${lib.config.extension_朔夜_wj_full_equip ? "游戏开始时，你直接装备" : "然后获得"}${get.poptip("shuoye_wj_yanmodao")}，${get.poptip("shuoye_wj_beiaowufu")}，${get.poptip("shuoye_wj_meiyingren")}，${get.poptip("shuoye_wj_huanjingjian")}${lib.config.extension_朔夜_wj_full_equip ? "" : "中首个未获得的"}。以此法获得的装备不可被销毁，不计入手牌上限，非因使用离开你区域时改为进入你手牌区。`,
     //#noname-kit-end translate:shuoye_wj_nashou
     //#noname-kit-begin translate:shuoye_wj_ciyuanjue_debug
     shuoye_wj_ciyuanjue_debug: wjName("次元斩·绝（调试）", "shuoye_wj_ciyuanjue_debug"),
@@ -355,7 +355,7 @@ const translates = {
     //#noname-kit-end translate:shuoye_wj_ym_ciyuan
     //#noname-kit-begin translate:shuoye_wj_bw_liuxing
     shuoye_wj_bw_liuxing: wjName("流星脚", "shuoye_wj_bw_liuxing"),
-    shuoye_wj_bw_liuxing_info: "你使用牌无距离限制且伤害+1",
+    shuoye_wj_bw_liuxing_info: "你造成伤害+1且使用牌无距离限制",
     //#noname-kit-end translate:shuoye_wj_bw_liuxing
     //#noname-kit-begin translate:shuoye_wj_bw_yuelun
     shuoye_wj_bw_yuelun: wjName("月轮踢", "shuoye_wj_bw_yuelun"),

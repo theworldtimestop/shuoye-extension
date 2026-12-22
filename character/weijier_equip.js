@@ -131,7 +131,11 @@ const equipSkills = {
             const name = get.name(trigger.card);
             try {
                 const stat = player.getStat();
-                if (stat && stat.card && typeof stat.card[name] == "number" && stat.card[name] > 0) stat.card[name] -= 1;
+                // 【万箭齐发】等本来就不计次数，不能退掉之前普通杀的次数。
+                if (trigger.addCount !== false && stat?.card?.[name] > 0) {
+                    stat.card[name] -= 1;
+                    trigger.addCount = false;
+                }
             } catch (e) {}
             for (const target of targets) {
                 target.maxHp = Math.max(0, target.maxHp - 1);
@@ -591,7 +595,7 @@ const equipSkills = {
             return num < player.maxHp - player.hp;
         },
         async content(event, trigger, player) {
-            game.log(player, "发动了", "#g【升龙拳】", "，免疫了", get.number(trigger.card), "点伤害");
+            game.log(player, "发动了", "#g【升龙拳】", "，免疫了", trigger.num, "点伤害");
             trigger.cancel();
         },
     },
@@ -1041,38 +1045,40 @@ const equipSkills = {
         equipSkill: true,
         enable: "phaseUse",
         usable: 1,
+        position: "hes",
+        filterCard: true,
+        selectCard: [1, Infinity],
+        // 由下方 useCard 一次性移走实体底牌，useSkill 不提前弃置或移动。
+        discard: false,
+        lose: false,
+        filterTarget(card, player, target) {
+            return target !== player;
+        },
+        selectTarget: [1, Infinity],
+        multitarget: true,
+        multiline: true,
         filter(event, player) {
             return player.countCards("hes") > 0;
         },
+        check(card) {
+            if (lib.shuoyeWj.isMarkedEquip(card)) return -1;
+            return 6 - get.value(card);
+        },
         async content(event, trigger, player) {
-            const result = await player
-                .chooseCard("hes", [1, Infinity], "【万箭齐发】：选择任意张牌当作【杀】使用", true)
-                .forResult();
-            const cards = (result && result.cards) || [];
-            if (!cards.length) return;
-            const targetResult = await player
-                .chooseTarget([1, Infinity], "【万箭齐发】：选择目标", function (card, player2, target) {
-                    return target !== player2;
-                })
-                .set("ai", function (target) {
-                    return get.effect(target, { name: "sha" }, get.player(), get.player());
-                })
-                .forResult();
-            const targets = (targetResult && targetResult.targets) || [];
-            if (!targets.length) return;
-            const vcard = get.autoViewAs({ name: "sha" }, cards);
-            const next = player.useCard(vcard, targets);
+            const cards = event.cards, targets = event.targets;
+            if (!cards?.length || !targets?.length || !player.isIn()) return;
+            // 其他技能可能在 useSkill 时移走底牌，不能用已经离开的牌打出免费杀。
+            const owned = player.getCards("hes");
+            if (new Set(cards).size !== cards.length || !cards.every(card => owned.includes(card))) return;
+            const next = player.useCard({ name: "sha" }, cards, targets.slice(), false);
             next.baseDamage = cards.length;
-            // “无任何限制”：不计入出杀次数，也不收普通【杀】的目标/距离限制
-            next.addCount = false;
             await next;
-            game.log(player, "发动了", "#g【万箭齐发】", "，伤害为", "#y" + cards.length);
         },
         ai: {
             order: 6,
             result: {
-                player(player) {
-                    return player.countCards("hes") > 0 ? 1 : 0;
+                target(player, target) {
+                    return get.effect(target, { name: "sha" }, player, target);
                 },
             },
         },
@@ -1143,58 +1149,47 @@ const equipSkills = {
         intro: {
             content: "每回合限一次，其他角色发动技能时，其对自己使用五张【刺杀】，然后你令其失去一个技能",
         },
-        // “一名角色发动技能时”：content.useSkill 内部会 await event.trigger("useSkill")
-        // （引擎 content.js:9881），所以直接用触发器，不再给 logSkill 挂补丁。
-        trigger: { global: "useSkill" },
+        // 主动技走 useSkill，触发技和主动调用 logSkill 的技能走 logSkillBegin。
+        trigger: { global: ["useSkill", "logSkillBegin"] },
         group: ["shuoye_wj_hj_wuyueyu_reset"],
         filter(event, player) {
-            if (!player || player.isDead() || !player.hasSkill("shuoye_wj_hj_wuyueyu")) return false;
-            // “每回合限一次”：标记由 reset 子技在每回合开始时清掉（phaseBeforeStart 是回合级事件）
+            if (player.isDead() || !player.hasSkill("shuoye_wj_hj_wuyueyu")) return false;
             if (player.storage.shuoye_wj_hj_wuyueyu_done) return false;
             const target = event.player;
             if (!target || target === player || target.isDead()) return false;
-            const info = lib.skill[event.skill];
-            if (!info || info.charlotte || info.silent || info.equipSkill || info.shuoyeXujie) return false;
-            if (info.log === false || info.direct) return false;
-            return true;
+            if (event.type === "global" || event.type === "equip") return false;
+            const info = lib.skill[get.sourceSkillFor(event)];
+            return !!info && !info.charlotte && !info.silent && !info.equipSkill && !info.shuoyeXujie;
         },
         async content(event, trigger, player) {
-            lib.shuoyeWj.syncState((p) => {
-                if (!p.storage) p.storage = {};
+            const target = trigger.player;
+            if (player.storage.shuoye_wj_hj_wuyueyu_done || !target.isIn()) return;
+            // 在第一张刺杀前记次，防止响应或受伤触发的新技能再次进入五月雨。
+            lib.shuoyeWj.syncState(p => {
                 p.storage.shuoye_wj_hj_wuyueyu_done = true;
             }, player);
-            {
-                const target2 = trigger.player;
-                if (!target2 || target2.isDead()) return;
-                            game.log(player, "发动了", "#g【五月雨】", "：", target2, "对自己使用五张【刺杀】");
-                            const name = lib.card.cisha ? "cisha" : "sha";
-                            const cards = [];
-                            for (let i = 0; i < 5; i++) cards.push(game.createCard(name, "spade", 1));
-                            await target2.gain(cards, "gain2");
-                            for (const card of cards) {
-                                if (target2.isDead()) break;
-                                try {
-                                    await target2.useCard(card, target2);
-                                } catch (e) {
-                                    await lib.shuoyeWj.juehui(target2, 1, null);
-                                }
-                            }
-                            if (!target2.isAlive()) return;
-                            const list = target2.getSkills(null, false, false).filter((skill) => {
-                                const info = lib.skill[skill];
-                                return info && !info.charlotte && !info.silent && !info.equipSkill && !info.shuoyeXujie;
-                            });
-                            if (!list.length) return;
-                            const result = await player
-                                .chooseButton(["令" + get.translation(target2) + "失去一个技能", [list.map((skill) => [skill, get.translation(skill)]), "textbutton"]], true)
-                                .set("ai", function () {
-                                    return 0;
-                                })
-                                .forResult();
-                            const link = (result && result.links && result.links[0]) || null;
-                            if (!link) return;
-                            target2.removeSkill(link);
-                            game.log(player, "令", target2, "失去了技能", "#y【" + get.translation(link) + "】");
+            game.log(target, "因", "#g【五月雨】", "对自己使用五张【刺杀】");
+            for (let i = 0; i < 5; i++) {
+                if (!target.isIn()) return;
+                // 刺杀是带 stab 属性的杀。逐张直接使用，不产生额外的获得牌事件。
+                const card = game.createCard("sha", "spade", 1, "stab");
+                await target.useCard(card, target);
+            }
+            if (!target.isIn() || !player.isIn()) return;
+            const list = target.getSkills(null, false, false).filter(skill => {
+                const info = lib.skill[skill];
+                return info && !info.fixed && !info.charlotte && !info.silent && !info.equipSkill && !info.shuoyeXujie;
+            });
+            if (!list.length) return;
+            const buttons = list.map(skill => [skill, get.translation(skill)]);
+            const result = await player.chooseButton(["令" + get.translation(target) + "失去一个技能", [buttons, "textbutton"]], true)
+                .set("ai", function () { return 1; })
+                .forResult();
+            const skill = result?.links?.[0];
+            if (!list.includes(skill) || !target.isIn()) return;
+            target.removeSkill(skill);
+            if (!target.getSkills(null, false, false).includes(skill)) {
+                game.log(player, "令", target, "失去了技能", "#y【" + get.translation(skill) + "】");
             }
         },
     },

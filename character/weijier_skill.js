@@ -54,47 +54,37 @@ const skills = {
                 await player.changeHujia(total);
                 game.log(player, "获得了", "#y" + total, "点护甲");
             }
-            // 每轮稳定给一件：不再以「护甲数不小于 3」为条件（四件都拿到后 find 返回 undefined，自然跳过）
-            {
-                const got = (player.storage.shuoye_wj_nashou_ids || []).slice(0);
-                const id = lib.shuoyeWj.equipOrder.find((name) => !got.includes(name));
-                if (id) {
-                    const suitMap = {
-                        shuoye_wj_yanmodao: ["spade", 1],
-                        shuoye_wj_beiaowufu: ["club", 1],
-                        shuoye_wj_meiyingren: ["heart", 1],
-                        shuoye_wj_huanjingjian: ["diamond", 1],
-                    };
-                    const info = suitMap[id] || ["spade", 1];
-                    const card = game.createCard(id, info[0], info[1]);
-                    lib.shuoyeWj.markEquip(card);
-                    const list = got.concat([id]);
-                    lib.shuoyeWj.syncState(
-                        (p, ids) => {
-                            if (!p.storage) p.storage = {};
-                            p.storage.shuoye_wj_nashou_ids = ids;
-                        },
-                        player,
-                        list,
-                    );
-                    player.syncStorage("shuoye_wj_nashou");
-                    try {
-                        player.markSkill("shuoye_wj_nashou");
-                    } catch (e) {}
-                    // 专属装备“获得”不可被取消 / 不可被改由他人获得：
-                    // 对面的封牌技能是 `gainBegin` 里 `trigger.cancel()`，“改为由其获得”是改 `trigger.player`。
-                    // 打上 shuoyeWjUnstealable 后由 content.gain 的头一步骤锁死三条通路
-                    // （守卫在 weijier_lib.js，写法同【绝毁伤害】那套锁）。
-                    const evt = player.gain(card, "gain2");
-                    try {
-                        evt.shuoyeWjUnstealable = true;
-                    } catch (e) {}
-                    await evt;
-                    game.log(player, "获得了", card);
-                }
-            }
+            if (lib.config.extension_朔夜_wj_full_equip) return;
+            const got = player.storage.shuoye_wj_nashou_ids || [];
+            const id = lib.shuoyeWj.equipOrder.find(name => !got.includes(name));
+            if (!id) return;
+            const card = lib.skill.shuoye_wj_nashou.createExclusiveEquip(id);
+            lib.skill.shuoye_wj_nashou.recordEquips(player, got.concat(id));
+            // 原有的获得保护由 weijier_lib.js 处理。
+            const evt = player.gain(card, "gain2");
+            evt.shuoyeWjUnstealable = true;
+            await evt;
+            game.log(player, "获得了", card);
         },
-        group: ["shuoye_wj_nashou_keep"],
+        createExclusiveEquip(id) {
+            const suit = {
+                shuoye_wj_yanmodao: "spade",
+                shuoye_wj_beiaowufu: "club",
+                shuoye_wj_meiyingren: "heart",
+                shuoye_wj_huanjingjian: "diamond",
+            }[id];
+            const card = game.createCard(id, suit, 1);
+            lib.shuoyeWj.markEquip(card);
+            return card;
+        },
+        recordEquips(player, names) {
+            lib.shuoyeWj.syncState((p, ids) => {
+                p.storage.shuoye_wj_nashou_ids = ids;
+            }, player, names);
+            player.syncStorage("shuoye_wj_nashou_ids");
+            player.markSkill("shuoye_wj_nashou");
+        },
+        group: ["shuoye_wj_nashou_start", "shuoye_wj_nashou_keep"],
         mod: {
             ignoredHandcard(card, player) {
                 if (lib.shuoyeWj.isMarkedEquip(card)) return true;
@@ -103,6 +93,29 @@ const skills = {
         },
     },
     //#noname-kit-end skill:shuoye_wj_nashou
+    shuoye_wj_nashou_start: {
+        charlotte: true,
+        shuoyeXujie: true,
+        silent: true,
+        forced: true,
+        trigger: { global: "phaseBefore" },
+        filter(event, player) {
+            return game.phaseNumber === 0 && !!lib.config.extension_朔夜_wj_full_equip &&
+                !player.storage.shuoye_wj_nashou_started && player.isIn();
+        },
+        async content(event, trigger, player) {
+            player.storage.shuoye_wj_nashou_started = true;
+            const skill = lib.skill.shuoye_wj_nashou;
+            const names = [];
+            for (const id of lib.shuoyeWj.equipOrder) {
+                if (!player.isIn()) break;
+                // 直接装备，避免从手牌移入装备区时触发专属装备的回手保护。
+                if (!player.getEquip(id)) await player.equip(skill.createExclusiveEquip(id));
+                if (player.getEquip(id)) names.push(id);
+            }
+            skill.recordEquips(player, names);
+        },
+    },
     //#noname-kit-begin skill:shuoye_wj_nashou_keep
     shuoye_wj_nashou_keep: {
         shuoyeXujie: true,

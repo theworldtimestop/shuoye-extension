@@ -61,6 +61,11 @@ export const config = {
         init: false,
         intro: "开启后，尼禄出牌阶段会出现「调试」按钮，可调整黄金之杯的剩余牌数。",
     },
+    wj_full_equip: {
+        name: "维吉尔开局满装备",
+        init: false,
+        intro: "开启后，维吉尔在游戏开始时直接装备阎魔刀、贝奥武夫、魅影刃和幻影剑。【拿手好戏】不再每轮发放装备，其他效果不变。中途由“V”变身不会补发。联机以房主设置为准。",
+    },
     wj_ciyuanjue_debug: {
         name: "次元斩·绝调试",
         init: false,
