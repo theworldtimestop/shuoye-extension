@@ -147,12 +147,15 @@ animation:shjBloodMist 2.4s ease-in-out infinite alternate;}
 .shj-taiji > svg,.shj-taiji-base{z-index:1}
 @keyframes shjSunMist{from{transform:rotate(-4deg)}to{transform:rotate(7deg)}}
 @keyframes shjBloodMist{from{transform:translateY(1.5%) skewX(1deg)}to{transform:translateY(-2%) skewX(-3deg)}}
+.shj-taiji-light::before,.shj-taiji-light::after{inset:-26%;transition:none}
+.shj-taiji-light::before{opacity:calc(var(--sun-mist,0) * .6)}
+.shj-taiji-light::after{opacity:calc(var(--blood-mist,0) * .6)}
 .shj-taiji-static::before,.shj-taiji-static::after,.shj-taiji:not(.shj-has-sun)::before,.shj-taiji:not(.shj-has-blood)::after{content:none;animation:none}
 @media(prefers-reduced-motion:reduce){.shj-taiji::before,.shj-taiji::after{animation:none;transition:none}}
 .shj-taiji-base{position:absolute;inset:21%;background:center/contain no-repeat url("data:image/svg+xml,${taijiInk}");animation:shjTaijiSpin 18s linear infinite;}
 @keyframes shjTaijiSpin{to{transform:rotate(360deg)}}
 .shj-taiji-static .shj-taiji-base{animation:none}
-.shj-taiji-static path{transition:none;filter:none}
+.shj-taiji-light path{transition:none;filter:none}
 @media(prefers-reduced-motion:reduce){.shj-taiji-base{animation:none}.shj-taiji path{transition:none}}
 .shj-shunfa-btn{position:fixed;width:90px;height:40px;line-height:40px;text-align:center;border-radius:5px;
 font-size:14px;font-weight:bold;color:#fff;cursor:move;user-select:none;-webkit-user-select:none;touch-action:none;
@@ -854,7 +857,9 @@ function taiji(pid, yin, yang, max, mode, localSeat) {
 		host.innerHTML = `<svg viewBox="-106 -106 212 212">${taijiGlyphs(pid)}</svg><div class="shj-taiji-base"></div>`;
 		player.appendChild(host);
 	}
-	host.classList.toggle("shj-taiji-static", animationOff());
+	// 低性能模式缩小并减淡光雾，保留阴阳计数联动和中心旋转。
+	host.classList.toggle("shj-taiji-light", animationOff());
+	host.classList.toggle("shj-taiji-static", lib.config?.animation === false);
 	const m = Math.max(1, Number(max) || TAIJI_MAX);
 	const levels = [yang, yin].map(n => Math.max(0, Math.min(m, Number(n) || 0)));
 	const state = [pid, m, ...levels].join("/");
