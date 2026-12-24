@@ -1384,13 +1384,23 @@ export function installSpineAvatar() {
 	} catch (e) {}
 	// 兜底轮询：换皮 / 复活 / 重新初始化后补挂。
 	// 全文档属性扫描很贵，降到每 4 个 tick（约 2.4s）扫一次；pruneMounts 每 2 个 tick 一次
-	let ticks = 0;
+	let ticks = 0, scanQueued = false;
+	function scanWhenFree() {
+		scanQueued = false;
+		if (document.hidden) return;
+		try { scanSurfaces(); } catch (e) {}
+	}
 	const timer = setInterval(() => {
+		if (typeof document === "undefined" || document.hidden) return;
 		ticks++;
 		try {
 			if (ticks % 2 === 0) pruneMounts();
 			if (ticks <= 60) refreshAll();
-			if (ticks % 4 === 0) scanSurfaces();
+			if (ticks % 4 === 0 && !scanQueued) {
+				scanQueued = true;
+				if (window.requestIdleCallback) window.requestIdleCallback(scanWhenFree, {timeout: 1200});
+				else setTimeout(scanWhenFree, 50);
+			}
 		} catch (e) {}
 	}, 600);
 }

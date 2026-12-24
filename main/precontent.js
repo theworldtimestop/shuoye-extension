@@ -761,8 +761,8 @@ export async function precontent() {
     game.playshuoyeMP4 = function (name, time, book, player, mute) {
         if (!game.getFileList || !player || !player.node || !player.node.avatar) return;
         let gameOn = false;
-        if (game.me && game.me.name) gameOn = true;
-        if (gameOn) game.pause();
+        if (!game.online && game.me && game.me.name) gameOn = true;
+
         //ui.arena.hide();
         const bgm = ui.backgroundMusic;
         const bgmPlaying = !!(bgm && !bgm.paused);
@@ -810,7 +810,8 @@ export async function precontent() {
                 clearTimeout(revealTimer);
                 revealTimer = null;
             }
-            if (video.parentNode) video.parentNode.removeChild(video);
+            clearTimeout(time1);
+            try { video.remove(); } catch (e) {}
             if (gameOn) game.resume();
             // 动画结束后恢复原本的背景音乐
             if (!book && bgmPlaying && bgm) {
@@ -843,10 +844,8 @@ export async function precontent() {
         revealTimer = setTimeout(() => {
             if (!revealed) closeVideo();
         }, 2500);
-        let time1 = null;
-        if (time) {
-            time1 = setTimeout(closeVideo, time + 300);
-        }
+        // 首帧之后仍可能卡在缓冲中。客机只播放，不能解除正在等待操作的暂停。
+        const time1 = setTimeout(closeVideo, time ? time + 300 : 20000);
         video.onended = () => {
             if (time1) clearTimeout(time1);
             closeVideo();
@@ -860,6 +859,7 @@ export async function precontent() {
                 this.currentTime = this.duration;
             }
         });
+        if (gameOn) game.pause();
         return video
     };
 
@@ -1012,28 +1012,8 @@ export async function precontent() {
         } catch (e) {}
     };
 
-    // ===== 强制濒死补丁（模仿一中杀）：dying(reason, true) 即使体力>0也进入濒死 =====
-    // 有人出桃/回血时，changeHp 会 finish 掉 _save 和 dying，目标存活；没人救才会死亡（与一中杀一致）。
-    // 同时兼容 minHp_yzs 体力下限；第三步的全局历史判断只是“救援牌不回复体力”时的兜底。
-    lib.element.player.dying = function (reason, forceDying) {
-        const minHp = this.storage?.minHp_yzs || 0;
-        if (this.nodying || (this.hp > minHp && !forceDying) || this.isDying()) return;
-        const next = game.createEvent("dying");
-        next.player = this;
-        next.reason = reason;
-        next.forceDying = !!forceDying;
-        next.minHp = minHp;
-        if (reason && reason.source) next.source = reason.source;
-        next.setContent("dying");
-        next.filterStop = function () {
-            if ((this.player.hp > minHp && !forceDying) || this.player.nodying) {
-                delete this.filterStop;
-                return true;
-            }
-        };
-        return next;
-    };
-    lib.element.content.dying = [
+    // 仅供【伏诛】【赐死】创建的强制濒死事件使用。普通濒死保留引擎及其他模式的实现。
+    const shuoyeForcedDyingContent = [
         async (event, trigger, player) => {
             event.forceDie = true;
             const minHp = typeof event.minHp == "number" ? event.minHp : 0;
@@ -1102,11 +1082,23 @@ export async function precontent() {
             if (player.hp <= minHp) await player.die(event.reason);
         },
     ];
-    // 供朔夜技能调用：走上面的全局 dying 补丁，forceDying 进入濒死
     lib.shuoyeForcedDying = async function (target, reason) {
         if (!target || !target.isIn() || target.isDead() || target.nodying || target.isDying()) return;
         if (_status.dying.includes(target)) return;
-        await target.dying(reason, true);
+        const next = game.createEvent("dying");
+        next.player = target;
+        next.reason = reason;
+        next.forceDying = true;
+        next.minHp = target.storage?.minHp_yzs || 0;
+        if (reason?.source) next.source = reason.source;
+        next.filterStop = function () {
+            if (this.player.nodying) {
+                delete this.filterStop;
+                return true;
+            }
+        };
+        next.setContent(shuoyeForcedDyingContent);
+        await next;
     };
 
     // 联机选将：候选里出现《朔夜》武将时，1/4 概率把其中一个朔夜武将位换成【乙骨忧太】
@@ -1118,7 +1110,7 @@ export async function precontent() {
             try {
                 if (!_status.connectMode) return result;
                 const evt = _status.event;
-                const inChoose = !!evt && (evt.name === "chooseCharacter" || (typeof evt.getParent === "function" && !!evt.getParent("chooseCharacter")));
+                const inChoose = !!evt && (evt.name === "chooseCharacter" || (typeof evt.getParent === "function" && !!evt.getParent("chooseCharacter", true)));
                 if (!inChoose) return result;
                 if (!Array.isArray(result) || !result.length) return result;
                 if (result.includes("shuoye_yiguyoutai")) return result;

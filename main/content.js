@@ -420,71 +420,7 @@ export async function content(config, pack) {
         get.attitude = shuoyePatchedAttitude;
     }
 
-    // 容错：联机时技能里的函数会被序列化成字符串发到另一端再 eval，
-    // 带闭包的函数（如一中杀【十种影法术】里的 list2）重执行时会抛 ReferenceError。
-    // 给 get.infoFuncOL 重建出来的函数包一层 try/catch：只记录日志，不弹窗、不中断对局。
-    if (typeof get.infoFuncOL === "function" && !get.infoFuncOL._shuoyeGuard) {
-        const shuoyeInfoFuncOL = get.infoFuncOL;
-        const shuoyeGuardedInfoFuncOL = function (info) {
-            let fn;
-            try {
-                fn = shuoyeInfoFuncOL.apply(this, arguments);
-            } catch (e) {
-                console.error("[朔夜] 远程函数重建失败：", e);
-                return function () {};
-            }
-            if (typeof fn !== "function") return fn;
-            // 重建结果不能统一包成普通 function：
-            // ① async 函数会失去 instance AsyncFunction，被 StepCompiler 当普通 content 重新编译；
-            // ② StepCompiler 用原生 toString 取源码，包装函数闭包里的 fn 在新作用域不存在，调用即 ReferenceError。
-            // 木牛流马 muniu_skill_backup.content 是 async，联机客机扣置后牌不进木牛、也没有移动提示，正是这个包装导致的。
-            // 所以按原函数类型包装，普通函数原样返回。
-            const tag = Object.prototype.toString.call(fn);
-            if (tag === "[object AsyncGeneratorFunction]") {
-                return async function* () {
-                    try {
-                        yield* fn.apply(this, arguments);
-                    } catch (e) {
-                        console.error("[朔夜] 远程函数执行出错（已拦截，不影响对局）：", e);
-                    }
-                };
-            }
-            if (tag === "[object AsyncFunction]") {
-                return async function () {
-                    try {
-                        return await fn.apply(this, arguments);
-                    } catch (e) {
-                        console.error("[朔夜] 远程函数执行出错（已拦截，不影响对局）：", e);
-                        return undefined;
-                    }
-                };
-            }
-            if (tag === "[object GeneratorFunction]") {
-                return function* () {
-                    try {
-                        yield* fn.apply(this, arguments);
-                    } catch (e) {
-                        console.error("[朔夜] 远程函数执行出错（已拦截，不影响对局）：", e);
-                        return undefined;
-                    }
-                };
-            }
-            return fn;
-        };
-        shuoyeGuardedInfoFuncOL._shuoyeGuard = true;
-        // 新版引擎用 freezeSlot 冻结了 Get.prototype.infoFuncOL，直接赋值会抛
-        // TypeError: Cannot assign to read only property → 改为在实例上定义同名自有属性
-        try {
-            Object.defineProperty(get, "infoFuncOL", {
-                value: shuoyeGuardedInfoFuncOL,
-                writable: true,
-                configurable: true,
-                enumerable: false,
-            });
-        } catch (e) {
-            console.error("[朔夜] 无法挂载 infoFuncOL 容错（引擎已冻结该属性，跳过）：", e);
-        }
-    }
+    // 保留引擎原生 infoFuncOL。包装函数再次传输时会丢失它引用的原函数。
 
     // 兼容补丁：一中杀 重写了【桃】的 selectTarget，但没判空 player；
     // 错乱时空/鸽府包的 playerEnabled 链会在没有 player 的情况下调它 → 崩。这里补一层保护。

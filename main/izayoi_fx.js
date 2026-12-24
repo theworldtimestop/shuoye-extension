@@ -375,10 +375,12 @@ function timeStop(pid, opts) {
 			return null;
 		})();
 		if (root) {
-			root.classList.remove(ROOT_CLASS);
-			void root.offsetWidth;
-			root.classList.add(ROOT_CLASS);
-			setTimeout(function () {
+			if (root.classList.contains(ROOT_CLASS)) {
+				const shake = root.getAnimations?.().find(a => a.animationName === "shjIzayoiShake");
+				if (shake) shake.currentTime = 0;
+			} else root.classList.add(ROOT_CLASS);
+			clearTimeout(root._shuoyeIzayoiShakeTimer);
+			root._shuoyeIzayoiShakeTimer = setTimeout(function () {
 				try {
 					root.classList.remove(ROOT_CLASS);
 				} catch (e) {}
@@ -434,6 +436,7 @@ function timeStopEnd() {
 		const list = document.querySelectorAll("." + ROOT_CLASS);
 		for (let i = 0; i < list.length; i++) {
 			try {
+				clearTimeout(list[i]._shuoyeIzayoiShakeTimer);
 				list[i].classList.remove(ROOT_CLASS);
 			} catch (e) {}
 		}

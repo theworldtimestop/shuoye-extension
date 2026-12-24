@@ -18,22 +18,49 @@ function layer(z){
     el.style.cssText="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:"+z;
     (ui.window || document.body).appendChild(el);
     const ctx=el.getContext("2d");
-    let frame=0;
+    let frame=0,stopped=false,dirty=true,w=0,h=0;
     const start=performance.now();
+    const resize=()=>{dirty=true};
+    const observer=typeof ResizeObserver==="function"?new ResizeObserver(resize):null;
+    observer?.observe(el);
+    window.addEventListener("resize",resize);
+    function stop(){
+        if(stopped)return;
+        stopped=true;
+        cancelAnimationFrame(frame);
+        observer?.disconnect();
+        window.removeEventListener("resize",resize);
+        el.remove();
+    }
     return {
-        stop(){cancelAnimationFrame(frame);el.remove()},
-        run(draw){
+        stop,
+        run(draw,frameKey){
+            let lastKey,nextDraw=0,nextMeasure=0;
             function paint(now){
-                const bounds=el.getBoundingClientRect();
-                const scale=Math.min(1.4,devicePixelRatio,1650/Math.max(1,bounds.width));
-                const w=Math.max(1,Math.round(bounds.width*scale)),h=Math.max(1,Math.round(bounds.height*scale));
-                if(el.width!==w||el.height!==h){el.width=w;el.height=h}
+                if(stopped||!el.isConnected)return stop();
+                const t=Math.max(0,(now-start)/1000);
+                const key=frameKey?.(t);
+                const measure=dirty||now>=nextMeasure;
+                if(measure){
+                    dirty=false;nextMeasure=now+500;
+                    const bounds=el.getBoundingClientRect();
+                    const scale=Math.min(1.4,devicePixelRatio,1650/Math.max(1,bounds.width));
+                    w=Math.max(1,Math.round(bounds.width*scale));
+                    h=Math.max(1,Math.round(bounds.height*scale));
+                    if(el.width!==w||el.height!==h){el.width=w;el.height=h;lastKey=undefined}
+                }
+                if((key!==undefined&&lastKey===key)||(!measure&&now+1<nextDraw)){
+                    frame=requestAnimationFrame(paint);
+                    return;
+                }
+                nextDraw=Math.max(now,nextDraw)+1000/(lib.config.low_performance?30:60);
+                if(key!==undefined)lastKey=key;
                 ctx.clearRect(0,0,w,h);
                 ctx.save();
-                const next=draw(ctx,w,h,(now-start)/1000);
+                const next=draw(ctx,w,h,t);
                 ctx.restore();
-                if(next) frame=requestAnimationFrame(paint);
-                else el.remove();
+                if(next&&!stopped)frame=requestAnimationFrame(paint);
+                else stop();
             }
             frame=requestAnimationFrame(paint);
         }
@@ -45,6 +72,7 @@ function preloadCuts(){
     if(sheets)return;
     sheets=[3,2].map((count,type)=>Array.from({length:count},(_,i)=>{
         const img=new Image();
+        img.decoding="async";
         img.src=lib.assetURL+"extension/朔夜/image/syd_fx"+type+"-"+i+".webp";
         return img;
     }));
@@ -59,7 +87,7 @@ function warmSydImages() {
     for (const img of [star, ...sheets.flat()]) img.decode?.().catch(() => {});
 }
 if (typeof window !== "undefined") {
-    if (window.requestIdleCallback) window.requestIdleCallback(warmSydImages);
+    if (window.requestIdleCallback) window.requestIdleCallback(warmSydImages,{timeout:4000});
     else setTimeout(warmSydImages, 650);
 }
 function frameAt(g,type,index,x,y,w,h){
@@ -95,24 +123,36 @@ function cosmos(p,delay=.37){
         // 按参考 GIF 的原始节奏播放：30 帧，每帧 100ms，不做逐帧漂移。
         frameAt(g,0,Math.floor(time),0,0,w,h);
         return true;
+    },t=>{
+        // 同一图集帧保持原画布；解码尚未完成时允许下一帧重试。
+        const index=Math.floor((t-delay)*10);
+        if(index<0)return -1;
+        return sheets[0][Math.floor(index/12)]?.naturalWidth?index:undefined;
     });
     const sky=layer(2),nodes=game.players.filter(a=>a!==p).map(a=>a.node.avatar).filter(Boolean);
     const filters=nodes.map(n=>n.style.filter);
     nodes.forEach(n=>n.style.filter="grayscale(.78) contrast(1.32) opacity(.65) drop-shadow(-7px 0 2px #ee166e)");
-    const stars=Array.from({length:540},()=>[Math.random()*6.283,Math.random(),.3+Math.random()*1.6]);
+    const stars=Array.from({length:540},()=>{
+        const a=Math.random()*6.283;
+        return [Math.cos(a),Math.sin(a),Math.random(),.3+Math.random()*1.6];
+    });
+    let neb,nebRadius;
     sky.run((g,w,h,t)=>{
         if(!ui.arena?.isConnected){end();return false}
         g.translate(w/2,h/2);
         const r=Math.hypot(w,h)/2;
-        const neb=g.createRadialGradient(0,0,0,0,0,r);
-        neb.addColorStop(0,"#02051955");neb.addColorStop(.57,"#08133d91");neb.addColorStop(.86,"#741036bd");neb.addColorStop(1,"#040317f5");
+        if(nebRadius!==r){
+            nebRadius=r;
+            neb=g.createRadialGradient(0,0,0,0,0,r);
+            neb.addColorStop(0,"#02051955");neb.addColorStop(.57,"#08133d91");neb.addColorStop(.86,"#741036bd");neb.addColorStop(1,"#040317f5");
+        }
         g.fillStyle=neb;g.fillRect(-w/2,-h/2,w,h);
         g.rotate(t*.035);
-        for(const [a,q,s] of stars){
+        for(const [x,y,q,s] of stars){
             const z=(q+t*.048)%1,d=r*z*z;
             g.globalAlpha=z;
             g.fillStyle=s>1.5?"#ffd6eb":"#a6deff";
-            g.fillRect(Math.cos(a)*d,Math.sin(a)*d,s*z+1,s*z+1);
+            g.fillRect(x*d,y*d,s*z+1,s*z+1);
         }
         return true;
     });
@@ -123,7 +163,7 @@ function flash(mode){
     const sheet=layer(10000),arena=ui.arena,css=arena.style;
     const left=css.marginLeft,top=css.marginTop;
     let timer;
-    const stop=()=>{clearTimeout(timer);css.marginLeft=left;css.marginTop=top;sheet.stop()};
+    const stop=()=>{if(burst!==stop)return;burst=null;clearTimeout(timer);css.marginLeft=left;css.marginTop=top;sheet.stop()};
     burst=stop;
     const len=mode==="short"?.57:mode==="exit"?.43:.48;
     timer=setTimeout(stop,len*1000+80);
@@ -186,6 +226,7 @@ function flash(mode){
     });
 }
 function end(){
+    burst?.();
     for(const film of portraits.values()) film.stop();
     scene?.();scene=null;
     bgm?.pause();bgm=null;
@@ -203,10 +244,10 @@ function cutIn(action,player){
     canvas.style.cssText="position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;pointer-events:none;z-index:99";
     const ctx=canvas.getContext("2d");
     if(!ctx) return;
-    host.appendChild(canvas);
     const scale=Math.min(2,devicePixelRatio||1);
     canvas.width=Math.max(1,Math.round(host.clientWidth*scale));
     canvas.height=Math.max(1,Math.round(host.clientHeight*scale));
+    host.appendChild(canvas);
     let frame;
     const film={
         stop(){cancelAnimationFrame(frame);canvas.remove();portraits.delete(host)},
@@ -224,6 +265,7 @@ function cutIn(action,player){
         }
     };
     portraits.set(host,film);
+    const paths=new Map();
     const hair=action.startsWith("epit"), crown=action.startsWith("boss");
     const duration=hair?2.24:crown?2.05:1.52;
     const ink="#180b20",gold="#ffdc77",sin=Math.sin,pi=Math.PI;
@@ -240,7 +282,8 @@ function cutIn(action,player){
             return m;
         }
         function shape(d,c,b,l=2){
-            const path=new Path2D(d);
+            let path=paths.get(d);
+            if(!path){path=new Path2D(d);if(paths.size<128)paths.set(d,path)}
             if(c){g.fillStyle=c;g.fill(path)}
             if(b){g.strokeStyle=b;g.lineWidth=l;g.stroke(path)}
             return path;

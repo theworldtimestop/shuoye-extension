@@ -1153,14 +1153,15 @@ lib.shuoyeHytzFx = {
         if (awaken && !still) f.shatter(player, 0);
     },
     // 红色时空碎片只在觉醒和命中瞬间生成。
-    shatter(seat, delay) {
+    shatter(seat, delay, measuredWidth) {
+        const seatWidth = measuredWidth || seat.offsetWidth || 110;
         seat.querySelector(".shuoye-hytz-shards")?.remove();
         const f = lib.shuoyeHytzFx;
         const layer = f.spawn(seat, "position:absolute;inset:0;pointer-events:none;overflow:visible;z-index:81;", "shuoye-hytz-shards");
         setTimeout(() => layer.remove(), delay + 790);
         const count = f.lowPerf() ? 5 : 14;
         for (let i = 0; i < count; i++) {
-            const a = i * 2.4, r = (seat.offsetWidth || 110) * (.48 + i % 4 * .095);
+            const a = i * 2.4, r = seatWidth * (.48 + i % 4 * .095);
             const x = Math.cos(a)*r, y = Math.sin(a)*r*1.24;
             const chip = f.spawn(layer, "position:absolute;left:50%;top:50%;width:" + (3+i%5*1.6) +
                 "%;aspect-ratio:1;border:1px solid #ff264b;opacity:0;background:" + (i%3 ? "#d50032" : "transparent") + ";");
@@ -1239,8 +1240,10 @@ lib.shuoyeHytzFx = {
         }, 1160);
         const a = f.centerOf(stage, from.getBoundingClientRect());
         const size = stage._hytzStage.scale;
-        for (const target of targets) {
-            const rect = target.getBoundingClientRect();
+        const widths = targets.map(target => target.offsetWidth || 110);
+        const rects = targets.map(target => target.getBoundingClientRect());
+        for (const [index, target] of targets.entries()) {
+            const rect = rects[index];
             const b = f.centerOf(stage, rect);
             const radius = Math.min(rect.width, rect.height) / size;
             if (!radius) continue;
@@ -1300,7 +1303,7 @@ lib.shuoyeHytzFx = {
                 {transform:"scale(.91)",opacity:.97,offset:.48},
                 {transform:"scale(1.04)",opacity:0},
             ], {delay:315,duration:685,fill:"both",composite:"add"});
-            f.shatter(target, 345);
+            f.shatter(target, 345, widths[index]);
         }
     },
 };

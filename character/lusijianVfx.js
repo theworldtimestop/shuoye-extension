@@ -8,6 +8,7 @@ export function show(target,kind,glyph="",voice=""){
 }
 
 // Keep rapid damage cues in order locally without pausing any game event.
+const silhouettes=new Map();
 let audioFree=0;
 const seatFree=new WeakMap();
 const durations={hurt1:800,hurt2:810,yulong1:730,yulong2:530,yulong3:820,guanqi1:940,guanqi2:1020,bafeng1:820,bafeng2:1790,bafeng3:1790,wujun1:3320};
@@ -40,6 +41,7 @@ lib.lsjPaperFx=function(p,k,g){
     layer.append(canvas);document.body.append(layer);
     const timeout=setTimeout(()=>layer.remove(),2300);
     function finish(){clearTimeout(timeout);layer.remove();}
+    let lastBox;
     function position(){
         // Use the viewport of this layer for both axes. Clip the outer sparks at
         // an edge instead of moving the center away from the actual avatar.
@@ -52,6 +54,9 @@ lib.lsjPaperFx=function(p,k,g){
             const style=getComputedStyle(node);
             if(style.visibility==="hidden"||style.opacity==="0")continue;
             const size=Math.min(Math.min(area.width,area.height)*.95,Math.max(155,rect.width*2.5,rect.height*1.55));
+            const box=[area.width,area.height,area.left,area.top,size,rect.left,rect.top,rect.width,rect.height];
+            if(lastBox&&box.every((v,i)=>lastBox[i]===v))return true;
+            lastBox=box;
             canvas.style.width=size/area.width*100+"%";
             canvas.style.height=size/area.height*100+"%";
             canvas.style.left=(rect.left+rect.width/2-area.left)/area.width*100+"%";
@@ -63,14 +68,17 @@ lib.lsjPaperFx=function(p,k,g){
     const gold="#ffdf91", red="#bd2b20", teal="#276059", ink="#202629", tau=Math.PI*2;
     const path=(d,color,line=gold)=>{
         let shape=silhouettes.get(d);
-        if(!shape){shape=new Path2D(d);silhouettes.set(d,shape);}
+        if(!shape){shape=new Path2D(d);if(silhouettes.size<64)silhouettes.set(d,shape);}
         c.fillStyle=color;c.fill(shape);c.strokeStyle=line;c.lineWidth=2;c.stroke(shape);
     };
     // 同一帧与后续帧重复使用剪纸轮廓。
-    const silhouettes=new Map();
+    let nextDraw=0;
     const start=performance.now();
     function draw(now){
-        if(!canvas.isConnected||!position()){finish();return;}
+        if(!canvas.isConnected||document.hidden){finish();return;}
+        if(now+1<nextDraw){requestAnimationFrame(draw);return;}
+        nextDraw=Math.max(now,nextDraw)+1000/(lib.config.low_performance?30:60);
+        if(!position()){finish();return;}
         const t=Math.min(1,Math.max(0,now-start)/(k==="army"?1850:1200)), u=1-(1-t)**4;
         c.setTransform(1,0,0,1,320,320);c.clearRect(-320,-320,640,640);
         c.globalAlpha=Math.min(1,t*9,(1-t)*4);

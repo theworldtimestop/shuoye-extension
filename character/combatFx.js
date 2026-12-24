@@ -280,7 +280,7 @@ export function domain(seat, light) {
             phase: Math.random(), speed: 1.3 + Math.random() * 2.8 });
     }
     const start = performance.now();
-    let frame;
+    let frame, nextDraw = 0;
     function stop() {
         cancelAnimationFrame(frame);
         clearTimeout(timer);
@@ -289,9 +289,26 @@ export function domain(seat, light) {
     }
     stopDomain = stop;
     const timer = setTimeout(stop, 3000);
+    function ray(b, power, a, z, width, color, opacity) {
+        if (a >= z) return;
+        c.globalAlpha = power * opacity;
+        c.fillStyle = color;
+        c.beginPath();
+        c.moveTo(a * b.edge, -a * width);
+        c.lineTo(z * b.edge, -z * width);
+        c.lineTo(z * b.edge, z * width);
+        c.lineTo(a * b.edge, a * width);
+        c.fill();
+    }
     function tick(now) {
         const t = Math.max(0, (now - start) / 2430);
-        if (t >= 1 || document.hidden) return stop();
+        if (t >= 1 || document.hidden || !layer.isConnected) return stop();
+        const step = 1000 / (light ? 30 : 60);
+        if (now + 1 < nextDraw) {
+            frame = requestAnimationFrame(tick);
+            return;
+        }
+        nextDraw = Math.max(now, nextDraw) + step;
         const fade = Math.min(1, t * 9, (1 - t) * 7);
         c.setTransform(1, 0, 0, 1, 0, 0);
         c.clearRect(0, 0, w, h);
@@ -307,22 +324,11 @@ export function domain(seat, light) {
             if (near >= far) continue;
             c.setTransform(b.x, b.y, -b.y, b.x, w / 2, h / 2);
             const power = fade * (.23 + .72 * b.strength) * (.8 + .2 * Math.sin(u * 6.28));
-            function ray(a, z, width, color, opacity) {
-                if (a >= z) return;
-                c.globalAlpha = power * opacity;
-                c.fillStyle = color;
-                c.beginPath();
-                c.moveTo(a * b.edge, -a * width);
-                c.lineTo(z * b.edge, -z * width);
-                c.lineTo(z * b.edge, z * width);
-                c.lineTo(a * b.edge, a * width);
-                c.fill();
-            }
-            ray(near, far, b.width * 5, b.color, .055);
-            ray(near, far, b.width * 1.8, b.color, .17);
-            ray(near, far, b.width * .55, b.color, .8);
+            ray(b, power, near, far, b.width * 5, b.color, .055);
+            ray(b, power, near, far, b.width * 1.8, b.color, .17);
+            ray(b, power, near, far, b.width * .55, b.color, .8);
             const head = 1 - 1.55 * u;
-            ray(Math.max(near, head), Math.min(far, head + .55), b.width * .31, "#ffeafa", 1);
+            ray(b, power, Math.max(near, head), Math.min(far, head + .55), b.width * .31, "#ffeafa", 1);
         }
         frame = requestAnimationFrame(tick);
     }

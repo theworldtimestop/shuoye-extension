@@ -706,14 +706,18 @@ lib.shuoyeYkPlay = function (keys, kind) {
             light: ["rgba(255,255,255,.85)", 0.24, 480],
         };
         const type = tints[kind] ? kind : "battle";
+        const positions = targets.map(target => {
+            const W = target.offsetWidth || 240, H = target.offsetHeight || 120;
+            const x = (target.getLeft ? target.getLeft() : target.offsetLeft || 0) + W / 2;
+            const y = (target.getTop ? target.getTop() : target.offsetTop || 0) + H / 2;
+            return {target, W, H, x, y};
+        });
         screenFlash(tints[type][0], tints[type][1], tints[type][2]);
-        targets.forEach(function (target) {
-            const W = target.offsetWidth || 240;
-            const H = target.offsetHeight || 120;
+        positions.forEach(function ({target, W, H, x, y}) {
             const box = doc.createElement("div");
             box.className = "shuoye-yk-box";
-            box.style.left = (target.getLeft ? target.getLeft() : target.offsetLeft || 0) + W / 2 + "px";
-            box.style.top = (target.getTop ? target.getTop() : target.offsetTop || 0) + H / 2 + "px";
+            box.style.left = x + "px";
+            box.style.top = y + "px";
             parent.appendChild(box);
             if (type === "drain") {
                 shake(target, { amp: 6, dur: 320, delay: 540 });
@@ -1153,10 +1157,25 @@ lib.shuoyeDrawScene = function (p, key) {
 };
 
 // 在空闲帧解码首用图片，避免把大图解码和首帧 SVG 栅格化挤在同一帧。
+// 只在对应武将登场时解码背景。图片与待办任务仅保存在各端本地。
+const shuoyeBackgrounds = new Map();
+lib.shuoyeWarmBackground = function (file) {
+    if (typeof Image === "undefined" || lib.config?.animation === false || shuoyeBackgrounds.has(file)) return;
+    const img = new Image();
+    shuoyeBackgrounds.set(file, img);
+    const load = () => {
+        img.decoding = "async";
+        img.onerror = () => shuoyeBackgrounds.delete(file);
+        img.src = (lib.assetURL || "") + "extension/朔夜/image/" + file;
+        img.decode?.().catch(() => {});
+    };
+    if (window.requestIdleCallback) window.requestIdleCallback(load, {timeout: 1400});
+    else setTimeout(load, 100);
+};
 function warmShuoyeEffects() {
     if (typeof document === "undefined" || !document.body || lib.config.animation === false) return;
     const images = [];
-    for (const file of ["shuoye_sanlun_falun.png","shuoye_chengjinji.jpg"]) {
+    for (const file of ["shuoye_sanlun_falun.png"]) {
         const image = new Image();
         image.src = (lib.assetURL || "") + "extension/朔夜/image/" + file;
         image.decode?.().catch(() => {});
@@ -1477,12 +1496,20 @@ lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
             }
         }
         // 特效框定位：沿用 getLeft()/offsetLeft，与引擎 game.linexy 同一坐标约定（勿改）
-        const boxOf = function (pl) {
+        const linkPl = theme === "bone" && opts?.link ? find(opts.link) : null;
+        const centers = new Map();
+        for (const pl of linkPl ? [...list, linkPl] : list) {
             const W = pl.offsetWidth || 240, H = pl.offsetHeight || 120;
+            const x = (pl.getLeft ? pl.getLeft() : pl.offsetLeft || 0) + W / 2;
+            const y = (pl.getTop ? pl.getTop() : pl.offsetTop || 0) + H / 2;
+            centers.set(pl, {W, H, x, y});
+        }
+        const boxOf = function (pl) {
+            const {W, H, x, y} = centers.get(pl);
             const box = doc.createElement("div");
             box.className = "shuoye-fx-box";
-            box.style.left = ((pl.getLeft ? pl.getLeft() : pl.offsetLeft || 0) + W / 2) + "px";
-            box.style.top = ((pl.getTop ? pl.getTop() : pl.offsetTop || 0) + H / 2) + "px";
+            box.style.left = x + "px";
+            box.style.top = y + "px";
             parent.appendChild(box);
             setTimeout(function () {
                 if (box.parentNode) box.parentNode.removeChild(box);
@@ -1715,7 +1742,6 @@ lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
         if (th === "bone") {
             screenTint("rgba(15,25,20,.85)", 0.26, 620);
             // 分身（召唤物）身上出骸骨与魂雾；被夺技能的原角色由 opts.link 指定，锁链从分身射向它
-            const linkPl = opts && opts.link ? find(opts.link) : null;
             // 骸骨/魂雾只画在召唤物身上：找不到就宁可不画，也不要错到别的角色
             const primary = list;
             for (const pl of primary) {
@@ -1739,12 +1765,10 @@ lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
                 T(mist, [{ opacity: 0, transform: "translate(-50%,-50%) scale(.4)" }, { opacity: .8, offset: .35, transform: "translate(-50%,-50%) scale(1)" }, { opacity: 0, transform: "translate(-50%,-50%) scale(1.2)" }], 900, 0, "ease-out");
                 // 暗色锁链：优先从分身射向被夺取技能的原角色；没有指定就随机方向
                 let dx = 0, dy = 0, chainLen = R * 2.4;
-                const px = (pl.getLeft ? pl.getLeft() : pl.offsetLeft || 0) + b.W / 2;
-                const py = (pl.getTop ? pl.getTop() : pl.offsetTop || 0) + b.H / 2;
+                const {x:px,y:py} = centers.get(pl);
                 if (linkPl && linkPl !== pl) {
-                    const lw = linkPl.offsetWidth || 240, lh = linkPl.offsetHeight || 120;
-                    dx = (linkPl.getLeft ? linkPl.getLeft() : linkPl.offsetLeft || 0) + lw / 2 - px;
-                    dy = (linkPl.getTop ? linkPl.getTop() : linkPl.offsetTop || 0) + lh / 2 - py;
+                    dx = centers.get(linkPl).x - px;
+                    dy = centers.get(linkPl).y - py;
                     chainLen = Math.sqrt(dx * dx + dy * dy) || R * 2.4;
                     const l = Math.sqrt(dx * dx + dy * dy) || 1;
                     dx /= l; dy /= l;
@@ -1825,12 +1849,8 @@ lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
                     let ang = -20;
                     const tgt = list.find(function (p) { return p !== pl; });
                     if (tgt) {
-                        const tw = tgt.offsetWidth || 240;
-                        const th2 = tgt.offsetHeight || 120;
-                        const px0 = (pl.getLeft ? pl.getLeft() : pl.offsetLeft || 0) + b.W / 2;
-                        const py0 = (pl.getTop ? pl.getTop() : pl.offsetTop || 0) + b.H / 2;
-                        const px1 = (tgt.getLeft ? tgt.getLeft() : tgt.offsetLeft || 0) + tw / 2;
-                        const py1 = (tgt.getTop ? tgt.getTop() : tgt.offsetTop || 0) + th2 / 2;
+                        const {x:px0,y:py0} = centers.get(pl);
+                        const {x:px1,y:py1} = centers.get(tgt);
                         ang = (Math.atan2(py1 - py0, px1 - px0) * 180) / Math.PI;
                     }
                     blade(b.box, { len: R * 1.95, ang: ang, curve: 18, thick: 11, glow: "#8fd8ff", color: "#e8f6ff", edge: "#ffffff", trail: 2, dur: Math.round(650 * SAKURA_SLOW) - 420 });
@@ -3422,6 +3442,7 @@ if (!lib.shuoyeIf) {
         domainBackgroundLocal(domainKind) {
             const bgPath = domainKind == "shenminongjiale" ? "extension/朔夜/image/shuoye_hzyr_bg.jpg" : "extension/朔夜/image/shuoye_if_domain.png";
             let node = ui.shuoyeIfDomainNode;
+            const first = !node;
             if (!node) {
                 node = ui.create.div(".background.upper.shuoye-if-domain");
                 // 淡入改成 0.2s：原来 0.8s 太长，“台词已经在念领域名、背景还没出来”就是不共步
@@ -3435,13 +3456,8 @@ if (!lib.shuoyeIf) {
             }
             // 领域换人或换类型时背景也要跟着换（不是只在第一次建立时设）
             node.setBackgroundImage(bgPath);
-            // 先强制一次回流，保证 0.2s 的淡入真的跑得起来。
-            try {
-                void node.offsetWidth;
-            } catch (e) {}
-            try {
-                node.style.opacity = "1";
-            } catch (e) {}
+            node.style.opacity = "1";
+            if (first) node.animate?.([{opacity:0}, {opacity:1}], {duration:200, easing:"ease"});
         },
         domainIntroLocal(target, kind, introId) {
             if (introId && ui.shuoyeLastDomainIntro === introId) return;
@@ -4545,10 +4561,12 @@ if (!lib.shuoyeIf) {
                         document.head.appendChild(style);
                     } catch (e) {}
                 }
-                player.classList.remove("shuoye-if-spin");
-                void player.offsetWidth;
-                player.classList.add("shuoye-if-spin");
-                setTimeout(function () {
+                if (player.classList.contains("shuoye-if-spin")) {
+                    const spin = player.getAnimations?.().find(a => a.animationName === "shuoyeIfSpin");
+                    if (spin) spin.currentTime = 0;
+                } else player.classList.add("shuoye-if-spin");
+                clearTimeout(player._shuoyeSpinTimer);
+                player._shuoyeSpinTimer = setTimeout(function () {
                     try {
                         player.classList.remove("shuoye-if-spin");
                     } catch (e) {}
@@ -6631,6 +6649,31 @@ function shuoyeChunyeyingPlayVideo() {
     return run(path);
 }
 
+// 每端只预排一台隐藏的空机台，待机时无动画、计时器或抽奖结果。
+let shuoyeSlotStandby = null;
+let shuoyeSlotPainted = false;
+function shuoyePrepareSlots() {
+    if (typeof document === "undefined" || !document.head || shuoyeSlotStandby) return;
+    try {
+        const ready = skills.shuoye_zuosha_anim.buildMachine();
+        if (document.body) document.body.appendChild(ready.overlay);
+        shuoyeSlotStandby = ready;
+        // visibility:hidden 只排版，不会栅格化车门、灯带和阴影。空闲时试画一次，
+        // 合成透明度低于 8 位颜色的半个色阶，保持无输入、无动画、无结果。
+        if (!shuoyeSlotPainted && ready.overlay.isConnected && typeof requestAnimationFrame === "function") {
+            const warm = () => {
+                if (shuoyeSlotStandby !== ready || !ready.overlay.isConnected || document.hidden) return;
+                ready.overlay.classList.add("szs-prepaint");
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    ready.overlay.classList.remove("szs-prepaint");
+                    shuoyeSlotPainted = true;
+                }));
+            };
+            if (window.requestIdleCallback) window.requestIdleCallback(warm);
+            else requestAnimationFrame(warm);
+        }
+    } catch {}
+}
 const skills = {
     //怒涛沧岚
 //#noname-kit-begin skill:shuoye_canghai
@@ -10596,6 +10639,7 @@ shuoye_weituan: {
 //#noname-kit-end skill:shuoye_dinghan
 //#noname-kit-begin skill:shuoye_shenxian
     shuoye_shenxian: {
+        init() { lib.shuoyeWarmBackground("shuoye_leizhilvzhe_bg.jpg"); },
         audio: "ext:朔夜/audio/skill:4",
         logAudio: () => false,
         mark: true,
@@ -11138,8 +11182,9 @@ shuoye_weituan: {
                     },
                     backup(links, player) {
                         return {
-                            filterCard(card, player) {
-                                return card == links[1];
+                            shuoyeRing: links[1],
+                            filterCard(card) {
+                                return card === lib.skill.shuoye_shenhe_use_backup.shuoyeRing;
                             },
                             selectCard: -1,
                             check(card) {
@@ -11302,16 +11347,9 @@ shuoye_weituan: {
             return player.getRoundHistory('useSkill', evt => evt.skill == 'shuoye_feichi').length < player.getHp();
         },
         async content(event, trigger, player) {
-            let num = player.getAllHistory('useSkill', evt => evt.skill == 'shuoye_ranshao').length + 1,
-                cards = [];
-            do {
-                num--;
-                var card = get.cardPile(function (cardx) {
-                    if (cards.includes(cardx)) return false;
-                    return get.type(cardx) != get.type(trigger.card)
-                });
-                if (card) cards.push(card);
-            } while (num > 0)
+            const num = player.getAllHistory('useSkill', evt => evt.skill == 'shuoye_ranshao').length + 1;
+            const type = get.type(trigger.card);
+            const cards = Array.from(ui.cardPile.childNodes).filter(card => get.type(card) != type).randomGets(num);
             if (cards.length) player.gain(cards, 'draw');
         },
     },
@@ -11347,7 +11385,9 @@ shuoye_weituan: {
                     return get.type2(card) == types[i];
                 })) {
                     const useType = types[i];
-                    const cardEvent = player.chooseCard([1, num], function (card) {
+                    const room = length - areas.reduce((sum, area) => sum + player.getExpansions(area).length, 0);
+                    if (room <= 0 || num <= 0) break;
+                    const cardEvent = player.chooseCard([1, Math.min(num, room)], function (card) {
                         const evt = this && this.shuoyeZhuangtianType ? this : _status.event;
                         return get.type2(card) == (evt && evt.shuoyeZhuangtianType);
                     });
@@ -11358,7 +11398,9 @@ shuoye_weituan: {
                     });
                     const { bool, cards } = await cardEvent.forResult();
                     if (bool) {
-                        player.addToExpansion(cards, player, "gain2").gaintag.add(areas[i]);
+                        const move = player.addToExpansion(cards, player, "gain2");
+                        move.gaintag.add(areas[i]);
+                        await move;
                         num -= cards.length;
                         if (num <= 0 || areas.reduce((p, c) => p + player.getExpansions(c).length, 0) >= length) break;
                     }
@@ -11445,7 +11487,7 @@ shuoye_weituan: {
                     for (var target of targets) {
                         target.addTempSkill("fengyin");
                     }
-                    var viewAs = new lib.element.VCard({ name: event.result.card.name, isCard: true });
+                    var viewAs = new lib.element.VCard({ name: 'sha', nature: 'fire', isCard: true, storage: { shuoye_zhuangtian_ju: true } });
                     event.result.card = viewAs;
                     event.result.cards = [];
                     event.result._apply_args = {
@@ -11512,7 +11554,7 @@ shuoye_weituan: {
                 ai: {
                     result: {
                         target(player, target) {
-                            return get.effect(target, { name: 'sha', nature: 'thunder', player, player });
+                            return get.effect(target, { name: 'sha', nature: 'thunder' }, player, player);
                         },
                     },
                 },
@@ -11597,8 +11639,9 @@ shuoye_weituan: {
                             return player.getExpansions(area).includes(links[0]);
                         });
                         const next = get.copy(lib.skill.shuoye_yuedan.backups[zhuangtianArea.indexOf(index)]);
+                        next.shuoyeAmmo = links.slice();
                         next.filterCard = function (card) {
-                            return links.includes(card);
+                            return lib.skill.shuoye_yuedan_use_backup.shuoyeAmmo.includes(card);
                         };
                         next.selectCard = -1;
                         next.position = 'x';
@@ -11646,8 +11689,8 @@ shuoye_weituan: {
                     for (var i in event.gaintag_map) {
                         if (['shuoye_zhuangtian_ju', 'shuoye_zhuangtian_shou', 'shuoye_zhuangtian_bu']
                             .some(info => event.gaintag_map[i].includes(info))) return true;
-                        return false;
                     }
+                    return false;
                 },
                 prompt2: `当你每个区域均弃置过一轮牌后，你可以增加一点体力上限，然后选择恢复一点体力或视为使用任意普通锦囊牌`,
                 async content(event, trigger, player) {
@@ -11693,8 +11736,8 @@ shuoye_weituan: {
                     if (!event.xs || !event.xs.length) return false;
                     for (var i in event.gaintag_map) {
                         if (['shuoye_zhuangtian_ju', 'shuoye_zhuangtian_shou', 'shuoye_zhuangtian_bu'].some(info => event.gaintag_map[i].includes(info))) return true;
-                        return false;
                     }
+                    return false;
                 },
                 async content(event, trigger, player) {
                     for (var i in trigger.gaintag_map) {
@@ -11808,7 +11851,7 @@ shuoye_weituan: {
                 content: function (event, trigger, player) {
                     if (trigger.name == "useCard") {
                         player.storage.shuoye_tuji_used = (player.storage.shuoye_tuji_used || 0) + 1;
-                    } else if (trigger.name == "phase" && trigger.phase == "phaseBegin") {
+                    } else if (trigger.name == "phase") {
                         player.storage.shuoye_tuji_used = 0;
                     }
                     player.markSkill("shuoye_tuji_used");
@@ -11827,8 +11870,8 @@ shuoye_weituan: {
             },
             aiOrder: function (player, card, num) {
                 if ((player.storage.shuoye_tuji_used || 0) >= player.hujia) return;
-                var numx = get.info(card).usable;
-                if (typeof numx == "function") numx = num(card, player);
+                var numx = get.info(card)?.usable;
+                if (typeof numx == "function") numx = numx(card, player);
                 if (typeof numx == "number") return num + 10;
             },
         },
@@ -11904,7 +11947,7 @@ shuoye_weituan: {
                     filterCard: () => false,
                     selectCard: -1,
                     viewAs: { name: links[0][2], nature: links[0][3] },
-                    precontent: function () {
+                    precontent: async function (event, trigger, player) {
                         player.changeHujia(-1);
                         player.unmarkAuto('shuoye_chouyan', [event.result.card.name])
                     },
@@ -12060,7 +12103,7 @@ shuoye_diedai: {
         forced: true,
         dutySkill: true,
         getIndex(event, player) {
-            let num = 0, limit = get.info('shuoye_diedai').getLimit;
+            let num = 0, limit = player.storage.shuoye_diedai_limit || get.info('shuoye_diedai').getLimit;
             game.countPlayer2(function (current) {
                 current.getAllHistory("damage", function (evt) {
                     num += evt.num;
@@ -12069,7 +12112,7 @@ shuoye_diedai: {
             return Math.floor(num / limit) - player.getAllHistory('useSkill', evt => evt.skill == 'shuoye_diedai').length;
         },
         filter(event, player) {
-            let num = 0, limit = get.info('shuoye_diedai').getLimit;
+            let num = 0, limit = player.storage.shuoye_diedai_limit || get.info('shuoye_diedai').getLimit;
             game.countPlayer2(function (current) {
                 current.getAllHistory("damage", function (evt) {
                     num += evt.num;
@@ -12267,7 +12310,7 @@ shuoye_diedai: {
                     return (event.name != "phase" || game.phaseNumber == 0) && game.countPlayer() <= 5;
                 },
                 async content(event, trigger, player) {
-                    lib.skill.shuoye_diedai.getLimit = 3;
+                    player.setStorage("shuoye_diedai_limit", 3);
                 },
             },
             effect: {
@@ -12358,9 +12401,10 @@ shuoye_diedai: {
                         var shakeDistance = Math.max(16, Math.min(28, rect.width * 0.18 / zoom));
                         var hitY = impactY - queenHeight / 2;
                         var startY = hitY - 88 / zoom;
+                        var fromTransform = "translate(-50%,-50%) translateY(" + (startY - hitY) + "px) scale(1.12)";
                         var queen = document.createElement("div");
                         var queenId = "shuoyeLuxiQueen" + Date.now() + Math.floor(Math.random() * 10000);
-                        queen.style.cssText = "position:fixed;left:" + centerX + "px;top:" + startY + "px;width:" + queenWidth + "px;height:" + queenHeight + "px;z-index:2147483647;pointer-events:none;transform:translate(-50%,-50%) scale(1.12);filter:drop-shadow(0 8px 8px rgba(0,0,0,.45));";
+                        queen.style.cssText = "position:fixed;left:" + centerX + "px;top:" + hitY + "px;width:" + queenWidth + "px;height:" + queenHeight + "px;z-index:2147483647;pointer-events:none;transform:" + fromTransform + ";filter:drop-shadow(0 8px 8px rgba(0,0,0,.45));";
                         queen.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 180" aria-hidden="true" style="display:block;width:100%;height:100%;overflow:visible">
                             <defs>
                                 <linearGradient id="${queenId}Metal" x1="0" y1="0" x2="1" y2="0">
@@ -12485,18 +12529,18 @@ shuoye_diedai: {
                         if (typeof queen.animate === "function") {
                             var flight = queen.animate(
                                 [
-                                    { offset: 0, top: startY + "px", opacity: 0.18, transform: "translate(-50%,-50%) scale(1.12)" },
-                                    { offset: 0.94, top: (hitY - 2 / zoom) + "px", opacity: 1, transform: "translate(-50%,-50%) scale(1.04)" },
-                                    { offset: 1, top: hitY + "px", opacity: 1, transform: "translate(-50%,-50%) scale(1)" },
+                                    { offset: 0, opacity: 0.18, transform: fromTransform },
+                                    { offset: 0.94, opacity: 1, transform: "translate(-50%,-50%) translateY(" + (-2 / zoom) + "px) scale(1.04)" },
+                                    { offset: 1, opacity: 1, transform: "translate(-50%,-50%) translateY(0px) scale(1)" },
                                 ],
                                 { duration: 850, easing: "cubic-bezier(.42,0,.7,1)", fill: "forwards" }
                             );
                             flight.onfinish = hit;
                         } else {
-                            queen.style.transition = "top 850ms cubic-bezier(.42,0,.7,1), opacity 850ms ease, transform 850ms ease";
-                            void queen.offsetWidth;
-                            queen.style.top = hitY + "px";
-                            queen.style.transform = "translate(-50%,-50%) scale(1)";
+                            queen.style.transition = "transform 850ms cubic-bezier(.42,0,.7,1)";
+                            const drop = () => { queen.style.transform = "translate(-50%,-50%) translateY(0px) scale(1)"; };
+                            if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => requestAnimationFrame(drop));
+                            else setTimeout(drop, 20);
                             setTimeout(hit, 880);
                         }
                         setTimeout(hit, 900);
@@ -12612,7 +12656,7 @@ shuoye_diedai: {
                     backup(links, player) {
                         return {
                             filterCard(card) {
-                                return get.type2(card) == get.type2({ name: links[0][2] }) && card.hasGaintag('shuoye_geming');
+                                return get.type2(card) == get.type2(lib.skill.shuoye_geming_use_backup.viewAs) && card.hasGaintag('shuoye_geming');
                             },
                             check(card) {
                                 return 8 - get.value(card);
@@ -14107,7 +14151,8 @@ shuoye_diedai: {
                     var cards = list[0][1].slice(0).sort(function (a, b) {
                         return get.value(b) - get.value(a);
                     });
-                    return [, cards, cards.splice(2)];
+                    var room = Math.max(0, 7 - _status.event.shuoye_star_count);
+                    return [[], cards, cards.splice(2, room)];
                 })
             } else event.finish();
             'step 2'
@@ -14139,24 +14184,24 @@ shuoye_diedai: {
                 },
                 direct: true,
                 filter: function (event, player) {
-                    return (_status.currentPhase != player || player.isPhaseUsing()) && event.cards && event.cards.length > 0
+                    return !event.shuoyeStarSwap && (_status.currentPhase != player || player.isPhaseUsing()) &&
+                        event.cards?.some(card => player.getCards('h').includes(card));
                 },
                 content: function () {
                     'step 0'
                     var next = player.chooseToMove('请将其中任意张牌置入或置换', true);
                     next.set('list', [
-                        ['获得牌', trigger.cards],
+                        ['获得牌', trigger.cards.filter(card => player.getCards('h').includes(card))],
                         ['星', player.getExpansions('shuoye_qunxing')],
                     ]);
                     next.set('shuoye_star_count', player.getExpansions('shuoye_qunxing').length);
                     next.set('filterMove', function (from, to, moved) {
                         if (typeof to != 'number') return true;
-                        var start = _status.event.shuoye_star_count;
                         if (to == 0 && moved[0].length >= _status.event.shuoye_cards_len) return false;
-                        if (to == 1 && (start > 6)) return false;
+                        if (to == 1 && moved[1].length >= 7) return false;
                         return true;
                     });
-                    next.set('shuoye_cards_len', trigger.cards.length);
+                    next.set('shuoye_cards_len', next.list[0][1].length);
                     next.set('filterOk', function (moved) {
                         let len = 0;
                         try {
@@ -14169,15 +14214,17 @@ shuoye_diedai: {
                         var cards = list[0][1].slice(0).sort(function (a, b) {
                             return get.value(b) - get.value(a);
                         });
-                        return [cards, cards.splice(2)];
+                        var stars = list[1][1].slice();
+                        return [cards, stars.concat(cards.splice(2, Math.max(0, 7 - stars.length)))];
                     });
                     'step 1'
                     if (result.bool) {
                         var top = result.moved[0];
                         var bottom = result.moved[1];
                         var cards = top.filter(card => !trigger.cards.includes(card));
-                        player.gain(cards, 'draw', 'fromStorage');
-                        player.addToExpansion(bottom, 'giveAuto', player).gaintag.add('shuoye_qunxing');
+                        var added = bottom.filter(card => trigger.cards.includes(card) && player.getCards('h').includes(card));
+                        if (cards.length) player.gain(cards, 'draw', 'fromStorage').set('shuoyeStarSwap', true);
+                        if (added.length) player.addToExpansion(added, 'giveAuto', player).gaintag.add('shuoye_qunxing');
                     }
                 },
                 sub: true,
@@ -14327,8 +14374,8 @@ shuoye_diedai: {
             if (!event.xs || !event.xs.length) return false;
             for (var i in event.gaintag_map) {
                 if (event.gaintag_map[i].includes('shuoye_qunxing')) return true;
-                return false;
             }
+            return false;
         },
         content: function () {
             'step 0'
@@ -14987,13 +15034,14 @@ shuoye_diedai: {
                 locked: false,
                 content: function () {
                     'step 0'
-                    event.count = trigger.num;
+                    event.count = Math.floor(trigger.num);
+                    if (!(event.count > 0)) { event.finish(); return; }
                     'step 1'
                     event.count--;
                     player.draw();
                     if (player.countMark('shuoye_benghuai') < 14) player.addMark('shuoye_benghuai');
                     'step 2'
-                    if (event.count) event.goto(1)
+                    if (event.count > 0) event.goto(1)
                 },
                 sub: true,
                 "_priority": 0,
@@ -15153,6 +15201,7 @@ shuoye_diedai: {
             'step 0'
             var cards = get.cards(7);
             game.cardsGotoOrdering(cards);
+            event.shuoyeViewed = cards.slice();
             var next = player.chooseToMove();
             next.set('list', [
                 ['牌堆顶', cards],
@@ -15165,14 +15214,15 @@ shuoye_diedai: {
                 return moved[2].every(card => get.type2(card) == get.type2(moved[2][0]));
             });
             next.set('processAI', function (list) {
-                var cards = list[0][1], player = _status.event.player;
-                var target = (_status.event.getTrigger().name == 'phaseZhunbei') ? player : player.next;
+                var cards = list[0][1].slice(), player = _status.event.player;
+                if (!cards.length) return [[], [], []];
+                var target = (_status.event.getTrigger()?.name == 'phaseZhunbei') ? player : player.next;
                 var att = get.sgn(get.attitude(player, target));
                 var top = [];
                 var judges = target.getCards('j');
                 var stopped = false;
                 if (player != target || !target.hasWuxie()) {
-                    for (var i = 0; i < judges.length; i++) {
+                    for (var i = 0; cards.length && i < judges.length; i++) {
                         var judge = get.judge(judges[i]);
                         cards.sort(function (a, b) {
                             return (judge(b) - judge(a)) * att;
@@ -15204,6 +15254,14 @@ shuoye_diedai: {
                 return [top, bottom, [gain]];
             });
             'step 1'
+            if (!result?.bool || !result.moved) {
+                for (const card of event.shuoyeViewed.slice().reverse()) {
+                    if (card.parentNode == ui.ordering) ui.cardPile.insertBefore(card, ui.cardPile.firstChild);
+                }
+                game.updateRoundNumber();
+                event.finish();
+                return;
+            }
             var top = result.moved[0];
             var bottom = result.moved[1];
             var gain = result.moved[2];
@@ -15252,7 +15310,7 @@ shuoye_diedai: {
         },
         mod: {
             maxHandcardBase: function (player, num) {
-                return player.maxHp + player.getStorage('shuoye_jiugong');
+                return player.maxHp + player.countMark('shuoye_jiugong');
             },
         },
         marktext: "宫",
@@ -15355,15 +15413,16 @@ shuoye_diedai: {
         direct: true,
         charlotte: true,
         filter: function (event, player) {
-            return game.hasPlayer(current => current.countDiscardableCards('he', player));
+            return game.hasPlayer(current => current.countDiscardableCards(player, 'he'));
         },
         content: function () {
             'step 0'
-            event.count = trigger.num;
+            event.count = Math.floor(trigger.num);
+            if (!(event.count > 0)) { event.finish(); return; }
             'step 1'
             event.count--;
             player.chooseTarget('你可以弃置一名角色的一张牌', function (card, player, target) {
-                return target.countDiscardableCards('he', player);
+                return target.countDiscardableCards(player, 'he');
             });
             'step 2'
             if (result.bool) {
@@ -15372,13 +15431,14 @@ shuoye_diedai: {
                 player.discardPlayerCard('he', target, true);
             }
             'step 3'
-            if (event.count && game.hasPlayer(current => current.countDiscardableCards('he', player))) event.goto(1);
+            if (event.count > 0 && game.hasPlayer(current => current.countDiscardableCards(player, 'he'))) event.goto(1);
         },
         "_priority": 0,
     },
 //#noname-kit-end skill:shuoye_wuxing_zhuque2
 //#noname-kit-begin skill:shuoye_wuxing_canglong
     "shuoye_wuxing_canglong": {
+        onremove: true,
         trigger: {
             player: ["useCard", "useCardAfter"],
         },
@@ -15393,7 +15453,7 @@ shuoye_diedai: {
             'step 0'
             if (event.triggername == 'useCardAfter') {
                 player.storage.shuoye_wuxing_canglong = get.number(trigger.card);
-                player.markSkill('xingtu');
+                player.markSkill('shuoye_wuxing_canglong');
                 event.finish();
                 return;
             }
@@ -15487,7 +15547,7 @@ shuoye_diedai: {
                     },
                     position: 'hse',
                     viewAs: { name: links[0][2], nature: links[0][3] },
-                    precontent: function () {
+                    precontent: async function (event, trigger, player) {
                         player.addTempSkill('shuoye_wuxing_qilin2');
                     },
                 }
@@ -15627,9 +15687,9 @@ shuoye_diedai: {
             },
             backup(links, player) {
                 return {
-                    filterCard(card, player) {
-                        if ((links[0][2]) == 'lebu') return get.color(card) == 'red';
-                        else if ((links[0][2]) == 'jiedao' || (links[0][2]) == 'wuxie') return get.color(card) == 'black';
+                    filterCard(card) {
+                        const name = lib.skill.shuoye_baishe_backup.viewAs.name;
+                        return get.color(card) == (name == 'lebu' ? 'red' : 'black');
                     },
                     popname: true,
                     check(card) {
@@ -15701,14 +15761,14 @@ shuoye_diedai: {
             game.delay();
             'step 3'
             var current = event.targets1.shift();
-            if (current.isIn()) current.damage();
+            if (current && current.isIn()) current.damage(player, 1);
             if (event.targets1.length) event.redo();
             'step 4'
             game.playAudio('../extension', '朔夜', 'audio/shuoye_xinyue_end.mp3');
             game.delay();
             'step 5'
             var cur = event.targets2.shift();
-            if (cur.isIn() && cur.countCards('e')) {
+            if (cur && cur.isIn() && cur.countCards('e')) {
                 if (cur.countCards('e')) {
                     cur.discard(cur.getCards('e'));
                 }
@@ -16461,7 +16521,7 @@ shuoye_diedai: {
                     onuse: function () {
                         _status.event.addCount = false;
                     },
-                    precontent: function () {
+                    precontent: async function (event, trigger, player) {
                         player.addTempSkill('shuoye_lianjin_used');
                         player.markAuto('shuoye_lianjin_used', [event.result.card.name])
                     },
@@ -16473,7 +16533,7 @@ shuoye_diedai: {
         },
         hiddenCard: function (player, name) {
             if (!lib.inpile.contains(name)) return false;
-            if (!player.storage.shuoye_kuanghuan) return false;
+            if (!player.storage.shuoye_kuanghuan || player.getStorage('shuoye_lianjin_used').includes(name)) return false;
             var type = get.type2(name);
             return (type == 'basic' || type == 'trick') && player.countCards('she') > 0 && get.cardNameLength(name) == player.storage.shuoye_kuanghuan;
         },
@@ -17535,7 +17595,7 @@ shuoye_diedai: {
                 prompt: "",
                 async content(event, trigger, player) {
                     if (player.storage.shuoye_zhongzhan_effect) delete player.storage.shuoye_zhongzhan_effect;
-                    await player.addAdditionalSkills("dchuanli_sunquan", "wushuang");
+                    await player.addAdditionalSkills("shuoye_zhongzhan_effect", "wushuang");
                     player.addSkill("shuoye_zhongzhan_effect");
                 },
                 ai: {
@@ -19956,6 +20016,7 @@ shuoye_diedai: {
             return !player.awakenedSkills.includes("shuoye_zuosha");
         },
         init(player) {
+            shuoyePrepareSlots();
             player.storage.shuoye_zuosha = false;
             if (!player.hasSkill("shuoye_zuosha_refresh")) player.addSkill("shuoye_zuosha_refresh");
             if (!player.hasSkill("shuoye_zuosha_bufftimer")) player.addSkill("shuoye_zuosha_bufftimer");
@@ -21097,23 +21158,23 @@ shuoye_diedai: {
         sub: true,
         popup: false,
         silent: true,
-        effect(specs2, labels2, fail, power, jackpot) {
-                    if (!document.body) return;
+        buildMachine() {
                     if (!document.getElementById("szs-style-jade-6")) {
                         const style = document.createElement("style");
                         style.id = "szs-style-jade-6";
                         style.innerHTML = [
-                            ".szs-overlay{position:fixed;left:0;top:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.62);opacity:0;transition:opacity .25s linear;pointer-events:none;font-family:sans-serif;}",
-                            ".szs-overlay.show{opacity:1}",
-                            ".szs-machine{position:relative;width:760px;height:480px;border-radius:26px;background:linear-gradient(160deg,#036849,#00271f 60%);border:4px solid #f5c451;box-shadow:0 0 26px rgba(52,255,147,.58),inset 0 0 30px rgba(16,255,126,.38);display:flex;flex-direction:column;align-items:center;padding:40px 20px 12px;box-sizing:border-box;transform:scale(.85);transition:transform .35s cubic-bezier(.2,1.4,.4,1),box-shadow .3s;}",
-                            ".szs-machine.hit{box-shadow:0 0 46px rgba(33,255,141,.95),inset 0 0 44px rgba(35,255,135,.65);}",
+                            ".szs-standby{visibility:hidden;transition:none!important}.szs-standby.szs-prepaint{visibility:visible;opacity:.001;transform:translateZ(0)}.szs-standby *,.szs-standby *:before,.szs-standby *:after{animation:none!important;transition:none!important}.szs-standby,.szs-overlay{contain:strict;position:fixed;left:0;top:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.62);opacity:0;transition:opacity .25s linear;pointer-events:none;font-family:sans-serif;}",
+                            ".szs-overlay.show{opacity:1}.szs-overlay .szs-machine{animation:szsEnter .35s cubic-bezier(.2,1.4,.4,1) 60ms backwards}@keyframes szsEnter{from{transform:scale(var(--szs-from))}}.szs-overlay .szs-door{animation:szsOpen .26s linear var(--open) both}@keyframes szsOpen{to{transform:translateX(var(--side));opacity:0}}.szs-overlay .szs-strip{animation:szsRoll .32s linear 12}@keyframes szsRoll{from{transform:translateY(-400px)}to{transform:translateY(0)}}",
+                            ".szs-machine{position:relative;width:760px;height:480px;border-radius:26px;background:linear-gradient(160deg,#036849,#00271f 60%);border:4px solid #f5c451;box-shadow:0 0 26px rgba(52,255,147,.58),inset 0 0 30px rgba(16,255,126,.38);display:flex;flex-direction:column;align-items:center;padding:40px 20px 12px;box-sizing:border-box;transform:scale(.85);transition:none;}",
+                            ".szs-machine:before,.szs-machine:after{content:'';position:absolute;inset:-4px;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity .3s}.szs-machine:before{box-shadow:0 0 46px rgba(33,255,141,.95),inset 0 0 44px rgba(35,255,135,.65)}.szs-machine.hit:before{opacity:1}.szs-machine.szs-prize:before{box-shadow:0 0 28px #6effb5,inset 0 0 32px #18ab93}.szs-machine.szs-prize:after{box-shadow:0 0 46px #cdff74,inset 0 0 42px #06874d;animation:szsPulse .52s linear alternate 6}@keyframes szsPulse{to{opacity:1}}",
                             ".szs-title{font-size:28px;letter-spacing:8px;color:#ffd97a;text-shadow:0 0 10px rgba(255,180,60,.9);font-weight:700;}",
                             ".szs-sub{font-size:14px;color:#baffd9;letter-spacing:3px;margin-top:2px;}",
                             ".szs-machine .szs-sub{position:relative;display:flex;justify-content:space-between;align-items:center;width:474px;font:bold 23px/36px serif;letter-spacing:6px;color:white;background:#022b20;border:1px solid #62e399;border-radius:5px;padding:0 9px;text-shadow:0 0 7px #1fff85;margin:0;box-shadow:0 3px #001c19}",
                             ".szs-machine .szs-sub b{position:relative;background:#adee77;color:#033c28;padding:1px 9px;font:bold 13px/20px sans-serif;letter-spacing:2px;border-radius:3px}",
+                            ".szs-rail>div{animation:szsBall 1.6s linear 4}@keyframes szsBall{"+Array.from({length:21},(_,j)=>j*5+"%{transform:translate("+(j%2?17:-17)+"px,"+j*20+"px)}").join("")+"}",
                             ".szs-lamps{position:absolute;inset:7px;border-radius:19px;border:1px solid #73ffb3;box-shadow:inset 0 0 12px #39f486;pointer-events:none}",
-                            ".szs-lamps:before,.szs-lamps:after{content:'';position:absolute;left:18px;right:18px;height:10px;background:radial-gradient(circle,#fff 1px,#7dff97 3px,#159b55 4px,transparent 5px) 0 0/17px 10px;animation:szsBulbs 1s linear 7}",
-                            ".szs-lamps:before{top:4px}.szs-lamps:after{bottom:4px}@keyframes szsBulbs{to{background-position:34px 0}}",
+                            ".szs-lamps>i{position:absolute;left:18px;right:18px;height:10px;overflow:hidden}.szs-lamps>i:before{content:'';position:absolute;inset:0 0 0 -34px;background:radial-gradient(circle,#fff 1px,#7dff97 3px,#159b55 4px,transparent 5px) 0 0/17px 10px;animation:szsBulbs 1s linear 7}",
+                            ".szs-lamps>i:first-child{top:4px}.szs-lamps>i:last-child{bottom:4px}@keyframes szsBulbs{to{transform:translateX(34px)}}",
                             ".szs-machine .szs-track{position:absolute;top:373px;width:478px;height:28px;border-bottom:2px solid #80ffb8;overflow:hidden;background:repeating-linear-gradient(90deg,#a0ffd033 0 1px,transparent 1px 15px) 0 100%/100% 5px no-repeat}",
                             ".szs-track svg{position:absolute;animation:szsTrain 2.45s linear 3}@keyframes szsTrain{from{transform:translateX(-155px)}to{transform:translateX(490px)}}",
                             ".szs-machine .szs-slots{position:relative;display:flex;gap:22px;margin-top:18px;align-items:center}",
@@ -21162,7 +21223,7 @@ shuoye_diedai: {
                             "@keyframes szsBurst{0%{opacity:1;transform:translate(-50%,-50%) scale(.4)}100%{opacity:0;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(1.1)}}",
                             ".szs-ring{position:absolute;left:50%;top:48%;width:46px;height:46px;margin-left:-23px;margin-top:-23px;border-radius:50%;border:3px solid #ffd75e;pointer-events:none;animation:szsRing 1.15s ease-out forwards;}",
                             "@keyframes szsRing{0%{opacity:.9;transform:scale(.35)}100%{opacity:0;transform:scale(6)}}",
-                            ".szs-rainbow{position:absolute;left:50%;top:50%;width:800px;height:520px;margin-left:-400px;margin-top:-260px;border-radius:32px;background:conic-gradient(from 0deg,#00ea90,#dcff71,#00843d,#50ffd7,#00a553,#bdffa3,#00ff80,#00ea90);filter:blur(22px);opacity:0;transition:opacity .5s linear;animation:szsRainbowSpin 7s linear infinite;pointer-events:none;}",
+                            ".szs-rainbow{position:absolute;left:50%;top:50%;width:800px;height:520px;margin-left:-400px;margin-top:-260px;border-radius:32px;background:conic-gradient(from 0deg,#00ea90,#dcff71,#00843d,#50ffd7,#00a553,#bdffa3,#00ff80,#00ea90);filter:blur(22px);opacity:0;transition:opacity .5s linear;pointer-events:none;}",
                             "@keyframes szsRainbowSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}",
                             ".szs-glow{position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:0;background:radial-gradient(circle at 50% 42%,var(--szs-glow-color,#ffdc82),transparent 72%);animation:szsGlowBreath 6.4s ease-in-out infinite,szsGlowColor 22s linear infinite;}",
                             "@property --szs-glow-color{syntax:'<color>';inherits:false;initial-value:#ffdc82;}",
@@ -21171,20 +21232,9 @@ shuoye_diedai: {
                         ].join("");
                         document.head.appendChild(style);
                     }
-                    const zoom = game.documentZoom || 1;
-                    const W = (document.documentElement.clientWidth || window.innerWidth) / zoom;
-                    const H = (document.documentElement.clientHeight || window.innerHeight) / zoom;
-                    const overlay = document.createElement("div");
-                    overlay.className = "szs-overlay";
-                    overlay.style.width = W + "px";
-                    overlay.style.height = H + "px";
-                    document.body.appendChild(overlay);
                     const machine = document.createElement("div");
                     machine.className = "szs-machine";
-                    const scale = Math.max(.1, Math.min(1, (W - 32) / 858, (H - 20) / 500));
-                    machine.style.flexShrink = "0";
-                    machine.style.transform = "scale(" + scale * 0.85 + ")";
-                    machine.innerHTML = '<div class="szs-lamps"></div><div class="szs-sub"><b>急行</b> 私鉄純愛列車 <b>CR</b></div>'+
+                    machine.innerHTML = '<div class="szs-lamps"><i></i><i></i></div><div class="szs-sub"><b>急行</b> 私鉄純愛列車 <b>CR</b></div>'+
                         '<div class="szs-track"><svg viewBox="0 0 160 28" width="154" height="27" fill="#a1ffcc"><path d="M1 6h109q20 0 45 15H1z"/><path fill="#004a2d" d="M3 9h109l23 7H3z"/><path stroke="#99ffd3" stroke-width="3" stroke-dasharray="3 11" d="M5 9h103v7H5z"/><path d="M2 24h148v1H2z"/></svg></div>';
                     // 双侧钉板与弹珠只表现运动，牌面仍取主机已生成的三张牌。
                     machine.style.background = "repeating-linear-gradient(125deg,#5eff9c0a 0 1px,transparent 1px 5px),radial-gradient(ellipse at 50% 65%,#0cbe6f,#006044 50%,#001d17 78%)";
@@ -21199,9 +21249,7 @@ shuoye_diedai: {
                             const ball = document.createElement("div");
                             ball.style.cssText = "position:absolute;left:30px;top:-16px;width:14px;height:14px;border-radius:50%;background:radial-gradient(circle at 30% 24%,white 10%,#cad5ef 26%,#354264 59%,white 85%);box-shadow:0 0 7px cyan";
                             rail.appendChild(ball);
-                            ball.animate?.(Array.from({length:21}, (_, j) => ({
-                                transform: "translate(" + (j % 2 ? 17 : -17) + "px," + j * 20 + "px)"
-                            })), {duration:1600, delay:i*400+(side==="left"?0:190), iterations:4});
+                            ball.style.animationDelay = (i*400+(side==="left"?0:190))+"ms";
                         }
                     }
                     const slots = document.createElement("div");
@@ -21223,12 +21271,11 @@ shuoye_diedai: {
                     const badge = document.createElement("div");
                     badge.className = "szs-badge";
                     const portrait = document.createElement("img");
+                    portrait.decoding = "async";
                     portrait.src = (lib.assetURL || "") + "extension/朔夜/image/shuoye_chengjinji.jpg";
+                    portrait.decode?.().catch(() => {});
                     badge.appendChild(portrait);
                     machine.appendChild(badge);
-                    handle.firstChild.animate?.([{transform:"perspective(360px) rotateX(0deg)"},{transform:"perspective(360px) rotateX(-162deg)",offset:.49},{transform:"perspective(360px) rotateX(-162deg)",offset:.61},{transform:"perspective(360px) rotateX(0deg)"}],{duration:850,delay:100,easing:"ease-in-out"});
-                    push.animate?.([{transform:"translateY(0)"},{transform:"translateY(5px) scale(.92)"},{transform:"translateY(0)"}],{duration:320,delay:3340});
-                    for (let index=0;index<3;index++) setTimeout(()=>panel.children[index].classList.add("on"), 750+980*index);
                     const title = document.createElement("div");
                     title.className = "szs-title";
                     title.style.marginTop = "19px";
@@ -21238,21 +21285,9 @@ shuoye_diedai: {
                     bar.className = "szs-effectbar";
                     bar.textContent = "領域展開　◆　坐殺博徒";
                     machine.appendChild(bar);
-                    overlay.appendChild(machine);
-                    const rainbow = document.createElement("div");
-                    rainbow.className = "szs-rainbow";
-                    rainbow.style.opacity = "0";
-                    overlay.insertBefore(rainbow, machine);
-                    const cards = [];
-                    setTimeout(function () {
-                        overlay.classList.add("show");
-                    }, 20);
-                    setTimeout(function () {
-                        machine.style.transform = "scale(" + scale + ")";
-                    }, 60);
-                    try {
-                    for (let i = 0; i < specs2.length; i++) {
-                        const spec = specs2[i];
+                    const reels = [];
+                    for (let i = 0; i < 3; i++) {
+                        const doors = [];
                         const slot = document.createElement("div");
                         slot.className = "szs-slot";
                         slot.style.overflow = "hidden";
@@ -21264,8 +21299,10 @@ shuoye_diedai: {
                             door.style.left = side < 0 ? "0" : "50%";
                             door.innerHTML = '<div style="position:absolute;inset:16px 8px 88px;border:3px solid #264836;border-radius:8px;background:linear-gradient(125deg,#01261c 30%,#429676 31% 42%,#1d5645 43% 47%,#529679 48% 52%,#073529 53%)"></div>';
                             slot.appendChild(door);
-                            door.animate?.([{transform:"translateX(0)"},{transform:"translateX("+side*100+"%)",opacity:0}],{duration:260,delay:80+i*120,fill:"both"});
-                            setTimeout(()=>door.remove(),365+i*120);
+                            door.className = "szs-door";
+                            door.style.setProperty("--side", side * 100 + "%");
+                            door.style.setProperty("--open", (80 + i * 120) + "ms");
+                            doors.push(door);
                         }
                         const reel = document.createElement("div");
                         reel.style.cssText = "position:absolute;inset:0;overflow:hidden;border-radius:10px;background:linear-gradient(#022419,#038357,#022419)";
@@ -21274,69 +21311,110 @@ shuoye_diedai: {
                         strip.innerHTML = "7<br>◆<br>3<br>♥<br>7<br>◆";
                         reel.appendChild(strip);
                         slot.appendChild(reel);
-                        strip.animate?.([{transform:"translateY(-400px)"},{transform:"translateY(0)"}], {duration:320,iterations:12});
-                        setTimeout(() => reel.remove(), 750 + i * 980);
-                        // 独立展示牌，直接读取本局牌名、点数与花色，不向牌堆或 special 创建实体牌。
-                        const card = document.createElement("div");
-                        card.className = "szs-ticket";
-                        const [pip,ink,glow,fg] = ({
-                            heart:["♥","#601024","#ed5d50","#b81932"],
-                            diamond:["♦","#481349","#d84ca7","#ba1246"],
-                            club:["♣","#012b25","#17b083","#082f24"],
-                            spade:["♠","#101641","#485fcd","#13183c"]
-                        })[spec.suit] || ["","black","#666","black"];
-                        card.style.setProperty("--ink",ink);
-                        card.style.setProperty("--glow",glow);
-                        card.style.setProperty("--pip",fg);
-                        const label = (name,text) => {
-                            const part = document.createElement("span");
-                            part.className = "szs-"+name;
-                            part.textContent = text;
-                            card.appendChild(part);
-                            return part;
-                        };
-                        label("legend","◆ "+["壱","弐","参"][i]+" ◆");
-                        const rank = label("rank",get.strNumber(spec.number)||spec.number);
-                        rank.appendChild(document.createElement("br"));
-                        rank.appendChild(document.createTextNode(pip));
-                        label("pip",pip);
-                        const art=label("art","");
-                        const image=document.createElement("img");
-                        image.src=(lib.assetURL||"")+"image/card/"+spec.name+".png";
-                        image.onerror=()=>{ image.remove(); art.textContent=pip; art.style.cssText="font:70px/96px serif;color:"+fg; };
-                        art.appendChild(image);
-                        const name=label("cname",get.translation(spec.name));
-                        if(name.textContent.length>=4) name.style.fontSize="19px";
-                        card.classList.add("szs-enginecard");
-                        card.style.margin = "0";
-                        card.style.position = "absolute";
-                        card.style.left = "50%";
-                        card.style.top = "50%";
-                        card.style.transformOrigin = "center center";
-                        card.style.opacity = "0";
-                        card.style.transition = "transform .95s cubic-bezier(.2,.9,.25,1), opacity .55s linear, filter .3s linear";
-                        slot.appendChild(card);
+                        strip.className = "szs-strip";
                         slots.appendChild(slot);
-                        cards.push(card);
+                        reels.push({slot, reel, doors});
                     }
-                    } catch (e) { console.warn("[朔夜] 机台展示牌", e); }
+                    const overlay = document.createElement("div");
+                    overlay.className = "szs-standby";
+                    overlay.setAttribute("aria-hidden", "true");
+                    overlay.style.width = "100%";
+                    overlay.style.height = "100%";
+                    machine.style.flexShrink = "0";
+                    overlay.appendChild(machine);
+                    return {machine, panel, handle, push, slots, title, bar, overlay, reels};
+        },
+        effect(specs2, labels2, fail, power, jackpot) {
+                    if (!document.body) return;
+                    const {machine, panel, handle, push, title, bar, overlay, reels} =
+                        shuoyeSlotStandby || lib.skill.shuoye_zuosha_anim.buildMachine();
+                    shuoyeSlotStandby = null;
+                    const zoom = game.documentZoom || 1;
+                    const W = (window.innerWidth || document.documentElement.clientWidth) / zoom;
+                    const H = (window.innerHeight || document.documentElement.clientHeight) / zoom;
+                    overlay.className = "szs-overlay";
+                    overlay.removeAttribute("aria-hidden");
+                    overlay.style.width = W + "px";
+                    overlay.style.height = H + "px";
+                    const scale = Math.max(.1, Math.min(1, (W - 32) / 858, (H - 20) / 500));
+                    machine.style.setProperty("--szs-from", String(scale * .85));
+                    machine.style.transform = "scale(" + scale + ")";
+                    handle.firstChild.animate?.([{transform:"perspective(360px) rotateX(0deg)"},{transform:"perspective(360px) rotateX(-162deg)",offset:.49},{transform:"perspective(360px) rotateX(-162deg)",offset:.61},{transform:"perspective(360px) rotateX(0deg)"}],{duration:850,delay:100,easing:"ease-in-out"});
+                    push.animate?.([{transform:"translateY(0)"},{transform:"translateY(5px) scale(.92)"},{transform:"translateY(0)"}],{duration:320,delay:3340});
+                    for (let index=0;index<3;index++) setTimeout(()=>panel.children[index].classList.add("on"), 750+980*index);
+                    const rainbow = document.createElement("div");
+                    rainbow.className = "szs-rainbow";
+                    rainbow.style.opacity = "0";
+                    overlay.insertBefore(rainbow, machine);
+                    const cards = [];
+                    const started = performance.now();
                     setTimeout(function () {
-                        for (let i = 0; i < cards.length; i++) {
-                            (function (card, index) {
-                                const naturalW = card.offsetWidth || 108;
-                                const naturalH = card.offsetHeight || 150;
-                                const fit = Math.min(135 / naturalW, 195 / naturalH);
-                                card.style.transition = "none";
-                                card.style.transform = "translate(-50%,-50%) translateY(-48px) scale(" + fit * 0.72 + ") rotateX(80deg)";
-                                void card.offsetWidth;
+                        overlay.classList.add("show");
+                    }, 20);
+                    try {
+                    for (let i = 0; i < specs2.length; i++) {
+                        const spec = specs2[i];
+                        const {slot, reel, doors} = reels[i];
+                        setTimeout(() => doors.forEach(door => door.remove()), 365 + i * 120);
+                        setTimeout(() => reel.remove(), 750 + i * 980);
+                        // 每张牌分开准备，避开机台首帧，揭牌仍以开场时刻为准。
+                        setTimeout(() => {
+                            if (!overlay.isConnected) return;
+                            try {
+                                // 独立展示牌，直接读取本局牌名、点数与花色，不向牌堆或 special 创建实体牌。
+                                const card = document.createElement("div");
+                                card.className = "szs-ticket";
+                                const [pip,ink,glow,fg] = ({
+                                    heart:["♥","#601024","#ed5d50","#b81932"],
+                                    diamond:["♦","#481349","#d84ca7","#ba1246"],
+                                    club:["♣","#012b25","#17b083","#082f24"],
+                                    spade:["♠","#101641","#485fcd","#13183c"]
+                                })[spec.suit] || ["","black","#666","black"];
+                                card.style.setProperty("--ink",ink);
+                                card.style.setProperty("--glow",glow);
+                                card.style.setProperty("--pip",fg);
+                                const label = (name,text) => {
+                                    const part = document.createElement("span");
+                                    part.className = "szs-"+name;
+                                    part.textContent = text;
+                                    card.appendChild(part);
+                                    return part;
+                                };
+                                label("legend","◆ "+["壱","弐","参"][i]+" ◆");
+                                const rank = label("rank",get.strNumber(spec.number)||spec.number);
+                                rank.appendChild(document.createElement("br"));
+                                rank.appendChild(document.createTextNode(pip));
+                                label("pip",pip);
+                                const art=label("art","");
+                                const image=document.createElement("img");
+                                image.decoding = "async";
+                                image.src=(lib.assetURL||"")+"image/card/"+spec.name+".png";
+                                image.onerror=()=>{ image.remove(); art.textContent=pip; art.style.cssText="font:70px/96px serif;color:"+fg; };
+                                art.appendChild(image);
+                                const name=label("cname",get.translation(spec.name));
+                                if(name.textContent.length>=4) name.style.fontSize="19px";
+                                card.classList.add("szs-enginecard");
+                                card.style.margin = "0";
+                                card.style.position = "absolute";
+                                card.style.left = "50%";
+                                card.style.top = "50%";
+                                // 票面尺寸由 .szs-ticket 的 border-box 固定，避免每张牌写样式后强制同步布局。
+                                const fit = Math.min(135 / 134, 195 / 194);
+                                card.style.transform = "translate(-50%,-50%) translateY(-48px) scale(" + fit * .72 + ") rotateX(80deg)";
+                                card.style.transformOrigin = "center center";
+                                card.style.opacity = "0";
                                 card.style.transition = "transform .95s cubic-bezier(.2,.9,.25,1), opacity .55s linear, filter .3s linear";
-                                setTimeout(function () {
+                                slot.appendChild(card);
+                                cards.push(card);
+                                setTimeout(() => {
                                     card.style.transform = "translate(-50%,-50%) scale(" + fit + ")";
                                     card.style.opacity = "1";
-                                }, 420 + index * 980);
-                            })(cards[i], i);
-                        }
-                    }, 80);
+                                }, Math.max(0, started + 500 + i * 980 - performance.now()));
+                            } catch (e) { console.warn("[朔夜] 机台展示牌", e); }
+                        }, 145 + i * 550);
+                    }
+                    } catch (e) { console.warn("[朔夜] 机台展示牌", e); }
+                    if (!overlay.isConnected) document.body.appendChild(overlay);
                     const palette = ["#d0ff86","#efffbb","#9aff9d","#22ffab","#68fff0","#ffd880","#ffffff"];
                     const spawnBurst = function (count, baseDistance, sizeScale) {
                         for (let i = 0; i < count; i++) {
@@ -21404,16 +21482,15 @@ shuoye_diedai: {
                                 cards[i].classList.add("szs-hit");
                             }
                             try {
-                                rainbow.style.opacity = "0.38";
+                                rainbow.style.animation = "szsRainbowSpin 7s linear -3.8s infinite";
+                            rainbow.style.opacity = "0.38";
                             } catch (e) {}
                             playEffects();
                         }
                         if (jackpot) {
                             title.textContent = "大 当 り";
                             title.style.color = "#f2ffa3";
-                            machine.animate?.([{boxShadow:"0 0 28px #6effb5, inset 0 0 32px #18ab93"},
-                                {boxShadow:"0 0 46px #cdff74, inset 0 0 42px #06874d"}],
-                                {duration:520, direction:"alternate", iterations:6});
+                            machine.classList.add("szs-prize");
                         }
                         bar.textContent = labels2.join("　");
                     }, 3800);
@@ -21422,6 +21499,7 @@ shuoye_diedai: {
                     }, 7000);
                     setTimeout(function () {
                         if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+                        shuoyePrepareSlots();
                     }, 7450);
         },
     },
@@ -21588,14 +21666,10 @@ shuoye_diedai: {
                 const boltLong = perfLow ? 4 : 8;
                 const MIX = "#d9a0ff";
 
-                ["szs-jz-duel-fx-style", "szs-jz-duel-fx-style2"].forEach((oldId) => {
-                    try {
-                        const old = document.getElementById(oldId);
-                        if (old) old.remove();
-                    } catch (e) {}
-                });
+                // 样式为固定文本，后续交锋直接复用，不重启同场其他对波的动画。
                 const styleId = "szs-jz-duel-fx-style2";
-                {
+                if (!document.getElementById(styleId)) {
+                    document.getElementById("szs-jz-duel-fx-style")?.remove();
                     const style = document.createElement("style");
                     style.id = styleId;
                     style.textContent = `
@@ -21704,6 +21778,7 @@ shuoye_diedai: {
                 const reached = new Promise((resolve) => {
                     resolveReached = resolve;
                 });
+                let clashStop = null;
                 let clashTimer = null;
                 let leakTimer = null;
                 let moteTimer = null;
@@ -21852,7 +21927,7 @@ shuoye_diedai: {
                 };
                 const startMotes = () => {
                     moteTimer = setInterval(() => {
-                        if (disposed) return;
+                        if (disposed || document.hidden) return;
                         try {
                             spawnMotes(a, "#d94bff", phase === "clash" ? 2 : 1);
                             spawnMotes(b, "#4fdcff", 3);
@@ -21861,7 +21936,7 @@ shuoye_diedai: {
                 };
                 const startBoil = () => {
                     boilTimer = setInterval(() => {
-                        if (disposed) return;
+                        if (disposed || document.hidden) return;
                         try {
                             orbA.style.setProperty("--szs-clip", jaggedClip(30));
                             orbB.style.setProperty("--szs-clip", jaggedClip(30));
@@ -22102,13 +22177,14 @@ shuoye_diedai: {
                             return;
                         }
                         try {
+                            if (document.hidden) return;
                             for (let i = 0; i < 2; i++) randomizeBolt(boltPool[Math.floor(Math.random() * boltPool.length)]);
                             spawnSparks(perfLow ? 2 : 3, "clash");
                             hotWrap.style.transform = "translate(" + (Math.random() * 4 - 2).toFixed(1) + "px," + (Math.random() * 4 - 2).toFixed(1) + "px)";
                         } catch (e) {}
                     }, perfLow ? 130 : 85);
                     leakTimer = setInterval(() => {
-                        if (disposed) return;
+                        if (disposed || document.hidden) return;
                         try {
                             spawnLeak("a");
                             spawnLeak("b");
@@ -22147,10 +22223,12 @@ shuoye_diedai: {
                 const clash = () => {
                     if (disposed) return;
                     try {
-                        clashField.classList.remove("shake");
-                        void clashField.offsetWidth;
-                        clashField.classList.add("shake");
-                        later(() => clashField.classList.remove("shake"), 190);
+                        if (clashField.classList.contains("shake")) {
+                            const shake = clashField.getAnimations?.().find(a => a.animationName === "szsJzClashShake");
+                            if (shake) shake.currentTime = 0;
+                        } else clashField.classList.add("shake");
+                        clearTimeout(clashStop);
+                        clashStop = later(() => clashField.classList.remove("shake"), 190);
                         spawnSparks(perfLow ? 7 : 12, "clash");
                         for (let i = 0; i < 4; i++) randomizeBolt(boltPool[Math.floor(Math.random() * boltPool.length)]);
                         hotWrap.style.transform = "translate(" + (Math.random() * 6 - 3).toFixed(1) + "px," + (Math.random() * 6 - 3).toFixed(1) + "px)";
@@ -22255,13 +22333,14 @@ shuoye_diedai: {
                 const applyFollow = () => {
                     if (disposed || phase === "done") return;
                     try {
+                        if (document.hidden) return;
                         measureBody();
-                        scene.style.width = viewW + "px";
-                        scene.style.height = viewH + "px";
-                        beamScene.style.width = viewW + "px";
-                        beamScene.style.height = viewH + "px";
                         if (!measureCenters()) return;
                         if (!updateAnchors()) return;
+                        if (scene.style.width !== viewW + "px" || scene.style.height !== viewH + "px") {
+                            scene.style.width = beamScene.style.width = viewW + "px";
+                            scene.style.height = beamScene.style.height = viewH + "px";
+                        }
                         const key = a.x.toFixed(1) + "," + a.y.toFixed(1) + "," + b.x.toFixed(1) + "," + b.y.toFixed(1) + "," + distance.toFixed(1);
                         if (phase !== "push" && key === lastGeomKey) return;
                         if (phase === "clash") lastGeomKey = key;
@@ -23640,8 +23719,6 @@ shuoye_diedai: {
         },
         trigger: { player: ["loseAfter", "cardsDiscardAfter"] },
         forced: true,
-        silent: true,
-        popup: false,
         filter(event, player) {
             const ids = player.storage.shuoye_lx_huiren_cards;
             return Array.isArray(ids) && ids.length > 0;
@@ -23919,6 +23996,7 @@ shuoye_diedai: {
     //【李信】伤害牌光流（金/暗红/灰，纯表现）
 //#noname-kit-begin skill:shuoye_lx_beam_fx
     shuoye_lx_beam_fx: {
+        init() { lib.shuoyeWarmBackground("shuoye_lx_bg.jpg"); },
         charlotte: true,
         nopop: true,
         popup: false,
@@ -24079,7 +24157,7 @@ shuoye_diedai: {
                         return target != player2 && target.countDiscardableCards(player2, "hej") > 0;
                     },
                     ai(target) {
-                        return get.attitude(player, target) < 0 ? 1 : 0;
+                        return get.attitude(get.player(), target) < 0 ? 1 : 0;
                     },
                 })
                 .forResult();
@@ -24276,7 +24354,7 @@ shuoye_diedai: {
                     forced: true,
                     filterTarget: () => true,
                     ai(target) {
-                        if (target == player) {
+                        if (target == get.player()) {
                             return -1;
                         }
                         return target.countCards("h") == 0 ? 3 : 2;
@@ -24639,12 +24717,11 @@ shuoye_diedai: {
             backup(links, player) {
                 const name = links[0][2];
                 const nature = links[0][3];
-                const isChuqibuyi = name === "chuqibuyi";
                 return {
                     selectCard: 2,
                     position: "h",
                     filterCard(card) {
-                        if (!isChuqibuyi) return true;
+                        if (lib.skill.shuoye_shouzhishuzi_backup.viewAs.name !== "chuqibuyi") return true;
                         if (!ui.selected.cards.length) return true;
                         return get.suit(card) === get.suit(ui.selected.cards[0]);
                     },
@@ -25331,7 +25408,7 @@ shuoye_diedai: {
         trigger: { player: "dying" },
         forced: true,
         filter(event, player) {
-            return !!event.getParent("damage") && player.countExpansions("shuoye_yin") > 0;
+            return (event.reason || event.getParent())?.name === "damage" && player.countExpansions("shuoye_yin") > 0;
         },
         async content(event, trigger, player) {
             await player.recover();
@@ -25985,7 +26062,9 @@ shuoye_diedai: {
                 const info = lib.card[name];
                 return info && info.type === "equip" && info.subtype === "equip2" && !name.startsWith("shuoye_zhiyi_");
             });
-            const pileCard = get.cardPile(card => get.subtype(card) === "equip2" && !card.name.startsWith("shuoye_zhiyi_"));
+            const randomArmor = pile => Array.from(pile.childNodes)
+                .filter(card => get.subtype(card) === "equip2" && !card.name.startsWith("shuoye_zhiyi_")).randomGet();
+            const pileCard = randomArmor(ui.cardPile) || randomArmor(ui.discardPile);
             let baseName, suit, number;
             if (pileCard) {
                 baseName = pileCard.name;
@@ -27019,6 +27098,7 @@ shuoye_if_canghe: {
 //#noname-kit-end skill:shuoye_qumoshi_sync
 //#noname-kit-begin skill:shuoye_if_wuliang
 shuoye_if_wuliang: {
+        init() { lib.shuoyeWarmBackground("shuoye_if_domain.png"); },
         // 1 展开领域 / 2 领域内他人用牌失去体力
         audio: "ext:朔夜/audio/skill:2",
         logAudio: () => false,
@@ -29208,10 +29288,9 @@ shuoye_weiyan_enter: {
                         if (!nodes || !nodes.length) return;
                         const node = nodes[index % nodes.length];
                         if (!node || !node.classList) return;
-                        node.classList.remove("shuoye-sanlun-falun-flash");
-                        void node.offsetWidth;
+                        clearTimeout(node._shuoyeFlashTimer);
                         node.classList.add("shuoye-sanlun-falun-flash");
-                        setTimeout(function () {
+                        node._shuoyeFlashTimer = setTimeout(function () {
                             if (node && node.classList) node.classList.remove("shuoye-sanlun-falun-flash");
                         }, 420);
                     } catch (e) {}
@@ -34298,6 +34377,7 @@ shuoye_shanxian: {
     // 主动段用完即「暂时失效」，直到【激昂】结算才恢复（昂扬技语义）；
     // 激昂挂在 group 子技上，所以主动段失效不影响它继续叠加。
     shuoye_chanliuzi_shenyi: {
+        init() { lib.shuoyeWarmBackground("shuoye_chanliuzi_bg.jpg"); },
         sunbenSkill: true,
         persevereSkill: true,
         superCharlotte: true,
@@ -38929,6 +39009,7 @@ shuoye_hzyr_rongqi: {
         // 附魔牌本身的规则不挂在【容器】上：容器离场（如契阔目标阵亡后失去容器）后，
         // 宿傩容器手里的 20 张附魔牌仍应受规则约束，所以规则改成独立全局技（见 ensureGlobal）。
         init(player, skill) {
+            lib.shuoyeWarmBackground("shuoye_hzyr_bg.jpg");
             try {
                 lib.shuoyeHzyr.setActive(true);
                 lib.shuoyeHzyr.ensureGlobal();
@@ -42786,4 +42867,8 @@ try {
     }
 } catch (e) {}
 
+if (typeof window !== "undefined" && typeof document !== "undefined") {
+    if (window.requestIdleCallback) window.requestIdleCallback(shuoyePrepareSlots, {timeout: 4000});
+    else setTimeout(shuoyePrepareSlots, 3000);
+}
 export default skills;

@@ -9,19 +9,28 @@ lib.shuoyePlayHeroFx = function (targets, kind, ticks, source) {
         window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     const list = Array.isArray(targets) ? targets : [targets];
     const light = !!lib.config?.low_performance || list.length > 2;
-    for (const seat of list) {
+    // 先读完同批武将位置，避免插入一个画布就重新布局一次。
+    const from = source?.isConnected ? source.getBoundingClientRect() : null;
+    const batch = [];
+    for (const seat of new Set(list)) {
         if (!seat?.isConnected) continue;
         try {
-            play(seat, kind, ticks, source, light);
+            if (kind === "void") return combat?.domain(seat, light);
+            const side = Math.min(seat.offsetWidth, seat.offsetHeight) || 120;
+            const b = from && seat.getBoundingClientRect();
+            const angle = from ? Math.atan2(b.top + b.bottom - from.top - from.bottom, b.left + b.right - from.left - from.right) : -.55;
+            batch.push({seat, side, angle});
         } catch (err) {
             console.warn("[朔夜] 特效初始化失败", kind, err);
         }
     }
+    for (const entry of batch) {
+        try { play(entry, kind, ticks, light); }
+        catch (err) { console.warn("[朔夜] 画布初始化失败", kind, err); }
+    }
 };
 
-function play(seat, kind, ticks, source, light) {
-    if (kind === "void") return combat?.domain(seat, light);
-    const side = Math.min(seat.offsetWidth, seat.offsetHeight) || 120;
+function play({seat, side, angle}, kind, ticks, light) {
     const size = Math.min(light ? 280 : 480, Math.ceil(side * 2.3 * (light ? 1 : Math.min(2, window.devicePixelRatio || 1))));
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = size;
@@ -31,12 +40,6 @@ function play(seat, kind, ticks, source, light) {
     canvas.setAttribute("aria-hidden", "true");
     const duration = (kind === "purple" || kind === "nova" || kind === "wish" || ticks === 12) ? 1100 :
         ["book", "rift", "stone", "kurikara"].includes(kind) ? 980 : 760;
-    let angle = -.55;
-    if (source?.isConnected) {
-        const a = source.getBoundingClientRect();
-        const b = seat.getBoundingClientRect();
-        angle = Math.atan2(b.top + b.bottom - a.top - a.bottom, b.left + b.right - a.left - a.right);
-    }
     active.get(seat)?.();
     seat.appendChild(canvas);
     const start = performance.now();
