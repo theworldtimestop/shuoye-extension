@@ -301,9 +301,34 @@ const skills = {
                 },
             },
         },
-        group: ["shuoye_wj_zhenmoren_a", "shuoye_wj_zhenmoren_b"],
+        group: ["shuoye_wj_zhenmoren_a", "shuoye_wj_zhenmoren_b", "shuoye_wj_zhenmoren_sync"],
     },
 //#noname-kit-end skill:shuoye_wj_zhenmoren
+//#noname-kit-begin skill:shuoye_wj_zhenmoren_sync
+    shuoye_wj_zhenmoren_sync: {
+        shuoyeXujie: true,
+        charlotte: true,
+        forced: true,
+        silent: true,
+        popup: false,
+        trigger: {
+            player: ["loseAfter", "loseMaxHpAfter", "gainMaxHpAfter"],
+            global: ["gainAfter", "loseAsyncAfter", "equipAfter", "addJudgeAfter", "addToExpansionAfter"],
+        },
+        filter(event, player) {
+            // 他人获得或移动最后一张【能】也要退形态。复合移动可能只触发外层事件。
+            if (player.storage.shuoye_wj_zhenmode === true) {
+                if (event.name === "lose" && !event.xs?.length) return false;
+                return !player.getExpansions("shuoye_wj_zhenmoren").length;
+            }
+            if (event.player !== player || !["addToExpansion", "loseMaxHp", "gainMaxHp"].includes(event.name)) return false;
+            return player.getExpansions("shuoye_wj_zhenmoren").length >= Math.max(1, player.maxHp);
+        },
+        async content(event, trigger, player) {
+            lib.shuoyeWj.zhenCheck(player);
+        },
+    },
+//#noname-kit-end skill:shuoye_wj_zhenmoren_sync
 //#noname-kit-begin skill:shuoye_wj_zhenmoren_a
     shuoye_wj_zhenmoren_a: {
         shuoyeXujie: true,

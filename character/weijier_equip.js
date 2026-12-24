@@ -858,62 +858,74 @@ const equipSkills = {
         forced: true,
         silent: true,
         popup: false,
-        trigger: { source: "damageEnd" },
-        filter(event, player) {
+        trigger: { source: ["damage", "damageEnd"] },
+        filter(event, player, name) {
             const target = event.player;
-            if (!target || !target.isAlive()) return false;
-            // “无体力条”：上限被扣到 0（五花米线天王石刻）/ 体力或上限为无穷（羲和、秋璃）/ 自己把血条摘了（鸽府包龙语）
+            if (!target?.isAlive() || event._wjBarRestored) return false;
+            // 暗置的占位体力常为 1，隐命为 0。已扣血且即将濒死时不能等到 damageEnd。
+            // 龙公的免疫还可能清空 _triggered，届时不会再有 damageEnd。
+            if (name === "damage" && !(target.hp <= 0) && event._triggered !== null) return false;
             return lib.shuoyeWj.hasNoHpBar(target);
         },
-        // “无体力条”的三类：①上限被扣到 0（五花米线【天王石刻】）；②hp/maxHp 是 Infinity（【羲和】tr_xihe、【秋璃】qiuli）；
-        // ③自己把血条摘了、拿别的东西顶替体力（鸽府包【龙语】gzr_longyu：gflib_hideHpBar + gzr_longyu_mod）。
-        // 羲和这类会在开局把自己 player.node.hp 从界面上 remove() 掉，只改 hp/maxHp 是看不到血条的，
-        // 所以下面把被摘下来的血条节点挂回原位（buildNode 的顺序：avatar…identity → hp → name，player.js:41-60）。
-        // 回挂是 UI 操作：单机由 dispatch 本地执行，联机对每个远端连接单发（game.broadcastAll 在联机里直接 return，
-        // game/index.js:1723-1726），回调里只用 pid 与全局 lib/game，不碰模块闭包。
         async content(event, trigger, player) {
             const target = trigger.player;
-            target.maxHp = 10;
-            target.hp = 10;
-            // 鸽府包【龙语】把受到的伤害改成扣「气息」并免疫（gzr_longyu_mod 的 filter 看 gzr_longyu_open），
-            // 不清掉这个开关就会出现“给了血条但仍然不掉血”。
-            try {
-                if (target.storage) {
-                    if (target.storage.gzr_hpHidden !== undefined) target.storage.gzr_hpHidden = false;
-                    if (target.storage.gzr_longyu_open) target.storage.gzr_longyu_open = false;
+            if (trigger._wjBarRestored || !target.isAlive() || !lib.shuoyeWj.hasNoHpBar(target)) return;
+            trigger._wjBarRestored = true;
+            const owners = lib.shuoyeWj.hiddenBarOwners(target);
+            const masked = !!target.storage?.nohp;
+            target.maxHp = target.hp = 10;
+            // 主机负责游戏判定，各端只按同一份参数恢复本地状态和 UI，不再嵌套广播。
+            lib.shuoyeWj.dispatch(function (p, owners, masked) {
+                if (!p) return;
+                const data = p.storage;
+                if (data) {
+                    if (masked) {
+                        delete data.nohp;
+                        data.shuoye_wj_waitReveal = true;
+                        data.rawHp = data.rawMaxHp = 1;
+                    }
+                    if (owners.length) data.shuoye_wj_barsRestored = [...new Set([...(data.shuoye_wj_barsRestored || []), ...owners])];
+                    if (data.gzr_hpHidden) data.gzr_hpHidden = false;
+                    if (data.gzr_longyu_open) data.gzr_longyu_open = false;
                 }
-            } catch (e) {}
-            const restoreHpBar = function (pid) {
-                try {
-                    const p = (lib.playerOL && lib.playerOL[pid]) || (game.playerMap && game.playerMap[pid]);
-                    if (!p || !p.node) return;
-                    const hp = p.node.hp;
-                    if (hp && !hp.parentNode) {
-                        const anchor =
-                            (p.node.name && p.node.name.parentNode === p && p.node.name) ||
-                            (p.node.count && p.node.count.parentNode === p && p.node.count) ||
-                            null;
-                        if (anchor) p.insertBefore(hp, anchor);
-                        else p.appendChild(hp);
+                p._gflib_hpHidden = false;
+                if (owners.includes("罪鸽子") || owners.includes("朔")) {
+                    try { lib.clbr_removeDom?.(p.playerid + "_hp"); } catch (e) {}
+                }
+                const hp = p.node?.hp;
+                if (!hp) return;
+                // 浅上藤乃使用延迟 delete，需同时取消未到期的删除。
+                if (owners.includes("fgo_qstn")) {
+                    hp.fix?.();
+                    delete hp._onEndDelete;
+                }
+                if (!hp.parentNode) {
+                    const anchor = [p.node.name, p.node.count].find(n => n?.parentNode === p);
+                    if (anchor) p.insertBefore(hp, anchor);
+                    else p.appendChild(hp);
+                }
+                hp.show?.();
+                for (const node of [hp, p.node.hpbg, p.node.hptext]) {
+                    if (node?.style) node.style.display = "";
+                }
+                // 错乱时空用 !important 隐藏三个节点，保留其全屏立绘及死亡样式。
+                if ((owners.includes("朔") || owners.includes("莎布·尼古拉斯")) && typeof document !== "undefined") {
+                    if (!document.getElementById("shuoye-wj-hp-visible")) {
+                        const style = document.createElement("style");
+                        style.id = "shuoye-wj-hp-visible";
+                        style.textContent = ".heishanyang.shuoye-wj-hp:not(.dead) :is(.hp,.hpbg,.hptext){display:block!important}";
+                        document.head.appendChild(style);
                     }
-                    if (p.storage && p.storage.gzr_hpHidden !== undefined) p.storage.gzr_hpHidden = false;
-                    p._gflib_hpHidden = false;
-                    if (hp) {
-                        hp.style.display = "";
-                        if (typeof hp.show == "function") hp.show();
-                    }
-                    // 鸽府的 gflib_hideHpBar 会把配套的底色/数字节点一起隐藏
-                    if (p.node.hpbg) p.node.hpbg.style.display = "";
-                    if (p.node.hptext) p.node.hptext.style.display = "";
-                    if (typeof p.$update == "function") p.$update();
-                } catch (e) {}
-            };
-            try {
-                lib.shuoyeWj.dispatch(restoreHpBar, target.playerid);
-            } catch (e) {}
-            try {
-                target.update();
-            } catch (e) {}
+                    p.classList.add("shuoye-wj-hp");
+                }
+            }, target, owners, masked);
+            if (masked) {
+                const hooks = lib.hooks?.checkUpdate;
+                const sync = lib.shuoyeWj.syncRevealedHp;
+                if (hooks && !hooks.includes(sync)) hooks.push(sync);
+                sync(target);
+            }
+            target.update();
             game.log(player, "发动了", "#g【魅影上挑】", "：", target, "获得了", "#y10/10", "的体力条");
         },
     },

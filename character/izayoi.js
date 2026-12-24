@@ -1817,7 +1817,10 @@ const skills = {
 				}
 				evt.set("filterCard", izayoiStopFilterCard);
 				evt.set("addCount", false);
-				evt.onresult = izayoiTakeoverOnResult;
+				// 只供主机 useResult 调用，不让子选择框的父事件快照携带本地会话闭包。
+				Object.defineProperty(evt, "onresult", {
+					value: izayoiTakeoverOnResult, configurable: true, writable: true, enumerable: false,
+				});
 				evt.set("prompt2", "时间操控：只能使用同名牌，取消则结束时停");
 			} catch (e) {}
 		},

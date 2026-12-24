@@ -72,7 +72,11 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             // 被 addSkillBlocker（放逐/白班）从 getSkills 剔除的也仍在 skills 里，不会漏判。
             let hit = false;
             try {
-                hit = check(player.skills);
+                // 错乱时空【阎魔】绕过 addSkill 整体替换 skills。即使在阎魔结算中
+                // 或旧存档尚未清理时，复制清单里的技能也不能授予虚界身份。
+                const copied = player.storage?.阎魔;
+                hit = check(Array.isArray(copied) && Array.isArray(player.skills)
+                    ? player.skills.filter(id => !copied.includes(id)) : player.skills);
             } catch (e) {}
             if (!hit) {
                 try {
@@ -420,23 +424,32 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             });
         },
         // ---- “无体力条”判定（【魅影上挑】用）----
-        // 本机实际出现无体力条的三类情况：
-        //   ① 体力上限被扣到 0 但未死（五花米线【天王石刻】这类）
-        //   ② 体力/体力上限是无穷（五花米线【羲和】tr_xihe、【秋璃】qiuli：hp/maxHp = Infinity）
-        //   ③ 自己把血条摘了、拿别的东西代替体力（鸽府包【龙语】gzr_longyu：gflib_hideHpBar 置
-        //      storage.gzr_hpHidden + 血条 display:none，体力值本身是正常的 3/3，所以只能认标记）
-        // 不用 DOM 判 node.hp 是否可见：主机/客机 UI 不同（十周年UI、托管等会改显示），
-        // 拿 DOM 当游戏逻辑会造成两端不一致。
+        // 不读 DOM：浅上藤乃只在其他人的客户端删除血条，主客机看到的界面可能不同。
+        // 只认武将身份，不把复制到的技能当作武将。恢复标记按身份分开，兼容双将。
+        hiddenBarOwners(target) {
+            const names = [target.name1 || target.name, target.name2];
+            return ["罪鸽子", "朔", "莎布·尼古拉斯", "fgo_qstn"].filter(id => names.includes(id) &&
+                !(id === "罪鸽子" && target.storage?.shuoye_wj_sinBarRestored) &&
+                !target.storage?.shuoye_wj_barsRestored?.includes(id));
+        },
         hasNoHpBar(target) {
             if (!target) return false;
-            // ③ 鸽府包【龙语】这类自己摘血条的实现：只认它自己留下的标记，不去认 DOM 是否可见
-            if (target.storage && target.storage.gzr_hpHidden === true) return true;
-            if (target._gflib_hpHidden === true) return true;
-            const hp = target.hp,
-                maxHp = target.maxHp;
-            if (typeof maxHp != "number" || !isFinite(maxHp) || maxHp <= 0) return true;
-            if (typeof hp != "number" || !isFinite(hp)) return true;
-            return false;
+            const data = target.storage;
+            if (data?.nohp || data?.gzr_hpHidden || target._gflib_hpHidden || data?.gzr_longyu_open) return true;
+            if (!Number.isFinite(target.hp) || !Number.isFinite(target.maxHp) || target.maxHp <= 0) return true;
+            return lib.shuoyeWj.hiddenBarOwners(target).length > 0;
+        },
+        // 引擎亮将会按 rawHp + maxHp - 1 还原旧血量。只在被上挑且仍暗置期间
+        // 同步这两个偏移量，避免亮将加血、还原旧上限或丢掉上挑后的伤害。
+        syncRevealedHp(p) {
+            const data = p?.storage;
+            if (!data?.shuoye_wj_waitReveal) return;
+            if (data.nohp || !p.isUnseen?.(2)) {
+                delete data.shuoye_wj_waitReveal;
+                return;
+            }
+            data.rawMaxHp = 1;
+            data.rawHp = p.hp - p.maxHp + 1;
         },
         // ---- 装备标记：拿手好戏获得的装备不可毁、不计手牌上限、非因使用离区回手 ----
         markEquip(card) {
@@ -2342,6 +2355,43 @@ try {
     };
 }
 
+// 【阎魔】直接合并 skills，且把 group 一并写入 storage.阎魔，未调用 addSkillTrigger。
+// 仅撤销其写入的条目，不走 removeSkill（会触发本不该发生的 onremove）。
+lib.skill.shuoye_wj_xujie_copyguard = {
+    charlotte: true, silent: true, popup: false, forced: true, firstDo: true,
+    trigger: { player: ["阎魔Before", "阎魔End"], global: "roundStart" },
+    filter(event, player, name) {
+        if (name === "阎魔Before") return true;
+        const copied = player.storage?.阎魔;
+        return Array.isArray(copied) && copied.some(id => lib.skill[id]?.shuoyeXujie);
+    },
+    content(event, trigger, player) {
+        const copied = player.storage?.阎魔;
+        if (event.triggername === "阎魔Before") {
+            // 双将或换将前合法保留下来的虚界技也要保留。
+            trigger._wjBeforeCopy = (player.skills || []).filter(id =>
+                lib.skill[id]?.shuoyeXujie && !(Array.isArray(copied) && copied.includes(id)));
+            return;
+        }
+        if (!Array.isArray(copied)) return;
+        const blocked = new Set(copied.filter(id => lib.skill[id]?.shuoyeXujie));
+        for (const id of blocked) {
+            const group = lib.skill[id]?.group;
+            if (Array.isArray(group)) for (const sub of group) blocked.add(sub);
+            else if (typeof group === "string") blocked.add(group);
+        }
+        if (!blocked.size) return;
+        const keep = new Set([...lib.shuoyeWj.xujieSkillsOf(player), ...(trigger._wjBeforeCopy || [])]);
+        game.broadcastAll(function (p, denied, owned) {
+            if (!p) return;
+            if (Array.isArray(p.skills)) p.skills = p.skills.filter(id => !denied.includes(id) || owned.includes(id));
+            if (Array.isArray(p.storage?.阎魔)) p.storage.阎魔 = p.storage.阎魔.filter(id => !denied.includes(id));
+            delete p._shuoyeXujie;
+            p.update?.();
+        }, player, [...blocked], [...keep]);
+    },
+};
+
 // 【虚界技】持有者缓存：每轮开始作废一次
 // isXujie 的结果缓存在玩家身上（mod / filter 调用太频繁），正常只有技能增删才会变；
 // 这里每轮再兜底作废一次，避免任何异常路径把缓存永久写成 true。
@@ -2443,7 +2493,7 @@ lib.shuoyeWj.registerPoptip = wjRegisterPoptip;
 //     init/index.js:528 一个调用点 —— 启动时、还在菜单里，那一刻 game.players 是空的，need 恒为 false，
 //     于是四个技能一个都没挂上：「受到大于1伤害改为1」「伤害锁死」「牌必定能用/响应」全部没生效。
 // 现在无条件注册：各技能的 filter / mod 内部本来就逐个判 isXujie(player)，没有持有者时什么都不做。
-const WJ_XUJIE_GLOBALS = ["shuoye_wj_xujie", "shuoye_wj_xujie_damcap", "shuoye_wj_xujie_juehui", "shuoye_wj_xujie_keep", "shuoye_wj_xujie_gainguard", "shuoye_wj_xujie_refresh", "shuoye_wj_xujie_respond"];
+const WJ_XUJIE_GLOBALS = ["shuoye_wj_xujie_copyguard", "shuoye_wj_xujie", "shuoye_wj_xujie_damcap", "shuoye_wj_xujie_juehui", "shuoye_wj_xujie_keep", "shuoye_wj_xujie_gainguard", "shuoye_wj_xujie_refresh", "shuoye_wj_xujie_respond"];
 function wjInstallXujieGlobals() {
     try {
         if (!lib.skill || !lib.skill.global) return;

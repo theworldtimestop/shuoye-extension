@@ -11482,8 +11482,7 @@ shuoye_weituan: {
                 selectTarget: 1,
                 async precontent(event, trigger, player) {
                     var targets = event.result.targets,
-                        cards = event.result.cards,
-                        num = event.result.cards.length;
+                        cards = event.result.cards;
                     for (var target of targets) {
                         target.addTempSkill("fengyin");
                     }
@@ -11492,16 +11491,20 @@ shuoye_weituan: {
                     event.result.cards = [];
                     event.result._apply_args = {
                         shanReq: 2,
+                        // useResult 将这些字段复制给 useCard。oncard 随父事件序列化后也不依赖外层变量。
+                        shuoyeJuCards: cards.slice(),
                         oncard: () => {
-                            _status.event.baseDamage += num;
-                            var evt = get.event();
+                            const evt = get.event();
+                            const ammo = evt.shuoyeJuCards;
+                            delete evt.shuoyeJuCards;
+                            evt.baseDamage += ammo.length;
                             for (var target of game.filterPlayer(null, null, true)) {
                                 var id = target.playerid;
                                 var map = evt.customArgs;
                                 if (!map[id]) map[id] = {};
                                 map[id].shanRequired = evt.shanReq;
                             }
-                            _status.event.player.loseToDiscardpile(cards);
+                            evt.player.loseToDiscardpile(ammo);
                         },
                     };
                 },
@@ -11518,9 +11521,9 @@ shuoye_weituan: {
                         .filter(event => event.card.storage && event.card.storage.shuoye_yuedan_shou)
                         .then(() => {
                             player.addSkill('shuoye_yuedan_shou');
-                            player.draw(num).gaintag = ["shuoye_yuedan_shou"];
+                            player.draw(shuoyeAmmoCount).gaintag = ["shuoye_yuedan_shou"];
                         })
-                        .vars({ num: event.result.cards.length })
+                        .vars({ shuoyeAmmoCount: event.result.cards.length });
                     player.loseToDiscardpile(event.result.cards);
                     event.result.cards = [];
                 },

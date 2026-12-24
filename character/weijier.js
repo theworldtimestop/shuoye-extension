@@ -265,7 +265,7 @@ const translates = {
     //#noname-kit-end translate:shuoye_wj_jizhong
     //#noname-kit-begin translate:shuoye_wj_zhenmoren
     shuoye_wj_zhenmoren: wjName("真魔人", "shuoye_wj_zhenmoren"),
-    shuoye_wj_zhenmoren_info: `出牌阶段限一次，你可将所有可用手牌置于武将牌上称为【能】，然后摸等量牌。【能】达到你体力上限时你进入真魔人形态直到【能】归零。<br>（真魔人形态）：一名角色使用【能】中同名牌时你可移去一张同名牌令其无效/摸一张牌额外结算一次。你使用牌时可移去一个【能】令一名角色受到一点伤害。`,
+    shuoye_wj_zhenmoren_info: `出牌阶段限一次，你可将所有可用手牌置于武将牌上称为【能】，然后摸等量牌。【能】达到你体力上限时你进入${get.poptip({id:"shuoye_wj_zhenmoren_form", name:"真魔人形态", info:"一名角色使用【能】中同名牌时你可移去一张同名牌令其无效/摸一张牌额外结算一次。你使用牌时可移去一个【能】令一名角色受到一点伤害。"})}直到【能】归零。`,
     //#noname-kit-end translate:shuoye_wj_zhenmoren
     //#noname-kit-begin translate:shuoye_wj_moying_skill
     shuoye_wj_moying_skill: "魔影",
