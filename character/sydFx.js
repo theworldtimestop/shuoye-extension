@@ -15,8 +15,8 @@ function sequence(names){
 }
 function layer(z){
     const el=document.createElement("canvas");
-    el.style.cssText="position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:"+z;
-    document.body.appendChild(el);
+    el.style.cssText="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:"+z;
+    (ui.window || document.body).appendChild(el);
     const ctx=el.getContext("2d");
     let frame=0;
     const start=performance.now();
@@ -24,8 +24,9 @@ function layer(z){
         stop(){cancelAnimationFrame(frame);el.remove()},
         run(draw){
             function paint(now){
-                const scale=Math.min(1.4,devicePixelRatio,1650/innerWidth);
-                const w=Math.round(innerWidth*scale),h=Math.round(innerHeight*scale);
+                const bounds=el.getBoundingClientRect();
+                const scale=Math.min(1.4,devicePixelRatio,1650/Math.max(1,bounds.width));
+                const w=Math.max(1,Math.round(bounds.width*scale)),h=Math.max(1,Math.round(bounds.height*scale));
                 if(el.width!==w||el.height!==h){el.width=w;el.height=h}
                 ctx.clearRect(0,0,w,h);
                 ctx.save();
@@ -52,7 +53,8 @@ function frameAt(g,type,index,x,y,w,h){
     const img=sheets[type][Math.floor(index/12)];
     if(!img?.naturalWidth)return;
     g.imageSmoothingEnabled=true;g.imageSmoothingQuality="high";
-    g.drawImage(img,index%4*960,Math.floor(index%12/4)*540,960,540,x,y,w,h);
+    const cellW=img.naturalWidth/4,cellH=img.naturalHeight/3;
+    g.drawImage(img,index%4*cellW,Math.floor(index%12/4)*cellH,cellW,cellH,x,y,w,h);
 }
 function cut(g,w,h,u,reverse){
     const timestamps=[0,1,2,3,4,5,6,7,10,11,12,15,16,17,18,19,22,23,24];
