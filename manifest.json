@@ -1,6 +1,6 @@
 {
   "version": "0.1.71",
-  "update": "新增SP迪亚波罗，优化体积",
+  "update": "优化内存，新增sp迪亚波罗",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
