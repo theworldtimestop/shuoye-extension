@@ -364,8 +364,38 @@ function cutIn(action,player){
     });
 }
 
-let lastEpitVoiceAt=-Infinity;
-lib.onover.push(()=>{lastEpitVoiceAt=-Infinity});
+let lastEpitEndVoiceAt=-Infinity;
+let epitAudio;
+let replayVoicePending=false;
+function playEpitVoice(action,turnStart){
+    if(turnStart&&(replayVoicePending||performance.now()-lastEpitEndVoiceAt<5000)) return;
+    if(action==="epit4"&&epitAudio&&!epitAudio.ended&&!epitAudio.paused){
+        replayVoicePending=true;
+        return;
+    }
+    if(epitAudio){
+        epitAudio.onended=epitAudio.onerror=null;
+        epitAudio.pause();
+    }
+    if(!turnStart) lastEpitEndVoiceAt=performance.now();
+    epitAudio=sound(action);
+    epitAudio.onended=epitAudio.onerror=()=>{
+        epitAudio=null;
+        if(replayVoicePending){
+            replayVoicePending=false;
+            playEpitVoice("epit4",false);
+        }
+    };
+}
+lib.onover.push(()=>{
+    if(epitAudio){
+        epitAudio.onended=epitAudio.onerror=null;
+        epitAudio.pause();
+    }
+    epitAudio=null;
+    replayVoicePending=false;
+    lastEpitEndVoiceAt=-Infinity;
+});
 lib.sydFx=function(action,p){
     if(action==="awake"||action.startsWith("twin"))preloadCuts();
     if(action==="awake") return sequence(["twin3","twin4","twin5"]);
@@ -378,11 +408,7 @@ lib.sydFx=function(action,p){
     }else if(action==="exit"){preloadCuts();end();flash("exit")}
     else{
         if(action.startsWith("epit")){
-            const now=performance.now();
-            if(now-lastEpitVoiceAt>=5000){
-                lastEpitVoiceAt=now;
-                sound(action);
-            }
+            playEpitVoice(action,Boolean(p));
         }else if(action!=="eyeTarget") sound(action);
         if(action.startsWith("king")){sound("short");flash("short")}
         else if(p&&["epit1","epit2","epit3","boss1","eyeTarget"].includes(action)) cutIn(action,p);

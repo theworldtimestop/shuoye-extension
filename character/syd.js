@@ -292,7 +292,7 @@ async function clearTurn(p){
     const rows=book(p).splice(0);
     refreshJournal(p);
     if(!rows.length) return;
-    fx(random("epit2","epit3"));
+    fx("epit"+(1+Math.floor(Math.random()*3)));
     const labels=rows.map((r,i)=>(i+1)+" · "+recordTitle(r));
     // dialogcontrol 点击整行即提交，不依赖全局自动确认设置。
     const res=await p.chooseControl({
