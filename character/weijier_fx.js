@@ -1847,11 +1847,25 @@ window.shuoyeWjFx.clear = function () {
     bgmResume();
 };
 lib.shuoyeWj.fx = window.shuoyeWjFx;
-// onfree 为开局空闲任务，结算清理应在 onover 执行。热重载时只调用最新入口。
+// 致死时 onover 可能和碎屏在同一帧。让画面和音轨各自收尾，
+// 不阻塞胜负判定，也不改写会发给客机的 game.over。
+window.shuoyeWjFx.onOver = function () {
+    const now = Date.now();
+    const falling = now - window._shuoyeWjJueAt >= FX_BREAK_AT
+        && document.getElementById(FX_LAYER_ID);
+    const playing = window._shuoyeWjJueVoice
+        && now - window._shuoyeWjJueVoiceAt >= FX_BREAK_AT;
+    if (!falling) clearFx();
+    if (!falling && !playing) {
+        stopVoice();
+        bgmResume();
+    }
+};
+// 热重载时只调用最新入口。手动 clear 仍立即清场。
 if (Array.isArray(lib.onover) && !lib._shuoyeWjFxOnOver) {
     lib._shuoyeWjFxOnOver = true;
     lib.onover.push(function () {
-        lib.shuoyeWj?.fx?.clear?.();
+        lib.shuoyeWj?.fx?.onOver?.();
     });
 }
 
