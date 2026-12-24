@@ -364,6 +364,8 @@ function cutIn(action,player){
     });
 }
 
+let lastEpitVoiceAt=-Infinity;
+lib.onover.push(()=>{lastEpitVoiceAt=-Infinity});
 lib.sydFx=function(action,p){
     if(action==="awake"||action.startsWith("twin"))preloadCuts();
     if(action==="awake") return sequence(["twin3","twin4","twin5"]);
@@ -375,7 +377,13 @@ lib.sydFx=function(action,p){
         scene=cosmos(p);flash("enter");
     }else if(action==="exit"){preloadCuts();end();flash("exit")}
     else{
-        if(action!=="eyeTarget") sound(action);
+        if(action.startsWith("epit")){
+            const now=performance.now();
+            if(now-lastEpitVoiceAt>=5000){
+                lastEpitVoiceAt=now;
+                sound(action);
+            }
+        }else if(action!=="eyeTarget") sound(action);
         if(action.startsWith("king")){sound("short");flash("short")}
         else if(p&&["epit1","epit2","epit3","boss1","eyeTarget"].includes(action)) cutIn(action,p);
     }
