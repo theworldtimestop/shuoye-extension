@@ -33,7 +33,7 @@ game.import("character", function () {
 		characterFilter: { ...characterFilters },
 		characterTitle: {...characterTitles, ...epicTitles, ...wjTitles, ...izTitles, ...hyTitles, ...syd.titles, ...lsj.titles},
 		characterSubstitute: {
-			shuoye_sp_diyabolo: [["shuoye_sp_diyabolo_boss", ["ext:朔夜/image/shuoye_sp_diyabolo_boss.webp"]]],
+			shuoye_sp_diyabolo: [["shuoye_sp_diyabolo_boss", ["ext:朔夜/image/shuoye_sp_diyabolo_boss.webp", "die:ext:朔夜/audio/die/shuoye_sp_diyabolo1.mp3"]]],
 			// 【十六夜咲夜】时停立绘（只在【时间操控】发动期间由 izayoi.js 切换）
 			...izSubstitutes,
 			// 【混元天尊】失去辛后的六翼立绘（辛陨落时由 lib.shuoyeHytzFx.awaken 调 player.changeSkin 使用）

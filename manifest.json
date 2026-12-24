@@ -1,6 +1,6 @@
 {
   "version": "0.1.71",
-  "update": "新增sp迪亚波罗，增强维吉尔特效",
+  "update": "新增sp迪亚波罗，缩减大小",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -460,7 +460,7 @@
     "character/epicThree.js": "2f7110a8640e1307210bcfe1f49cdf3abafa3ee6",
     "character/heroVfx.js": "1b8e4e60c8c9d5bebf56b1e618513100fe95daf4",
     "character/hunyuantianzun.js": "d5fab8ecc3a63389d6f347bae423d477a02f79f0",
-    "character/index.js": "c05c29648522cc4bed98f7d22bb2d5dcc2783b74",
+    "character/index.js": "b01bdab2338ab91bc44dda2fbd1f30a7ef573cf8",
     "character/intro.js": "1f1b254b42a8c41acaa3c40c895c1b6d5bc3a32a",
     "character/izayoi.js": "621b062ec26497b2e926280d89c814a3cba3b4cb",
     "character/lusijian.js": "a460f1399eb2ef1dd8029db853f12a281f111e5a",
