@@ -141,14 +141,15 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 },
             });
         },
-        async juehui(target, num, source, replay = false) {
+        async juehui(target, num, source, replay = false, jueBurst = false) {
             if (!target || typeof target.damage != "function" || typeof num != "number" || num <= 0) return null;
             if (typeof lib.shuoyeDihuang == "object" && typeof lib.shuoyeDihuang.juehui == "function") {
-                return lib.shuoyeDihuang.juehui(target, num, source, replay);
+                return lib.shuoyeDihuang.juehui(target, num, source, replay, jueBurst);
             }
             const next = target.damage(num, source);
             next._wjDirect = true;
             if (replay) next._wjReplay = true;
+            if (jueBurst) next._wjJueBurst = true;
             return next;
         },
         // ---- 【次元斩·绝】结算：技能全部失效 + 获得【不屈】+ 锁定体力 + 记录翻倍立即结算 ----
@@ -269,7 +270,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 const hp = typeof target.hp === "number" && isFinite(target.hp) ? target.hp : 0;
                 // 单次最多把体力打到 -1（hp + 1 就是打到 -1 所需的量），不再往下压
                 const num = Math.max(1, Math.min(base, hp + 1));
-                await lib.shuoyeWj.juehui(target, num, player, true);
+                await lib.shuoyeWj.juehui(target, num, player, true, true);
             }
             // “技能失效 / 不可回复或调整体力”都持续到**本回合结束**（用户确认）：这里**不**恢复、
             // 不解体力锁，统一交给目标身上的 shuoye_wj_ym_jue_lock 到期（本回合 phaseAfter）时处理：

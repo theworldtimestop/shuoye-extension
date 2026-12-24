@@ -464,13 +464,28 @@ const equipSkills = {
             const count = Math.max(1, -trigger.num - Math.max(player.hp - trigger.num, 1) + 1);
             const cards = get.cards(count);
             if (!cards || !cards.length) return;
-            const next = player.addToExpansion(cards, "gain2");
+            const evt = typeof trigger.getParent == "function" ? trigger.getParent() : trigger.parent;
+            const burst = evt?.name === "damage" && evt._wjJueBurst === true;
+            // 只对本次绝毁跳过移牌动画与弹窗。照常入扩展区并触发展示相关技能。
+            const next = burst ? player.addToExpansion(cards) : player.addToExpansion(cards, "gain2");
             next.gaintag.add("shuoye_wj_buqu");
             await next;
             const all = player.getExpansions("shuoye_wj_buqu");
             try {
-                await player.showCards(all, "不屈的创");
+                const show = player.showCards(all, "不屈的创");
+                if (burst) show.triggeronly = true;
+                await show;
+                if (burst) {
+                    game.addCardKnower?.(all, "everyone");
+                    game.log(player, "的不屈创牌为", all);
+                }
             } catch (e) {}
+            // -1 已满足绝毁的强制阵亡条件，跳过求桃等待，交由原 damageEnd/绝毁收尾。
+            // 0 体力仍按创牌点数判定，不把本来能存活的角色直接判死。
+            if (burst && player.hp <= -1) {
+                evt.nodying = true;
+                return;
+            }
             // 所有「创」点数互不相同 → 免死；出现重复 → 不屈失败，照常进濒死
             const nums = [];
             for (const card of all) {
@@ -482,7 +497,6 @@ const equipSkills = {
                 }
                 nums.push(value);
             }
-            const evt = typeof trigger.getParent == "function" ? trigger.getParent() : trigger.parent;
             if (evt && (evt.name === "damage" || evt.name === "loseHp")) evt.nodying = true;
             game.log(player, "的", "#g【不屈】", "生效，本次不进入濒死流程");
         },

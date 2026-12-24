@@ -3,19 +3,11 @@ import { lib, game, ui, get, ai, _status } from "noname";
 // ============================================================================
 // 【维吉尔·次元斩·绝】蓝色演出 + 台词（归属：朔夜扩展 · 维吉尔 / 阎魔刀）
 //
-// 时间轴（0 秒 = 台词开始播放，第 8.0 秒出伤害）：
-//   0.0s      世界立刻灰化（类似一中杀博卓卡斯替），整场只有本演出的蓝光是彩色的
-//   0.0-1.5s  维吉尔武将牌中心发出一圈蓝色光环，向外扩大至铺满全场；蓝色雾气同时铺开
-//   1.5-2.0s  光环 0.5s 收回到维吉尔（第 2 秒收完），雾气被吸回去
-//   2.0-3.0s  收缩到位立刻开斩：被斩角色高亮（全灰里唯一的彩色）+ 又长又细的刀光（每道蓝刀都贴一道白刀）杂乱铺满全场
-//             + 整屏/武将牌抖动（margin 写法，全端都开）+ 整屏放大 1.1 倍
-//   3.0-7.8s  斩击停止：满屏刀光定格在画面上不再变化（整屏放大继续保持），抖动先收
-//   8.23-8.4s 画面裂成玻璃（全屏随机碎片）
-//   8.4s      出伤：玻璃碎掉的那一帧——整屏放大直接跳回原尺寸、世界同时恢复彩色（伤害由 lib.shuoyeWj.ciyuanjueSettle 结算）
-//   9.8s      碎片落完，撤掉全部特效
+// 气浪扩散后用半秒收回，接一秒连斩。定格时只震目标牌。
+// 碎屏与伤害共用同一落点，碎片下落不阻塞结算。
 //
 // 约定：
-//   1. 需要下发到客机的函数只能引用 window.shuoyeWjFx 与可序列化参数（playerid / 数字），
+//   1. 需要下发到客机的函数只调用各端注册的 lib.shuoyeWj.fx，传可序列化参数（playerid / 数字），
 //      不得引用本模块的闭包变量，否则客机上会 undefined；
 //   2. 所有 DOM / 动画 / 音频失败都静默降级，绝不打断结算；
 //   3. 演出节点全部挂在同一个 #shuoye-wj-jue-layer 下，清理就是移除这一个节点。
@@ -26,12 +18,13 @@ const FX_LAYER_ID = "shuoye-wj-jue-layer";
 const FX_VOICE = "ext:朔夜/audio/skill/shuoye_wj_ym_ciyuanjue1.mp3";
 
 // ---- 时间轴（毫秒）----
-const FX_TOTAL = 8400; // 台词第 8.4 秒出伤害（比最初的 8.0s 往后拖了 0.4s）
-const FX_HIT_AT = 2000; // 光圈 0.5s 收完的那一刻：目标高亮 + 斩击开始
-const FX_FREEZE_AT = 3000; // 斩击到第 3 秒停止，刀光定格在画面上
-const FX_BREAK_AT = 8230; // 画面开始裂成玻璃（比出伤早 170ms）
-const FX_SHATTER_AT = 8400; // 出伤：玻璃碎掉、碎片往下掉 + 世界恢复彩色
-const FX_RESTORE_AT = 9800; // 碎片落完，撤掉全部特效
+const FX_HIT_AT = 2360; // 技能音轨的第一声刀响
+const FX_RETURN_AT = FX_HIT_AT - 500;
+const FX_FREEZE_AT = FX_HIT_AT + 1000;
+const FX_SHATTER_AT = 8600; // approaching 重音，同时出伤
+const FX_BREAK_AT = FX_SHATTER_AT - 170;
+const FX_FALL_MS = 1900; // 仅放慢碎片，不推迟出伤或下一步结算
+const FX_RESTORE_AT = FX_SHATTER_AT + FX_FALL_MS; // 碎片落完，撤掉全部特效
 const FX_DEDUPE = 260; // 双路广播去重窗口
 
 // ---- 整屏放缩（刀光出现时推近、定格时直接跳回；见 screenZoomIn / screenZoomReset）----
@@ -48,25 +41,25 @@ background:radial-gradient(circle at 36% 28%,rgba(205,240,255,.22),rgba(80,170,2
 radial-gradient(circle at 66% 76%,rgba(130,210,255,.20),rgba(30,90,200,.06) 46%,rgba(10,30,90,0) 66%),
 radial-gradient(circle,rgba(90,180,255,0) 52%,rgba(120,205,255,.14) 72%,rgba(70,150,255,.30) 84%,rgba(20,70,180,0) 96%),
 linear-gradient(150deg,rgba(255,255,255,.10),rgba(255,255,255,0) 42%);
-animation:swjJueDomeIn 1.5s cubic-bezier(.22,.72,.2,1) forwards,swjJueDomeOut .45s ease-out 1.5s forwards;}
+animation:swjJueDomeIn ${FX_RETURN_AT}ms cubic-bezier(.22,.72,.2,1) forwards,swjJueDomeOut .45s ease-out ${FX_RETURN_AT}ms forwards;}
 /* 主光环：外发光 + 内侧亮边，看起来像有厚度的光墙 */
 .swj-jue-ring{border:3px solid rgba(130,208,255,.95);
 box-shadow:0 0 14px 3px rgba(95,185,255,.95),0 0 46px 12px rgba(40,120,230,.5),inset 0 0 28px 9px rgba(150,222,255,.55);
-animation:swjJueRingIn 1.5s cubic-bezier(.22,.72,.2,1) forwards,swjJueRingFade .3s ease-out 1.5s forwards;}
+animation:swjJueRingIn ${FX_RETURN_AT}ms cubic-bezier(.22,.72,.2,1) forwards,swjJueRingFade .3s ease-out ${FX_RETURN_AT}ms forwards;}
 .swj-jue-ring::before{content:"";position:absolute;inset:4.5%;border-radius:50%;border:1px dashed rgba(180,232,255,.42);animation:swjJueSpin 7s linear infinite;}
 .swj-jue-ring::after{content:"";position:absolute;inset:-2.4%;border-radius:50%;border:1px solid rgba(226,246,255,.55);filter:blur(1.2px);}
 /* 内侧滞后环：透视差，拉开前后层次 */
 .swj-jue-ring2{border:1px solid rgba(120,200,255,.5);filter:blur(1.5px);
 box-shadow:inset 0 0 22px 6px rgba(120,205,255,.35);
-animation:swjJueRing2In 1.5s cubic-bezier(.22,.72,.2,1) forwards,swjJueRing2Fade .3s ease-out 1.5s forwards;}
+animation:swjJueRing2In ${FX_RETURN_AT}ms cubic-bezier(.22,.72,.2,1) forwards,swjJueRing2Fade .3s ease-out ${FX_RETURN_AT}ms forwards;}
 /* 收缩环：从全场边缘收回到维吉尔 */
 .swj-jue-ring-back{opacity:0;border:2px solid rgba(150,218,255,.92);
 box-shadow:0 0 12px 3px rgba(95,185,255,.85),inset 0 0 22px 7px rgba(150,222,255,.45);
-animation:swjJueRingBack .5s cubic-bezier(.4,.05,.5,1) 1.5s forwards;}
+animation:swjJueRingBack .5s cubic-bezier(.4,.05,.5,1) ${FX_RETURN_AT}ms forwards;}
 .swj-jue-ring-back::before{content:"";position:absolute;inset:3%;border-radius:50%;border:1px solid rgba(226,246,255,.45);filter:blur(.8px);}
 /* 蓝色雾气：一层底雾 + 若干缓慢漂移的光斑 */
 .swj-jue-mist{position:absolute;inset:-8%;transform-origin:var(--vx) var(--vy);opacity:0;
-animation:swjJueMistIn .8s ease-out .5s forwards,swjJueMistSuck .5s ease-in 1.5s forwards;}
+animation:swjJueMistIn .8s ease-out .5s forwards,swjJueMistSuck .5s ease-in ${FX_RETURN_AT}ms forwards;}
 .swj-jue-mist-base{position:absolute;inset:0;filter:blur(18px);opacity:.85;
 background:radial-gradient(ellipse at 30% 35%,rgba(120,200,255,.32),rgba(60,140,240,.12) 38%,rgba(20,60,150,0) 62%),
 radial-gradient(ellipse at 72% 66%,rgba(150,220,255,.28),rgba(50,130,230,.10) 40%,rgba(20,60,150,0) 64%),
@@ -77,13 +70,13 @@ animation:swjJueFogDrift var(--fdur,9s) ease-in-out infinite alternate;}
 /* 目标高亮：全灰画面里唯一恢复彩色的那一块（原牌被灰化，这里是头像副本） */
 .swj-jue-hit{position:absolute;box-sizing:border-box;border-radius:6px;overflow:hidden;transform-origin:50% 50%;z-index:2;
 box-shadow:0 0 0 2px rgba(150,220,255,.92),0 0 18px 5px rgba(90,185,255,.85),0 0 46px 14px rgba(40,120,230,.55),inset 0 0 26px 8px rgba(190,238,255,.5);
-animation:swjJueHitIn .2s ease-out forwards,swjJueShake .5s ease-out infinite;}
+animation:swjJueHitIn .2s ease-out forwards,swjJueShake .5s ease-out 2;}
 .swj-jue-hit > .swj-jue-face{position:absolute;left:0;top:0;width:100%;height:100%;border-radius:6px;
 background-size:cover;background-position:center;filter:brightness(1.16) saturate(1.3) contrast(1.06);}
 .swj-jue-hit > .swj-jue-face::after{content:"";position:absolute;inset:0;background:linear-gradient(150deg,rgba(180,235,255,.35),rgba(180,235,255,0) 46%);}
 .swj-jue-spot{position:absolute;border-radius:50%;filter:blur(14px);mix-blend-mode:screen;
 background:radial-gradient(circle,rgba(150,215,255,.55),rgba(60,140,240,.24) 46%,rgba(20,60,160,0) 72%);
-animation:swjJueSpotPulse 1.4s ease-in-out infinite;}
+animation:swjJueSpotPulse 1s ease-in-out forwards;}
 .swj-jue-flash{position:absolute;inset:0;opacity:0;z-index:5;
 background:radial-gradient(circle at var(--fx) var(--fy),rgba(240,252,255,.95),rgba(140,210,255,.45) 26%,rgba(40,100,220,0) 62%);
 animation:swjJueFlash .55s ease-out forwards;}
@@ -94,7 +87,7 @@ animation:swjJueFlash .55s ease-out forwards;}
 /* 玻璃要盖在刀光与高亮之上；闪光再盖一层 */
 .swj-jue-glass{z-index:4;}
 /* 把被灰化的战场压暗（比在整屏元素上挂 brightness 滤镜便宜得多） */
-.swj-jue-veil{position:absolute;left:0;top:0;width:100%;height:100%;background:rgba(8,10,16,.42);}
+.swj-jue-veil{position:absolute;left:0;top:0;width:100%;height:100%;background:rgba(3,13,32,.53);}
 /* 手机端减负：特效内部不再用任何 filter / mix-blend-mode（每帧重栅格化会闪屏） */
 .swj-jue-mobile .swj-jue-dome{filter:none;}
 /* 环上的虚线在无限旋转，手机端停掉（大元素上的持续 transform 也是闪的诱因） */
@@ -192,7 +185,7 @@ function fxZoom() {
             const r = el.getBoundingClientRect();
             let z = r.width / el.offsetWidth;
             // 【次元斩·绝】自己给 documentElement 加的 1.1 倍放大不算进基准缩放：
-            // 否则放大期间（2.0s-8.4s）fxZoom() 会把桌面端误判成手机端（玻璃分辨率被压低）。
+            // 否则放大期间fxZoom() 会把桌面端误判成手机端（玻璃分辨率被压低）。
             if (window._shuoyeWjJueZoomOn) z = z / FX_ZOOM;
             if (z > 0.05 && z < 20) return z;
         }
@@ -311,7 +304,7 @@ function shakeScreen(on) {
 // 缩放只能用 transform（margin 只能位移），所以这是本特效唯一碰 transform 的地方。
 // 两段都不做过渡动画：全程只重栅格两次（放大一次、跳回一次），手机上不会闪；
 // 任何时候都把 transform / transition 两个内联值原样还原，别把别人设的值弄丢。
-function screenZoomIn() {
+function screenZoomIn(target) {
     try {
         if (typeof document === "undefined" || !document.documentElement) return;
         screenZoomReset();
@@ -321,12 +314,20 @@ function screenZoomIn() {
             transform: el.style.transform,
             transition: el.style.transition,
             willChange: el.style.willChange,
+            origin: el.style.transformOrigin,
         };
         window._shuoyeWjJueZoomOn = true;
         el.style.transition = "none";
         // will-change 先就位：让合成层在缩放之前就建好，
         // 免得之后页面里任何一次重排都把整张放大后的层重新栅格化（手机上就是一帧白闪）
         el.style.willChange = "transform";
+        const rect = target?.getBoundingClientRect?.();
+        if (rect?.width && rect.height) {
+            const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+            const padding = Math.min(rect.left, rect.top, window.innerWidth - rect.right, window.innerHeight - rect.bottom);
+            el.style.transformOrigin = x + "px " + y + "px";
+            if (padding < 18 + .05 * Math.max(rect.width, rect.height)) return;
+        }
         el.style.transform = "scale(" + FX_ZOOM + ")";
         // 强制重绘：让放大是「瞬间到位」，而不是等下一帧才生效
         el.offsetHeight;
@@ -343,6 +344,7 @@ function screenZoomReset() {
         const el = rec.el;
         el.style.transition = rec.transition || "";
         el.style.transform = rec.transform || "";
+        el.style.transformOrigin = rec.origin || "";
         el.style.willChange = rec.willChange || "";
     } catch (e) {}
 }
@@ -363,6 +365,8 @@ function later(fn, ms) {
 // 房主端 game.online 为 false，broadcast 会把函数序列化发给每台客机（Client.send → “exec”），
 // 客机用 lib.message.client.exec 执行；客机端 game.online 为 true，broadcast 直接 return。
 function fxDispatch(run, ...args) {
+    // 客机只接收本机演出，不允许从玩家 ws 把执行函数回传主机。
+    if (game.online) return;
     let sent = false;
     try {
         // 房主端：有 node 客户端才走 broadcast（它内部就是逐个 Client.send）
@@ -375,13 +379,15 @@ function fxDispatch(run, ...args) {
         // 兜底：某些联机房间里 lib.node.clients 是空的（转发在远端服务器上），
         // 这时按玩家对象的 ws 连接逐个单播一份（和本包李信特效的做法一致）
         try {
+            const delivered = new Set();
             const all = (game.players || []).concat(game.dead || []);
             for (let i = 0; i < all.length; i++) {
                 const p = all[i];
-                if (!p || !p.ws || typeof p.ws.send !== "function") continue;
+                if (!p?.ws || typeof p.ws.send !== "function" || p.ws.closed || delivered.has(p.ws)) continue;
                 if (typeof p.isMine == "function" && p.isMine()) continue;
                 try {
                     p.ws.send(run, ...args);
+                    delivered.add(p.ws);
                 } catch (e) {}
             }
         } catch (e) {}
@@ -499,426 +505,242 @@ function clearFx() {
     } catch (e) {}
     try {
         const layer = document.getElementById(FX_LAYER_ID);
+        layer?.querySelector(".swj-jue-scene")?.releaseJue?.();
         if (layer && layer.parentNode) layer.parentNode.removeChild(layer);
     } catch (e) {}
 }
 
-// ---------------------------------------------------------------- 斩击（居中于被斩角色）
-function startSlash(layer, tnode, lowPerf, box) {
-    const stage = fxStage();
-    const vw = stage.w;
-    const vh = stage.h;
-    const mobile = Math.abs(stage.z - 1) > 0.01;
-    // 手机端位图封顶 1.25 倍（DPR 放大在手机上会把像素量顶到几倍，帧率吃不住）
-    const ratio = mobile ? Math.min(1.25, (window.devicePixelRatio || 1) * stage.z) : Math.min(2.5, window.devicePixelRatio || 1);
-    // 手机端不用 canvas 的 blur 滤镜（软件光栅化 + 大面积，容易闪），改用宽柔光层
-    const useBlur = !lowPerf && !mobile;
+// 气浪与刀痕共用布局坐标，不读取屏幕像素，也不依赖 WebGL。
+function jueSurface(layer, kind, lowPerf) {
+    const { w, h, z } = fxStage();
+    const ratio = Math.min((window.devicePixelRatio || 1) * z, lowPerf ? 1 : 1.75,
+        Math.sqrt((lowPerf ? 1100000 : 2900000) / (w * h)));
     const canvas = document.createElement("canvas");
-    canvas.className = "swj-jue-canvas swj-jue-slash";
-    canvas.width = Math.max(1, Math.round(vw * ratio));
-    canvas.height = Math.max(1, Math.round(vh * ratio));
+    canvas.className = "swj-jue-canvas swj-jue-" + kind;
+    canvas.width = Math.max(1, Math.round(w * ratio));
+    canvas.height = Math.max(1, Math.round(h * ratio));
     const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.scale(ratio, ratio);
+    if (!ctx) return null;
+    ctx.scale(canvas.width / w, canvas.height / h);
     layer.appendChild(canvas);
-
-    const diag = Math.hypot(vw, vh);
-    // 斩击只活这么久（2.0s -> 3.0s），之后定格
-    const LIVE = FX_FREEZE_AT - FX_HIT_AT;
-    const blades = [];
-    const sparks = [];
-    const startAt = performance.now();
-    let lastSpawn = 0;
-    let burst = false;
-    // 刀光拉开间距：屏幕上同时只有几根，不糊成一片
-    const gap = lowPerf ? 112 : 52;
-
-    // 斩击中心：用抖动前的几何，只在窗口尺寸变化时重取；
-    // 这样刀光牢牢扎在角色正中，不会被牌的抖动带得发飘
-    let aim = box || measure(tnode, vw, vh);
-    const center = function () {
-        return aim;
-    };
-    const onResize = function () {
-        // 整屏放大期间（2.0s-3.0s）不重测：这时的 getBoundingClientRect() 是被 scale 过的，
-        // 换算回来后刀光中心会漂，宁可用放大前量到的那个点。
-        if (window._shuoyeWjJueZoomOn) return;
-        try {
-            const s2 = fxStage();
-            aim = measure(tnode, s2.w, s2.h);
-        } catch (e) {}
-    };
-    try {
-        window.addEventListener("resize", onResize);
-        window._shuoyeWjJueResize = onResize;
-    } catch (e) {}
-
-    // 一刀 = 一条直线。形态照【解】：先铺比刀身宽的外层，再压一道实心内芯，
-    // 一层压一层才有厚度，而不是一条平的色线。
-    const seg = function (x1, y1, x2, y2, width, color) {
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.lineWidth = Math.max(0.6, width);
-        ctx.strokeStyle = color;
-        ctx.stroke();
-    };
-
-    // 开场那几道「彩色刀」用的彩虹色阶：一根刀自身就是从红到紫的渐变，不是挑一个纯色
-    const WJ_RAINBOW = [
-        [255, 74, 74],
-        [255, 176, 62],
-        [92, 235, 140],
-        [92, 214, 255],
-        [188, 122, 255],
-        [255, 110, 208],
-    ];
-
-    const spawn = function (c) {
-        const now = performance.now();
-        // 只在开场的 0.5s 内掺几道彩色刀光，之后一律蓝白
-        const colorful = now - startAt < 520 && Math.random() < 0.35;
-        // 全部是细刀：【解】的刀身就是一条细线，粗细只在 1.2~4px 内浮动
-        // （之前那批 8~18px 的“粗刀”叠上截面渐变就成了粗柱子，已取消）
-        // 约三成的刀从被斩角色身上切过，其余随机撒在全屏：
-        // 刀光不再被一个点吸住，才是参考图那种满屏交错的杂乱感
-        let bx, by;
-        if (Math.random() < 0.3) {
-            bx = c.x + (Math.random() - 0.5) * c.w * 1.7;
-            by = c.y + (Math.random() - 0.5) * c.h * 1.7;
-        } else {
-            bx = Math.random() * vw;
-            by = Math.random() * vh;
-        }
-        blades.push({
-            x: bx,
-            y: by,
-            angle: Math.random() * Math.PI,
-            // 每一道都要贯穿屏幕：长度远大于对角线，两头一定切出屏幕
-            len: diag * (1.35 + Math.random() * 0.75),
-            w: (1.2 + Math.random() * 2.8) * (lowPerf ? 0.9 : 1),
-            // 配对的白刀：紧贴着蓝刀（1.5~5px）、长度略有差、角度几乎同向
-            off: (2.5 + Math.random() * 4) * (Math.random() < 0.5 ? -1 : 1),
-            ell: 0.82 + Math.random() * 0.16,
-            jit: (Math.random() - 0.5) * 0.024,
-            born: now,
-            // 活得长一点：到第 4 秒定格时满屏都还有刀光
-            life: 900 + Math.random() * 500,
-            // 这根是不是「彩色刀」（定格时统一画成蓝白，见 drawBlade）
-            rainbow: colorful,
-        });
-        const n = lowPerf ? 2 : 3;
-        for (let i = 0; i < n; i++) {
-            const a = Math.random() * Math.PI * 2;
-            const sp = 60 + Math.random() * 200;
-            sparks.push({
-                x: bx,
-                y: by,
-                vx: Math.cos(a) * sp,
-                vy: Math.sin(a) * sp,
-                born: now,
-                life: 300 + Math.random() * 260,
-                r: 1 + Math.random() * 2.2,
-            });
-        }
-    };
-
-    const drawBlade = function (b, ts, haloOnly) {
-        const age = ts - b.born;
-        if (!frozen && (age < 0 || age > b.life)) return;
-        // 定格：不再变细变淡，整刀按满长满亮画
-        const p = frozen ? 0 : age / b.life;
-        const grow = frozen ? 1 : Math.min(1, age / 90);
-        // 照【解】：宽度和透明度一起随生命线性衰减
-        const lifeRatio = 1 - p;
-        const alpha = Math.max(0, lifeRatio);
-        if (alpha <= 0.02) return;
-        const w = Math.max(0.8, b.w * (0.4 + 0.6 * lifeRatio));
-        // 刀身宽度封顶 7.5px：不会再变成一根粗柱子
-        const gw = Math.max(1.6, Math.min(7.5, w * 1.7));
-        const hw = Math.max(1.1, Math.min(6, w * 0.78 * 1.7));
-        const ca = Math.cos(b.angle);
-        const sa = Math.sin(b.angle);
-        const nx = -sa;
-        const ny = ca;
-        const half = b.len * 0.5 * grow;
-        const x1 = b.x - ca * half;
-        const y1 = b.y - sa * half;
-        const x2 = b.x + ca * half;
-        const y2 = b.y + sa * half;
-        // 白刀的偏移量按「两截贴住」算：中心距 ≈ 各自半宽之和，所以永远黏在一起
-        const side = b.off < 0 ? -1 : 1;
-        const off = (gw * 0.5 + hw * 0.5) * 0.62 * side;
-        const sx = b.x - sa * off;
-        const sy = b.y + ca * off;
-        const hca = Math.cos(b.angle + b.jit);
-        const hsa = Math.sin(b.angle + b.jit);
-        const hnx = -hsa;
-        const hny = hca;
-        const hhalf = half * b.ell;
-        const hx1 = sx - hca * hhalf;
-        const hy1 = sy - hsa * hhalf;
-        const hx2 = sx + hca * hhalf;
-        const hy2 = sy + hsa * hhalf;
-        ctx.lineCap = "round";
-
-        // ① 外晕（外面统一套了 blur）：把边缘糊开，才有「光」的感觉
-        if (haloOnly) {
-            seg(x1, y1, x2, y2, gw * 2.7, "rgba(86,180,255," + (0.3 * alpha).toFixed(3) + ")");
-            seg(hx1, hy1, hx2, hy2, hw * 2.5, "rgba(210,238,255," + (0.2 * alpha).toFixed(3) + ")");
-            return;
-        }
-
-        // ② 蓝刀：横截面「透明 → 亮芯 → 透明」，两边自己虚掉，不再是实心色板
-        // （开场那几道彩色刀是沿刀轴的彩虹渐变）
-        let core;
-        if (!frozen && b.rainbow) {
-            core = ctx.createLinearGradient(x1, y1, x2, y2);
-            for (let gi = 0; gi < WJ_RAINBOW.length; gi++) {
-                const gc = WJ_RAINBOW[gi];
-                core.addColorStop(gi / (WJ_RAINBOW.length - 1), "rgba(" + gc[0] + "," + gc[1] + "," + gc[2] + "," + (0.95 * alpha).toFixed(3) + ")");
-            }
-        } else {
-            core = ctx.createLinearGradient(
-                b.x - nx * gw * 0.5,
-                b.y - ny * gw * 0.5,
-                b.x + nx * gw * 0.5,
-                b.y + ny * gw * 0.5,
-            );
-            core.addColorStop(0, "rgba(46,146,240,0)");
-            core.addColorStop(0.24, "rgba(58,168,248," + (0.5 * alpha).toFixed(3) + ")");
-            core.addColorStop(0.5, "rgba(230,249,255," + (0.98 * alpha).toFixed(3) + ")");
-            core.addColorStop(0.76, "rgba(58,168,248," + (0.5 * alpha).toFixed(3) + ")");
-            core.addColorStop(1, "rgba(46,146,240,0)");
-        }
-        seg(x1, y1, x2, y2, gw, core);
-
-        // ③ 白刀：同样软边，紧贴蓝刀 —— 两道并起来才是一条蓝白双色光带
-        const hcore = ctx.createLinearGradient(
-            sx - hnx * hw * 0.5,
-            sy - hny * hw * 0.5,
-            sx + hnx * hw * 0.5,
-            sy + hny * hw * 0.5,
-        );
-        hcore.addColorStop(0, "rgba(255,255,255,0)");
-        hcore.addColorStop(0.26, "rgba(232,247,255," + (0.62 * alpha).toFixed(3) + ")");
-        hcore.addColorStop(0.5, "rgba(255,255,255," + (0.98 * alpha).toFixed(3) + ")");
-        hcore.addColorStop(0.74, "rgba(232,247,255," + (0.62 * alpha).toFixed(3) + ")");
-        hcore.addColorStop(1, "rgba(255,255,255,0)");
-        seg(hx1, hy1, hx2, hy2, hw, hcore);
-    };
-
-    const drawSpark = function (s, ts) {
-        const age = ts - s.born;
-        if (age < 0 || age > s.life) return;
-        const p = age / s.life;
-        const x = s.x + s.vx * p * 0.5;
-        const y = s.y + s.vy * p * 0.5 + p * p * 30;
-        ctx.globalAlpha = Math.max(0, 1 - p);
-        ctx.beginPath();
-        ctx.arc(x, y, s.r, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(216,243,255,.95)";
-        ctx.fill();
-        ctx.globalAlpha = 1;
-    };
-
-    // 【解】的整屏震动：画布矩阵每帧随机平移，强度随时间从 15px 衰减到 1px
-    let shakeX = 0;
-    let shakeY = 0;
-    // 斩击停止后定格（画布保留最后一帧，不再重绘）
-    let frozen = false;
-
-    const frame = function () {
-        const ts = performance.now();
-        const t = ts - startAt;
-        const c = center();
-
-        frozen = t >= LIVE;
-        if (!frozen) {
-            const impact = Math.max(1, 15 * (1 - t / LIVE));
-            shakeX = (Math.random() - 0.5) * impact;
-            shakeY = (Math.random() - 0.5) * impact;
-            if (t < LIVE - 120 && ts - lastSpawn >= gap) {
-                lastSpawn = ts;
-                spawn(c);
-            }
-            if (!burst && t > LIVE - 260) {
-                burst = true;
-                const n = lowPerf ? 3 : 6;
-                for (let i = 0; i < n; i++) spawn(c);
-            }
-        } else {
-            shakeX = 0;
-            shakeY = 0;
-        }
-
-        ctx.clearRect(0, 0, vw, vh);
-        ctx.save();
-        ctx.translate(shakeX, shakeY);
-
-        // 起手冲击波（必须在清屏之后画，否则被抹掉）
-        if (t < 620) {
-            const p = Math.min(1, t / 620);
-            ctx.beginPath();
-            ctx.arc(c.x, c.y, c.w * (0.55 + p * 3.2), 0, Math.PI * 2);
-            ctx.strokeStyle = "rgba(165,228,255," + (0.7 * (1 - p)).toFixed(3) + ")";
-            ctx.lineWidth = 7 * (1 - p) + 1;
-            ctx.stroke();
-        }
-
-        // 先清掉过期的
-        for (let i = blades.length - 1; i >= 0; i--) {
-            if (ts - blades[i].born > blades[i].life + 40) blades.splice(i, 1);
-        }
-        // ① 统一画一层虚化外晕：ctx.filter 只设一次，成本才低
-        ctx.save();
-        if (useBlur) ctx.filter = "blur(3px)";
-        for (let i = 0; i < blades.length; i++) drawBlade(blades[i], ts, true);
-        ctx.restore();
-        // ② 清晰的刀身
-        for (let i = 0; i < blades.length; i++) drawBlade(blades[i], ts, false);
-        for (let i = sparks.length - 1; i >= 0; i--) {
-            const s = sparks[i];
-            if (ts - s.born > s.life + 40) {
-                sparks.splice(i, 1);
-                continue;
-            }
-            drawSpark(s, ts);
-        }
-        ctx.restore();
-
-        // 到点就定格：最后一帧留在画布上，不再重绘
-        if (!frozen) window._shuoyeWjJueRaf = requestAnimationFrame(frame);
-        else window._shuoyeWjJueRaf = null;
-    };
-    // 进圈的那一瞬就是一刀：不等下一次 tick
-    for (let i = 0; i < (lowPerf ? 1 : 2); i++) spawn(aim);
-    window._shuoyeWjJueRaf = requestAnimationFrame(frame);
+    return { canvas, ctx, w, h, unit: Math.hypot(w, h) / 1469 };
 }
 
-// ---------------------------------------------------------------- 光环 / 球壳 / 雾气（全部用 canvas）
-// 以前是四个 div + CSS 的 transform:scale 动画，超大元素每帧重栅格在手机上就是“闪”。
-// 现在改成一张画布逐帧画的圆/径向渐变：没有任何 CSS 变换，也不碰游戏 DOM。
-function startAura(layer, vx, vy, vr, R, lowPerf) {
-    try {
-        if (typeof document === "undefined" || !layer) return;
-        const stage = fxStage();
-        const vw = stage.w;
-        const vh = stage.h;
-        const mobile = Math.abs(stage.z - 1) > 0.01;
-        const ratio = mobile ? Math.min(1.25, (window.devicePixelRatio || 1) * stage.z) : Math.min(2.5, window.devicePixelRatio || 1);
-        const canvas = document.createElement("canvas");
-        canvas.className = "swj-jue-canvas swj-jue-aura";
-        canvas.width = Math.max(1, Math.round(vw * ratio));
-        canvas.height = Math.max(1, Math.round(vh * ratio));
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-        ctx.scale(ratio, ratio);
-        layer.appendChild(canvas);
+function jueGlow(ctx, x, y, w, h, opacity) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(w, h);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    g.addColorStop(0, "#e6faff");
+    g.addColorStop(.24, "#629eff");
+    g.addColorStop(1, "rgba(38,90,255,0)");
+    ctx.globalAlpha = opacity;
+    ctx.fillStyle = g;
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
+}
 
-        const vmin = Math.min(vw, vh);
-        const blobs = [];
-        const count = lowPerf ? 3 : 6;
-        for (let i = 0; i < count; i++) {
-            blobs.push({
-                x: Math.random() * vw,
-                y: Math.random() * vh,
-                r: (0.26 + Math.random() * 0.3) * vmin,
-                ph: Math.random() * Math.PI * 2,
-                sp: 0.7 + Math.random() * 0.8,
-            });
+function startAura(layer, vx, vy, R, lowPerf, startAt) {
+    const surface = jueSurface(layer, "aura", lowPerf);
+    if (!surface) return;
+    const { canvas, ctx, w, h, unit } = surface;
+    const dust = Array.from({ length: lowPerf ? 110 : 400 }, () => {
+        const angle = Math.random() * Math.PI * 2;
+        return [Math.cos(angle), Math.sin(angle), Math.random(), Math.random()];
+    });
+    const frame = function (now) {
+        if (!layer.isConnected || !canvas.parentNode) return;
+        const t = Math.max(0, now - startAt);
+        if (t >= FX_HIT_AT) {
+            canvas.remove();
+            window._shuoyeWjJueRafAura = null;
+            return;
         }
-
-        const GROW = 1500; // 散开
-        const SHRINK = 500; // 收回（第 2 秒收完）
-        const startAt = performance.now();
-        const easeOut = (p) => 1 - Math.pow(1 - p, 3);
-        // 收缩的缓动：慢→快→慢（旧版 DOM 的 cubic-bezier(.4,.05,.5,1) 就是这个手感）
-        const easeInOut = (p) => p * p * (3 - 2 * p);
-
-        const frame = function () {
-            const t = performance.now() - startAt;
-            ctx.clearRect(0, 0, vw, vh);
-            if (t >= GROW + SHRINK + 40) {
-                try {
-                    if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
-                } catch (e) {}
-                window._shuoyeWjJueRafAura = null;
-                return;
-            }
-
-            // ① 蓝色雾气：0.5s 起淡入，1.5s 满，2.0s 向维吉尔收拢消失
-            let mistA = 0;
-            if (t >= 400) mistA = t < GROW ? Math.min(1, (t - 400) / 900) : Math.max(0, 1 - (t - GROW) / SHRINK);
-            if (mistA > 0.02) {
-                const suck = t < GROW ? 1 : 1 - 0.9 * ((t - GROW) / SHRINK);
-                for (let i = 0; i < blobs.length; i++) {
-                    const b = blobs[i];
-                    const dx = Math.sin(t / (900 * b.sp) + b.ph) * vmin * 0.05;
-                    const dy = Math.cos(t / (1100 * b.sp) + b.ph) * vmin * 0.04;
-                    const cx = vx + (b.x - vx) * suck + dx;
-                    const cy = vy + (b.y - vy) * suck + dy;
-                    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, b.r);
-                    g.addColorStop(0, "rgba(178,230,255," + (0.3 * mistA).toFixed(3) + ")");
-                    g.addColorStop(0.45, "rgba(80,160,245," + (0.16 * mistA).toFixed(3) + ")");
-                    g.addColorStop(1, "rgba(30,80,190,0)");
-                    ctx.fillStyle = g;
-                    ctx.beginPath();
-                    ctx.arc(cx, cy, b.r, 0, Math.PI * 2);
-                    ctx.fill();
-                }
-            }
-
-            // ② 半径：0~1.5s 从武将牌扩到全场边缘；1.5~2.0s 收回；
-            //    回收时保持亮着，到最后 22% 快速淡掉（与旧版 swjJueRingBack 的收尾一致）
-            let radius = 0;
-            let ringA = 0;
-            if (t < GROW) {
-                const p = t / GROW;
-                radius = vr + (R - vr) * easeOut(p);
-                ringA = Math.min(1, p * 5);
-            } else if (t < GROW + SHRINK) {
-                const p = (t - GROW) / SHRINK;
-                radius = R + (vr - R) * easeInOut(p);
-                // 透明度照旧版 swjJueRingBack：前 78% 几乎不掉，最后 22% 才快速淡掉
-                // 亮着的圈一下子收进牌里：前 78% 几乎不掉透明度，最后 22% 才快速消掉
-                ringA = p < 0.78 ? 0.95 - 0.05 * (p / 0.78) : 0.9 * (1 - (p - 0.78) / 0.22);
-            }
-            if (ringA > 0.02 && radius > 2) {
-                // 球壳（体积感：边缘发亮的球面）
-                const dg = ctx.createRadialGradient(vx, vy, radius * 0.5, vx, vy, radius);
-                dg.addColorStop(0, "rgba(90,180,255,0)");
-                dg.addColorStop(0.7, "rgba(120,205,255," + (0.1 * ringA).toFixed(3) + ")");
-                dg.addColorStop(0.88, "rgba(70,150,255," + (0.18 * ringA).toFixed(3) + ")");
-                dg.addColorStop(1, "rgba(20,70,180,0)");
-                ctx.fillStyle = dg;
-                ctx.beginPath();
-                ctx.arc(vx, vy, radius, 0, Math.PI * 2);
-                ctx.fill();
-                // 主环
-                if (!mobile) {
-                    ctx.shadowColor = "rgba(95,185,255,.95)";
-                    ctx.shadowBlur = 14;
-                }
-                ctx.lineWidth = Math.max(2, 3.2 * ringA);
-                ctx.strokeStyle = "rgba(130,208,255," + (0.95 * ringA).toFixed(3) + ")";
-                ctx.beginPath();
-                ctx.arc(vx, vy, radius, 0, Math.PI * 2);
-                ctx.stroke();
-                ctx.shadowBlur = 0;
-                // 内侧亮边（拉开前后层次）
-                ctx.lineWidth = 1;
-                ctx.strokeStyle = "rgba(200,240,255," + (0.45 * ringA).toFixed(3) + ")";
-                ctx.beginPath();
-                ctx.arc(vx, vy, Math.max(1, radius * 0.965), 0, Math.PI * 2);
-                ctx.stroke();
-            }
-            window._shuoyeWjJueRafAura = requestAnimationFrame(frame);
-        };
-        // 光环自己用一个 raf 句柄：不能和斩击/玻璃画布抢 window._shuoyeWjJueRaf，
-        // 否则光环结束时会把斩击循环的句柄置空，清理时取消不掉
+        const back = t >= FX_RETURN_AT;
+        const p = back ? (t - FX_RETURN_AT) / (FX_HIT_AT - FX_RETURN_AT) : t / FX_RETURN_AT;
+        const r = R * (back ? 1 - p * p * (3 - 2 * p) : 1 - Math.pow(1 - p, 1.45));
+        ctx.clearRect(0, 0, w, h);
+        ctx.save();
+        ctx.translate(vx, vy);
+        ctx.globalCompositeOperation = "lighter";
+        const flash = Math.max(0, 1 - (FX_HIT_AT - t) / 100);
+        jueGlow(ctx, 0, 0, 190 * unit, 165 * unit, .25 + flash * .67);
+        if (flash) jueGlow(ctx, 0, 0, 360 * unit, 10 * unit, flash);
+        // 环前缘窄而亮，拖尾在回收时翻到外侧。
+        const outer = r + 125 * unit;
+        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, outer);
+        g.addColorStop(0, "rgba(50,134,255,0)");
+        for (const [offset, alpha] of [[-124,0],[-40,.12],[-13,.23],[-3,.62],[0,1],[3,.55],[16,.08],[45,0]]) {
+            const pos = (r + (back ? -offset : offset) * unit) / outer;
+            if (pos >= 0 && pos <= 1) g.addColorStop(pos, offset === 0 ? "#e3faff" : "rgba(50,134,255," + alpha + ")");
+        }
+        ctx.fillStyle = g;
+        ctx.globalAlpha = Math.min(1, t / 80, r / (22 * unit));
+        ctx.fillRect(-vx, -vy, w, h);
+        ctx.strokeStyle = "#c8edff";
+        ctx.lineWidth = Math.max(.8, unit);
+        for (const [dx, dy, v, f] of dust) {
+            const d = r + (back ? 1 : -1) * v * 171 * unit;
+            if (d < 1) continue;
+            const end = d + (back ? 1 : -1) * (2 + f * f * (back ? 38 : 17)) * unit;
+            ctx.globalAlpha = (1 - v) * .74 * Math.min(1, r / (75 * unit));
+            ctx.beginPath();
+            ctx.moveTo(dx * d, dy * d);
+            ctx.lineTo(dx * end, dy * end);
+            ctx.stroke();
+        }
+        ctx.restore();
         window._shuoyeWjJueRafAura = requestAnimationFrame(frame);
-    } catch (e) {}
+    };
+    window._shuoyeWjJueRafAura = requestAnimationFrame(frame);
+}
+
+// 每行依次为起刀毫秒、方向角、距目标中心的法向偏移、局部弧高。零弧高为直刀。
+const JUE_CUTS = [
+    [0, -1.08, -103, 0], [53, -.245, -70, 122], [108, .464, 28, 0],
+    [202, .092, -110, 92], [241, -.61, 16, 0], [292, -.135, 98, 110],
+    [335, .313, -27, 0], [449, -1.19, -203, 128], [492, -.966, -10, 0],
+    [543, .69, -62, 98], [652, -.341, 122, 0], [705, -.049, 164, 112],
+    [775, -.728, 86, 0],
+];
+
+// 按每道刀穿过目标附近的时间施加短促冲击。总位移小于镜头预留的 10 像素。
+// 定格只震目标牌，刀光、镜头和碎屑固定。位移小于 juePan 预留的边距。
+const JUE_HOLD = [[2,-1],[-2,1],[1,2],[-3,-1],[3,1],[-1,-2]];
+
+function jueKick(ms, width, height) {
+    let x = 0, y = 0;
+    if (ms > 0 && ms < FX_FREEZE_AT - FX_HIT_AT) {
+        for (let i = 0; i < JUE_CUTS.length; i++) {
+            const [at, angle] = JUE_CUTS[i];
+            const age = ms - at - (i === 1 ? 53 : i === 12 ? 32 : 40);
+            if (age < 0 || age >= 154) continue;
+            const impulse = Math.sin(age * .089) * (1 - age / 154) ** 2 * (i === 12 ? 13 : 9);
+            const sign = i === 1 || i % 2 === 0 ? 1 : -1;
+            x += Math.cos(angle) * sign * impulse;
+            y += Math.sin(angle) * sign * impulse;
+        }
+    }
+    const limit = Math.min(7, width * .052, height * .052);
+    const scale = Math.min(1, limit / Math.max(.01, Math.hypot(x, y)));
+    return [x * scale, y * scale];
+}
+
+// 沿刀口复制一条窄的头像切面，原牌和交互节点保持不变。
+function splitJueFace(layer, box, cut, unit) {
+    const face = layer.querySelector(".swj-jue-hit > .swj-jue-face");
+    if (!face) return;
+    const strip = face.cloneNode(true);
+    const { dx, dy, offset, sign } = cut;
+    const shift = 9 * unit * sign;
+    const points = [];
+    for (const [along, across] of [[-1,0],[1,0],[1,1],[-1,1]]) {
+        const a = along * (box.w + box.h);
+        const b = offset + across * 16 * unit;
+        points.push((box.w / 2 + dx * a - dy * b) + "px " + (box.h / 2 + dy * a + dx * b) + "px");
+    }
+    strip.style.clipPath = "polygon(" + points.join(",") + ")";
+    strip.style.transform = "translate(" + dx * shift + "px," + dy * shift + "px)";
+    strip.style.filter = "brightness(1.4) saturate(.55)";
+    face.parentNode.appendChild(strip);
+}
+
+function startSlash(layer, box, lowPerf, startAt) {
+    const surface = jueSurface(layer, "slash", lowPerf);
+    if (!surface) return;
+    const { canvas, ctx, w, h, unit } = surface;
+    const live = FX_FREEZE_AT - FX_HIT_AT;
+    const spread = Math.min(unit, Math.max(box.w, box.h) / 208);
+    const cuts = JUE_CUTS.map(([at, angle, distance, bow], i) => {
+        const sign = i === 1 || i % 2 === 0 ? 1 : -1;
+        const dx = Math.cos(angle), dy = Math.sin(angle);
+        const offset = distance * spread;
+        // 目标在边缘时，沿刀的方向移动起点，避免前半段在屏外空挥。
+        const center = (w / 2 - box.x) * dx + (h / 2 - box.y) * dy;
+        const reach = (Math.abs(dx) * w + Math.abs(dy) * h) / 2 + 75 * unit;
+        return { at, dx, dy, offset, bow: bow * unit, sign, center, reach,
+            span: i === 1 ? 106 : i === 12 ? 65 : 81, split: false };
+    });
+    const dust = Array.from({length: lowPerf ? 90 : 330}, () =>
+        [Math.random() * w, Math.random() * h, Math.random(), Math.random()]);
+    const samples = lowPerf ? 64 : 128;
+    const clamp = x => Math.min(1, Math.max(0, x));
+    function frame(now) {
+        if (!layer.isConnected || !canvas.parentNode) return;
+        const t = Math.min(live, Math.max(0, now - startAt));
+        ctx.clearRect(0, 0, w, h);
+        const burst = Math.exp(-Math.pow((t - 824) / 66, 2));
+        jueGlow(ctx, box.x, box.y, 540 * unit, 360 * unit, .1 + burst * .56);
+        for (let i = 0; i < cuts.length; i++) {
+            const cut = cuts[i];
+            const { at, dx, dy, offset, bow, sign, center, reach, span } = cut;
+            const age = t - at;
+            if (age < 0) break;
+            const tip = Math.min(1, age / span);
+            const p = clamp((age - 75) / 123);
+            const bend = bow * (1 - .915 * p * p * (3 - 2 * p));
+            if (!cut.split && age >= 180 && (i === 2 || i === 4 || i === 8)) {
+                cut.split = true;
+                splitJueFace(layer, box, cut, unit);
+            }
+            const path = new Path2D();
+            const edge = [];
+            for (let j = 0; j <= Math.ceil(tip * samples); j++) {
+                const f = Math.min(tip, j / samples);
+                const along = center + sign * (2 * f - 1) * reach;
+                const loc = (f - .5 - .105 * Math.sin(i * 4)) / .164;
+                const fire = Math.exp(-(age - f * span) / 50);
+                let x = box.x + dx * along - dy * offset;
+                let y = box.y + dy * along + dx * offset;
+                const curve = sign * bend * Math.exp(-loc * loc) + Math.sin(j * 43 + i) * unit * (.35 + fire);
+                x += dy * curve;
+                y -= dx * curve;
+                // 后落的刀切断已有光痕。每个切面只沿刀向偏移，定格后不再漂动。
+                let seam = false;
+                for (let k = i + 1; k < cuts.length && cuts[k].at <= t; k++) {
+                    const next = cuts[k];
+                    const u = (x - box.x) * next.dx + (y - box.y) * next.dy;
+                    if ((t - next.at) / next.span < .5 + next.sign * (u - next.center) / (2 * next.reach)) continue;
+                    const d = (y - box.y) * next.dx - (x - box.x) * next.dy - next.offset;
+                    if (Math.abs(d) < 2 * unit) seam = true;
+                    const shift = Math.sign(d) * next.sign * 5 * unit;
+                    x += next.dx * shift;
+                    y += next.dy * shift;
+                }
+                const width = unit * (1.02 + fire * 5.8) * clamp((tip - f) * 18) * (seam ? .06 : 1);
+                path.lineTo(x - dy * width, y + dx * width);
+                edge.push([x + dy * width, y - dx * width]);
+            }
+            for (let j = edge.length - 1; j >= 0; j--) path.lineTo(edge[j][0], edge[j][1]);
+            path.closePath();
+            ctx.strokeStyle = "rgba(2,10,26,.56)";
+            ctx.lineWidth = 3 * unit;
+            ctx.stroke(path);
+            const hot = Math.exp(-Math.max(0, age - span) / 65);
+            ctx.strokeStyle = "rgba(106,166,255," + (.09 + .2 * hot) + ")";
+            ctx.lineWidth = (4 + 15 * hot) * unit;
+            ctx.stroke(path);
+            ctx.fillStyle = "rgba(223,239,255," + (.91 + .09 * hot) + ")";
+            ctx.fill(path);
+        }
+        for (const [x, y, u, v] of dust) {
+            const size = unit * (1 + Math.pow(v, 9) * 12);
+            const top = y - t * u * .02;
+            ctx.fillStyle = "rgba(187,215,255," + clamp(t / 300) * (.45 + .4 * Math.sin(t / 500 + v * 68)) + ")";
+            ctx.beginPath();
+            ctx.moveTo(x, top);
+            ctx.lineTo(x + size * .32, top + size * .26);
+            ctx.lineTo(x + size, top - size * .62);
+            ctx.fill();
+        }
+        window._shuoyeWjJueRaf = t < live ? requestAnimationFrame(frame) : null;
+    }
+    frame(performance.now());
+    return function freeze() {
+        if (!window._shuoyeWjJueRaf) return;
+        cancelAnimationFrame(window._shuoyeWjJueRaf);
+        frame(startAt + live);
+    };
 }
 
 // ---------------------------------------------------------------- 目标高亮
@@ -976,199 +798,548 @@ function addFlash(layer, x, y) {
     } catch (e) {}
 }
 
-// ---------------------------------------------------------------- 玻璃碎裂（出伤那一瞬）
-// 先用裂纹把画面裂开，再让每一块碎片往外飞、翻转、淡出：
-// 缝里露出来的就是恢复彩色的战场，所以「碎玻璃」就是「世界恢复」的同一个动作。
-function startGlass(layer, box) {
-    try {
-        if (typeof document === "undefined" || !layer) return;
-        const stage = fxStage();
-        const vw = stage.w;
-        const vh = stage.h;
-        const mobile = Math.abs(stage.z - 1) > 0.01;
-        const ratio = mobile ? Math.min(1.25, (window.devicePixelRatio || 1) * stage.z) : Math.min(2.5, window.devicePixelRatio || 1);
-        const canvas = document.createElement("canvas");
-        canvas.className = "swj-jue-canvas swj-jue-glass";
-        canvas.width = Math.max(1, Math.round(vw * ratio));
-        canvas.height = Math.max(1, Math.round(vh * ratio));
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-        ctx.scale(ratio, ratio);
-        layer.appendChild(canvas);
+// 只取当前对局可见的一帧。原图不落盘，不参与广播。
+function jueImage(src) {
+    return new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = reject;
+        image.src = src;
+    });
+}
 
-        const cx = box && box.w > 4 ? box.x : vw / 2;
-        const cy = box && box.h > 4 ? box.y : vh / 2;
-        const maxR =
-            Math.max(Math.hypot(cx, cy), Math.hypot(vw - cx, cy), Math.hypot(cx, vh - cy), Math.hypot(vw - cx, vh - cy)) * 1.06;
-
-        // 骨架：全屏随机撒点，再用两点间的垂直平分线互相切割，
-        // 得到一张随机铺满整屏的碎玻璃（不往一个中心收，和参考图一样是满屏乱裂）
-        const lowPerf = !!(lib.config && lib.config.low_performance);
-        const count = lowPerf ? 15 : 26;
-        const seeds = [];
-        for (let i = 0; i < count; i++) seeds.push({ x: Math.random() * vw, y: Math.random() * vh });
-
-        const cut = function (list, sx, sy, ox, oy) {
-            // 以 (sx,sy)、(ox,oy) 的垂直平分线切割，只留靠近 (sx,sy) 的一侧
-            const mx = (sx + ox) / 2;
-            const my = (sy + oy) / 2;
-            const nx = ox - sx;
-            const ny = oy - sy;
-            const out = [];
-            for (let i = 0; i < list.length; i++) {
-                const p = list[i];
-                const q = list[(i + 1) % list.length];
-                const dp = (p.x - mx) * nx + (p.y - my) * ny;
-                const dq = (q.x - mx) * nx + (q.y - my) * ny;
-                if (dp <= 0) out.push(p);
-                if (dp <= 0 !== dq <= 0) {
-                    const k = dp / (dp - dq);
-                    out.push({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k });
-                }
-            }
-            return out;
-        };
-
-        const shards = [];
-        const edge = 2;
-        for (let i = 0; i < seeds.length; i++) {
-            const s = seeds[i];
-            let cellPts = [
-                { x: -edge, y: -edge },
-                { x: vw + edge, y: -edge },
-                { x: vw + edge, y: vh + edge },
-                { x: -edge, y: vh + edge },
-            ];
-            for (let j = 0; j < seeds.length; j++) {
-                if (i === j || cellPts.length < 3) continue;
-                cellPts = cut(cellPts, s.x, s.y, seeds[j].x, seeds[j].y);
-            }
-            if (cellPts.length < 3) continue;
-            let mx = 0;
-            let my = 0;
-            for (let k = 0; k < cellPts.length; k++) {
-                mx += cellPts[k].x;
-                my += cellPts[k].y;
-            }
-            mx /= cellPts.length;
-            my /= cellPts.length;
-            shards.push({
-                pts: cellPts,
-                mx: mx,
-                my: my,
-                // 掉落：重力（越掉越快）+ 横向漂移 + 自转；靠下的碎片先起步
-                g: 2200 + Math.random() * 900,
-                vx: (Math.random() - 0.5) * 90,
-                spin: (Math.random() - 0.5) * 1.1,
-                delay: (my / vh) * 90 + Math.random() * 90,
-            });
+async function jueBoard(w, h, lowPerf) {
+    const board = document.createElement("canvas");
+    board.width = lowPerf ? 960 : 1280;
+    board.height = lowPerf ? 540 : 720;
+    const ctx = board.getContext("2d");
+    ctx.scale(board.width / w, board.height / h);
+    if (typeof window.require === "function" && window.process?.versions?.electron) {
+        try {
+            let remote;
+            try { remote = window.require("@electron/remote"); }
+            catch { remote = window.require("node_modules/@electron/remote"); }
+            const shot = await remote.getCurrentWebContents().capturePage();
+            const image = await jueImage(shot.toDataURL());
+            const rect = document.getElementById("window")?.getBoundingClientRect();
+            const sx = image.width / window.innerWidth, sy = image.height / window.innerHeight;
+            if (rect && rect.width && rect.height) {
+                ctx.drawImage(image, rect.left * sx, rect.top * sy, rect.width * sx, rect.height * sy, 0, 0, w, h);
+            } else ctx.drawImage(image, 0, 0, w, h);
+            // 淡入期间与预览一样，先画原色帧，再叠加灰蓝气浪和加亮粒子。
+            const dark = document.createElement("canvas");
+            dark.width = board.width;
+            dark.height = board.height;
+            const g = dark.getContext("2d");
+            g.filter = "grayscale(1) brightness(.8)";
+            g.drawImage(board, 0, 0);
+            return {dark, base:board};
+        } catch (e) {
+            console.warn("[次元斩·绝] 无法读取对局帧，使用本局背景和头像", e);
         }
+    }
+    // 浏览器 / 移动端没有 Electron 的对局帧接口，使用当前皮肤的图像合成底图。
+    const entries = [];
+    function add(el, box) {
+        if (!el) return;
+        const src = getComputedStyle(el).backgroundImage.match(/url\(["']?([^"']+?)["']?\)/)?.[1];
+        if (src) entries.push({ box, load: jueImage(src).catch(() => null) });
+    }
+    add(ui.background || document.getElementById("background"), {x:w/2,y:h/2,w,h});
+    for (const player of [...(game.players || []), ...(game.dead || [])]) {
+        for (const el of [player.node?.avatar, player.node?.avatar2]) {
+            if (el && el.getBoundingClientRect().width > 4) add(el, measure(el, w, h));
+        }
+    }
+    ctx.fillStyle = "#24324a";
+    ctx.fillRect(0, 0, w, h);
+    let painted = 0;
+    for (const {box, load} of entries) {
+        const img = await load;
+        if (!img) continue;
+        const scale = Math.max(box.w / img.width, box.h / img.height);
+        ctx.drawImage(img, (img.width - box.w / scale) / 2, (img.height - box.h / scale) / 2,
+            box.w / scale, box.h / scale, box.x - box.w / 2, box.y - box.h / 2, box.w, box.h);
+        painted++;
+    }
+    if (!painted) return null;
+    const dark = document.createElement("canvas");
+    dark.width = board.width;
+    dark.height = board.height;
+    const g = dark.getContext("2d");
+    g.filter = "grayscale(1) brightness(.8)";
+    g.drawImage(board, 0, 0);
+    return {dark, base:board};
+}
 
-        const poly = function (pts) {
+// 第六版的逐像素逆向取样。后落的刀会同时错开牌桌与先前的刀光。
+const JUE_FRAGMENT = `precision highp float;
+uniform sampler2D tex, portrait;
+uniform vec4 focusBox;
+uniform vec2 cardKick;
+uniform float T;
+uniform vec2 resolution, anchor, caster;
+uniform float aspect, maxRadius;
+
+out vec4 color;
+float sat(float x){return clamp(x,0.,1.);}
+float hash(float x){return fract(sin(mod(x,765.)*42.123)*4375.531);}
+float noise(float x){float f=fract(x);return mix(hash(floor(x)),hash(floor(x)+1.),f*f*(3.-2.*f));}
+const vec4 cuts[13]=vec4[](
+vec4(553,311,-1.08,10),vec4(635,276,-.245,-12),vec4(871,367,.464,17),
+vec4(705,227,.092,21),vec4(808,393,-.61,-27),vec4(510,478,-.135,11),
+vec4(932,361,.313,-13),vec4(362,280,-1.19,32),vec4(711,356,-.966,-15),
+vec4(674,129,.69,28),vec4(921,480,-.341,24),vec4(755,527,-.049,-12),vec4(975,403,-.728,9));
+void main(){
+vec2 size=vec2(1280,720),uv=vec2(gl_FragCoord.x,resolution.y-gl_FragCoord.y)*(size/resolution),p=uv;
+if(T<0.){
+  vec2 delta=(uv-caster)*vec2(aspect,1.);
+  float len=length(delta);
+  vec2 ray=delta/max(1.,len);
+  const float hitAt=${(FX_HIT_AT / 1000).toFixed(3)}, returnAt=${(FX_RETURN_AT / 1000).toFixed(3)};
+  float now=T+hitAt;
+  float back=step(returnAt,now);
+  float r=maxRadius*(back<.5?1.-pow(max(0.,1.-now/returnAt),1.45):1.-smoothstep(returnAt,hitAt,now));
+  float gap=len-r, trail=gap*(1.-2.*back);
+  float phase=atan(ray.y,ray.x);
+  float ripple=sin(phase*11.+T*7.)*.27+sin(phase*23.-T*11.)*.15+sin(phase*57.+T*14.)*.07;
+  float edge=exp(-abs(gap)*.069);
+  float mist=exp(-abs(trail)/(trail<0.?64.:10.));
+  float wake=exp(-abs(trail+32.+8.*ripple)*.14);
+  float strength=smoothstep(0.,.08,now);
+  float push=(1.-2.*back)*(22.+9.*back)*strength*(edge-.48*wake+.2*mist);
+  ray.x/=aspect;
+  vec2 coord=uv+ray*push;
+  vec3 bg=texture(tex,coord/size).rgb;
+  bg.b=texture(tex,(coord+ray*edge*5.)/size).b;
+  float vign=1.-.39*length((uv-vec2(640,360))/vec2(705,497));
+  vec3 blue=vec3(.65,.8,1.);
+  float fog=exp(-length((uv-vec2(770,448))/vec2(393,238)));
+  vec3 world=(bg*.88+vec3(.054+fog*.16))*blue*vign;
+  float line=exp(-abs(gap)*.6);
+  vec3 wave=vec3(.14,.46,1.)*(.58*edge+.26*mist+.15*wake)*(1.+ripple)+vec3(.78,.91,1.)*line;
+  color=vec4(world+wave*strength*(1.+.35*back),1.);return;
+}
+const float intensity=1.04;
+vec3 light=vec3(0);
+float shade=1.,lens=0.,hot=0.;
+for(int i=12;i>=0;i--){
+const float hits[13]=float[](.0,.053,.108,.202,.241,.292,.335,.449,.492,.543,.652,.705,.775);
+float k=float(i),age=T-hits[i];
+if(age<0.)continue;
+vec4 a=cuts[i];
+float side=i==1?1.:mod(k,2.)<1.?1.:-1.;
+vec2 dir=vec2(cos(a.z),sin(a.z)),n=vec2(-dir.y,dir.x);
+vec2 v=p-a.xy-anchor;
+float s=dot(v,dir),along=.5+side*s/1690.;
+float span=i==1?.106:(i==12?.065:.081);
+float tip=age/span;
+float behind=tip-along;
+float show=smoothstep(-.004,.003,behind)*smoothstep(0.,.065,along)*(1.-smoothstep(.925,1.,along));
+if(show<.001)continue;
+float dt=max(0.,behind)*span;
+float fire=exp(-dt*20.);
+bool special=(i%2==1);
+float loc=(along-(.365+.23*hash(k+19.)))/(.137+.051*hash(k+33.));
+float bow=122.*(.71+.35*hash(k+76.));
+float curve=special?bow*exp(-loc*loc)*mix(1.,.085,smoothstep(.075,.198,age)):0.;
+float d=dot(v,n)+side*curve;
+float wave=noise(s*.019+19.*k),grain=noise(s*.32+22.*k),steps=hash(floor(s/39.)+k);
+float rough=(wave-.5)*5.+(grain-.5)*1.6+(steps-.5)*3.;
+d+=rough*(.12+.32*fire);
+float dist=abs(d),rim=exp(-dist*.066),belt=exp(-dist*.019);
+float gap=smoothstep(.06,.24,steps+.17*grain);
+float w=(.76+fire*5.8)*(.78+.35*wave)*(.92+.14*grain)*show;
+float taper=smoothstep(.0,.092,behind);w*=.045+.955*taper;rim*=taper;belt*=taper;float core=1.-smoothstep(w*.45,w+.85,dist);
+float twin=taper*(1.-smoothstep(.1,1.3,abs(d-3.-wave*4.)));
+float linger=1.24*(.58+.52*steps);
+float lum=show*mix(linger,1.,fire)*(.48+.52*wave)*gap;
+float line=core+.47*twin*steps+fire*(.53*rim+.11*belt);
+float streak=exp(-abs(behind-.056)*16.)*.94;
+vec3 tint=i<3?vec3(.74,.77,1.):vec3(.77,.88,1.);
+float refract=rim*(.42+grain*.53);
+shade*=1.+show*(.075*side*sign(d)-refract*.68);
+light*=1.-.64*refract*show;
+light+=lum*(line*tint*(1.+streak)+vec3(.32,.51,1.)*rim*.08);
+hot+=fire*belt*show*.22;
+float shear=(i<3?17.:19.)*intensity*(.94+wave*.08);
+float shift=side*sign(d)*show*shear*smoothstep(.01,.17,along)*(1.-smoothstep(.83,.99,along));
+p+=shift*(dir*(.56+refract*.34)+n*(.23+rim*(wave+steps)*.19+fire*belt*.75));
+lens+=shift*rim*.12;
+}
+vec2 u=p/size;
+u=1.-abs(1.-abs(u));
+vec3 bg=texture(tex,u).rgb;
+bg.r=texture(tex,u+vec2(lens/1280.,0)).r;
+bg.b=texture(tex,u-vec2(lens/1280.,0)).b;
+float burst=exp(-pow(abs(T-.824)*15.,2.));
+float fog=exp(-length((uv-vec2(770,448))/vec2(393,238)));
+float vignette=1.-.39*length((uv-vec2(640,360))/vec2(705,497));
+vec3 blue=vec3(.65,.8,1.);
+vec3 outc=(bg*shade*blue*(.88+burst*.56)+blue*(.054+fog*(.16+burst*.52)+hot)+light*1.32)*vignette;
+if(focusBox.z>0.){
+    vec2 edge=abs(uv-cardKick-focusBox.xy)-focusBox.zw+vec2(6.);
+    float dist=length(max(edge,vec2(0.)))+min(max(edge.x,edge.y),0.)-6.;
+    float hit=smoothstep(0.,.09,T);
+    // 边缘固定，内部保留切面位移，避免头像被扯出牌框。
+    vec2 sampleAt=mix(uv,p,.42*smoothstep(0.,26.,-dist))-cardKick;
+    sampleAt=clamp(sampleAt,focusBox.xy-focusBox.zw+1.,focusBox.xy+focusBox.zw-1.);
+    vec3 face=texture(portrait,sampleAt/size).rgb;
+    vec3 lit=face*min(1.28,shade*1.15)+vec3(.045,.065,.08)+light*1.32+blue*(hot+burst*.22);
+    outc=mix(outc,lit,hit*(1.-smoothstep(-2.,1.,dist)));
+    outc+=hit*vec3(.42,.78,1.)*(.92*exp(-abs(dist)*.72)+.33*exp(-abs(dist)*.058));
+}
+color=vec4(outc,1.);
+}`;
+
+// 空闲时编译并试画，发动时只上传本次对局帧。每次定格后删除对局纹理。
+let jueGPU = null;
+function jueProgram(idle = false) {
+    if (jueGPU && !jueGPU.gl.isContextLost()) {
+        if (jueGPU.pending) {
+            const {gl, program} = jueGPU;
+            if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+            gl.useProgram(program);
+            jueGPU.pending = false;
+        }
+        return jueGPU;
+    }
+    jueGPU = null;
+    const surface = document.createElement("canvas");
+    surface.width = surface.height = 16;
+    const gl = surface.getContext("webgl2", {alpha:false, antialias:false});
+    if (!gl) return null;
+    const parallel = idle && gl.getExtension("KHR_parallel_shader_compile");
+    const program = gl.createProgram();
+    function shader(type, source) {
+        const obj = gl.createShader(type);
+        gl.shaderSource(obj, "#version 300 es\n" + source);
+        gl.compileShader(obj);
+        // 预热期间同步查询编译状态会阻塞页面，统一在链接完成后检查。
+        gl.attachShader(program, obj);
+        gl.deleteShader(obj);
+    }
+    shader(gl.VERTEX_SHADER, "void main(){gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);}");
+    shader(gl.FRAGMENT_SHADER, JUE_FRAGMENT);
+    gl.linkProgram(program);
+    jueGPU = {surface, gl, program, pending:true};
+    if (parallel) {
+        const poll = () => {
+            if (jueGPU?.program !== program || !jueGPU.pending || gl.isContextLost()) return;
+            if (!gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) {
+                setTimeout(poll, 60);
+                return;
+            }
+            try { warmJue(true); } catch (e) {}
+        };
+        setTimeout(poll, 60);
+        return null;
+    }
+    if (gl.isContextLost()) return null;
+    return jueProgram();
+}
+
+function juePainter(board, origin, caster, aspect, maxRadius, focus, base) {
+    const gpu = jueProgram();
+    if (!gpu) return null;
+    const {surface, gl, program} = gpu;
+    if (surface.width !== board.width || surface.height !== board.height) {
+        surface.width = board.width;
+        surface.height = board.height;
+        gl.viewport(0, 0, surface.width, surface.height);
+    }
+    gl.activeTexture(gl.TEXTURE0);
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, board);
+    gl.uniform2f(gl.getUniformLocation(program, "resolution"), board.width, board.height);
+    gl.uniform2f(gl.getUniformLocation(program, "anchor"), origin.x, origin.y);
+    gl.uniform2f(gl.getUniformLocation(program, "caster"), caster.x, caster.y);
+    gl.uniform1f(gl.getUniformLocation(program, "aspect"), aspect);
+    gl.uniform1f(gl.getUniformLocation(program, "maxRadius"), maxRadius);
+    // 第二张纹理只负责还原被斩武将的颜色，底图和光刃仍共用同一个折射坐标。
+    const raw = focus && base ? gl.createTexture() : null;
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, raw || texture);
+    if (raw) {
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, base);
+    }
+    gl.uniform1i(gl.getUniformLocation(program, "portrait"), 1);
+    gl.uniform4f(gl.getUniformLocation(program, "focusBox"), focus?.x || 0, focus?.y || 0,
+        focus ? focus.w / 2 : 0, focus ? focus.h / 2 : 0);
+    gl.activeTexture(gl.TEXTURE0);
+    const time = gl.getUniformLocation(program, "T");
+    const kick = gl.getUniformLocation(program, "cardKick");
+    const paint = function (q, offset) {
+        if (gl.isContextLost()) return null;
+        gl.uniform1f(time, q);
+        const [dx, dy] = offset || (focus ? jueKick(q * 1000, focus.w, focus.h) : [0, 0]);
+        gl.uniform2f(kick, dx, dy);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        return surface;
+    };
+    paint.release = () => {
+        gl.deleteTexture(texture);
+        if (raw) gl.deleteTexture(raw);
+    };
+    return paint;
+}
+
+function warmJue(linked = false) {
+    if ((jueGPU && linked !== true) || lib.config?.animation === false || !document.body || document.getElementById(FX_LAYER_ID)) return;
+    try {
+        if (!jueProgram(true)) return;
+        const blank = document.createElement("canvas");
+        blank.width = blank.height = 16;
+        const paint = juePainter(blank, {x:0,y:0}, {x:8,y:8}, 1, 1180);
+        if (!paint) return;
+        paint(-1.7);
+        paint(.46);
+        paint.release();
+        jueGPU.gl.flush();
+    } catch (e) { /* 首次使用时可重新尝试，失败则走 Canvas */ }
+}
+if (typeof window !== "undefined" && typeof document !== "undefined") {
+    if (window.requestIdleCallback) window.requestIdleCallback(() => warmJue());
+    else setTimeout(warmJue, 1500);
+}
+
+// 与第六版相同的切割平面与碎片运动。每块携带定格时的实际画面。
+function juePieces(rand, dx, dy) {
+    const planes = [[.092,705,227],[-.61,808,393],[-.135,510,478],[.313,932,361],
+        [-1.19,362,280],[-.966,711,356],[.69,674,129],[-.341,921,480],
+        [-.049,755,527],[-.728,975,403],[1.34,543,350],[1.7,1150,389]];
+    let polys = [[[0,0],[1280,0],[1280,720],[0,720]]];
+    for (const [angle, x, y] of planes) {
+        const nx = -Math.sin(angle), ny = Math.cos(angle);
+        const distance = p => (p[0] - x - dx) * nx + (p[1] - y - dy) * ny;
+        polys = polys.flatMap(poly => {
+            const halves = [[], []];
+            poly.forEach((p, i) => {
+                const next = poly[(i + 1) % poly.length];
+                const a = distance(p), b = distance(next);
+                if (a <= 0) halves[0].push(p);
+                if (a >= 0) halves[1].push(p);
+                if (a * b < 0) {
+                    const cross = p.map((val, j) => val + (next[j] - val) * a / (a - b));
+                    halves.forEach(half => half.push(cross));
+                }
+            });
+            return halves.filter(poly => poly.length >= 3);
+        });
+    }
+    return polys.map((poly, i) => {
+        const path = new Path2D();
+        let x = 0, y = 0;
+        for (const point of poly) {
+            path.lineTo(...point);
+            x += point[0]; y += point[1];
+        }
+        path.closePath();
+        // 每块只采样自身包围盒，向外留出抗锯齿边缘。
+        const xs = poly.map(p => p[0]), ys = poly.map(p => p[1]);
+        const left = Math.max(0, Math.floor(Math.min(...xs)) - 3);
+        const top = Math.max(0, Math.floor(Math.min(...ys)) - 3);
+        const width = Math.min(1280, Math.ceil(Math.max(...xs)) + 3) - left;
+        const height = Math.min(720, Math.ceil(Math.max(...ys)) + 3) - top;
+        return [path, x / poly.length, y / poly.length, ...rand[i], left, top, width, height];
+    });
+}
+
+function juePan(pivot, shake, zoom, center, width, extent) {
+    const requested = pivot * (1 - zoom) + shake;
+    const margin = Math.min(10, Math.max(0, (extent - width * zoom) / 2));
+    const left = margin - (center - width / 2) * zoom;
+    const right = extent - margin - (center + width / 2) * zoom;
+    return Math.min(right, Math.max(left, requested));
+}
+
+function jueScene(layer, board, origin, caster, lowPerf, canvasOnly = false, base = null, focus = null) {
+    let seed = 37;
+    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    const rand = Array.from({ length: 400 }, () => [random(), random(), random(), random()]);
+    const pieces = juePieces(rand, origin.x, origin.y);
+    const still = document.createElement("canvas");
+    still.width = board.width;
+    still.height = board.height;
+    const frozen = still.getContext("2d");
+    // 预览按 1280 × 720 绘制。按真实宽高比校正距离，避免圆环在宽屏上变椭圆。
+    const stage = fxStage();
+    const aspect = (stage.w / stage.h) * (720 / 1280);
+    const far = Math.hypot(Math.max(caster.x, 1280 - caster.x) * aspect, Math.max(caster.y, 720 - caster.y));
+    const maxRadius = Math.max(1180, far * 1.1);
+    let paint;
+    try { if (!canvasOnly) paint = juePainter(board, origin, caster, aspect, maxRadius, focus, base); }
+    catch (e) { console.warn("[次元斩·绝] 使用 Canvas 刀光", e); }
+    const output = jueSurface(layer, "scene", lowPerf);
+    if (!output) return null;
+    const {ctx, w, h, canvas} = output;
+    ctx.scale(w / 1280, h / 720);
+    const clamp = x => Math.min(1, Math.max(0, x));
+    const ease = x => 1 - (1 - clamp(x)) ** 3;
+    let ready = false;
+    const tiles = [];
+    let patch;
+    function releasePaint() {
+        paint?.release();
+        paint = null;
+    }
+    function render(ms) {
+        const t = ms / 1000, q = Math.min(1, (ms - FX_HIT_AT) / 1000);
+        const b = Math.max(0, t - FX_SHATTER_AT / 1000);
+        const fall = b * 1400 / FX_FALL_MS;
+        const z = clamp((t - FX_BREAK_AT / 1000) / ((FX_SHATTER_AT - FX_BREAK_AT) / 1000));
+        if (t < .01) {
+            ctx.clearRect(0, 0, 1280, 720);
+            return true;
+        }
+        // 每种偏移只合成一次，之后仅回贴牌区。still 始终保留无偏移的碎屏底图。
+        const holding = ready && focus && ms > FX_FREEZE_AT && ms < FX_BREAK_AT;
+        const index = holding ? Math.floor((ms - FX_FREEZE_AT) / 50) % JUE_HOLD.length : -1;
+        if (tiles[index]) {
+            ctx.save();
+            ctx.resetTransform();
+            ctx.drawImage(tiles[index], patch.x, patch.y);
+            ctx.restore();
+            return true;
+        }
+        let src = holding ? paint?.(1, JUE_HOLD[index]) : ready ? still : paint?.(q);
+        if (holding && !src) return false;
+        if (!src) {
+            if (q < 1) return false;
+            // WebGL 不可用时也让碎片带上底图和定格刀光。
+            frozen.drawImage(board, 0, 0);
+            const slash = layer.querySelector(".swj-jue-slash");
+            if (slash) frozen.drawImage(slash, 0, 0, still.width, still.height);
+            src = still;
+        }
+        if (!ready && q >= 1) {
+            if (src !== still) frozen.drawImage(src, 0, 0);
+            ready = true;
+            if (!focus || src === still) releasePaint();
+            src = still;
+        }
+        if (ms >= FX_BREAK_AT && tiles.length) tiles.length = 0;
+        if (ms >= FX_BREAK_AT && paint) releasePaint();
+        ctx.clearRect(0, 0, 1280, 720);
+        if (t < .2 && base) ctx.drawImage(base, 0, 0, 1280, 720);
+        else base = null;
+        ctx.save();
+        const alpha = clamp(t * 5) * clamp((1.4 - fall) * 2);
+        const shake = 5 * [.04,.244,.495,.816].reduce((sum, x) => sum + (q < x ? 0 : clamp(1 - (q - x) * 12)), 0)
+            + z * 10 * clamp(1 - b * 6);
+        const zoom = 1 + .035 * ease(q * 15) + .023 * ease((q - .79) * 18) + .052 * clamp(q);
+        ctx.globalAlpha = alpha;
+        const sx = shake * Math.sin(t * 115), sy = shake * Math.sin(t * 154);
+        if (focus && q >= 0) {
+            ctx.translate(juePan(764,sx,zoom,focus.x,focus.w,1280), juePan(353,sy,zoom,focus.y,focus.h,720));
+            ctx.scale(zoom, zoom);
+        } else {
+            ctx.translate(764 + sx, 353 + sy);
+            ctx.scale(zoom, zoom);
+            ctx.translate(-764, -353);
+        }
+        if (holding && !patch) {
+            const m = ctx.getTransform();
+            const x = Math.max(0, Math.floor(m.e + m.a * (focus.x - focus.w / 2 - 48)));
+            const y = Math.max(0, Math.floor(m.f + m.d * (focus.y - focus.h / 2 - 48)));
+            patch = {x, y,
+                w:Math.min(canvas.width - x, Math.ceil(m.a * (focus.w + 96)) + 2),
+                h:Math.min(canvas.height - y, Math.ceil(m.d * (focus.h + 96)) + 2)};
+        }
+        if (!b) ctx.drawImage(src, 0, 0, 1280, 720);
+        else for (const [path,x,y,u,v,w,,left,top,width,height] of pieces) {
+            ctx.save();
+            ctx.translate(x + fall * ((x - 740) * .66 + 430 * (u - .5)),
+                y + fall * ((y - 356) * .65 - 530 * v) + fall * fall * 1280);
+            ctx.rotate((w - .5) * fall * 3);
+            ctx.scale(Math.cos(fall * (u + .1) * 3), 1);
+            ctx.translate(-x, -y);
+            ctx.clip(path);
+            const rx = src.width / 1280, ry = src.height / 720;
+            ctx.drawImage(src, left * rx, top * ry, width * rx, height * ry, left, top, width, height);
+            ctx.strokeStyle = "#ebf6ff";
+            ctx.lineWidth = 2;
+            ctx.stroke(path);
+            ctx.restore();
+        }
+        ctx.globalCompositeOperation = "lighter";
+        function glow(x, y, rx, ry, opacity, color) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.scale(rx, ry);
+            const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+            grad.addColorStop(0, color);
+            grad.addColorStop(1, color + "00");
+            ctx.globalAlpha *= clamp(opacity);
+            ctx.fillStyle = grad;
+            ctx.fillRect(-1, -1, 2, 2);
+            ctx.restore();
+        }
+        if (q < .085) {
+            const flash = clamp(1 - Math.abs(q + .008) / .09);
+            glow(caster.x, caster.y, 190, 165, .25 + flash * .68, "#4c9cff");
+            glow(caster.x, caster.y, 350, 9, flash, "#cbfaff");
+            glow(caster.x, caster.y, 40, 40, flash, "#ffffff");
+        }
+        if (q < 0) {
+            const back = ms >= FX_RETURN_AT;
+            const x = clamp((ms - FX_RETURN_AT) / (FX_HIT_AT - FX_RETURN_AT));
+            const radius = maxRadius * (back ? 1 - x*x*(3 - 2*x) : 1 - (1 - ms / FX_RETURN_AT) ** 1.45);
+            ctx.save();
+            ctx.translate(caster.x, caster.y);
+            ctx.scale(1 / aspect, 1);
+            ctx.fillStyle = "#bdeaff";
+            for (const [u,v,r,s] of rand) {
+                const d = radius + (back ? 1 : -1) * v * 171;
+                if (d < 1) continue;
+                ctx.save();
+                ctx.rotate(2 * Math.PI * u);
+                ctx.globalAlpha = clamp(t * 6) * (1 - v) * (.18 + s * .65) * clamp(radius / 75);
+                ctx.fillRect(d, 0, (back ? 1 : -1) * (2 + r*r * (back ? 38 : 17)), .5 + s);
+                ctx.restore();
+            }
+            ctx.restore();
+            ctx.restore();
+            return true;
+        }
+        for (const [u,v,r,s] of rand) {
+            const d = 1 + fall * 2.5, size = 1 + s ** 9 * 13 + z * 9 * r;
+            ctx.save();
+            ctx.translate(720 + (u * 1280 - 720) * d, 370 + (v * 720 - 370) * d - 20 * q * r + fall * fall * 700);
+            ctx.rotate(r * 7 + q * .17 + fall * 3);
+            ctx.globalAlpha = alpha * clamp(q * 3) * (.45 + .4 * Math.sin((q + 2) * 2 + s * 68));
+            ctx.fillStyle = "#bbd7ff";
             ctx.beginPath();
-            ctx.moveTo(pts[0].x, pts[0].y);
-            for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-            ctx.closePath();
-        };
-
-        const CRACK = 170;
-        const FALL = 1000;
-        const startAt = performance.now();
-
-        const frame = function () {
-            const t = performance.now() - startAt;
-            ctx.clearRect(0, 0, vw, vh);
-
-            // ① 裂纹从被斩角色身上往外爬（这 170ms 里世界还是灰的）
-            if (t < CRACK) {
-                const p = Math.max(0.05, t / CRACK);
-                ctx.save();
-                ctx.beginPath();
-                ctx.arc(cx, cy, maxR * p, 0, Math.PI * 2);
-                ctx.clip();
-                ctx.fillStyle = "rgba(202,234,255,.10)";
-                ctx.fillRect(0, 0, vw, vh);
-                ctx.lineWidth = 1.3;
-                ctx.strokeStyle = "rgba(238,251,255,.92)";
-                if (!mobile) {
-                    ctx.shadowColor = "rgba(150,215,255,.95)";
-                    ctx.shadowBlur = 10;
-                }
-                for (let i = 0; i < shards.length; i++) {
-                    poly(shards[i].pts);
-                    ctx.stroke();
-                }
-                ctx.restore();
-                window._shuoyeWjJueRaf = requestAnimationFrame(frame);
-                return;
-            }
-
-            // ② 整块玻璃碎掉：每块按自己的重力往下掉、自转、渐淡，缝里露出恢复彩色的战场
-            const st = t - CRACK;
-            let alive = false;
-            for (let i = 0; i < shards.length; i++) {
-                const s = shards[i];
-                const tt = (st - s.delay) / 1000;
-                if (tt <= 0) {
-                    // 还没轮到它：先停在原位
-                    poly(s.pts);
-                    ctx.fillStyle = "rgba(206,236,255,.13)";
-                    ctx.fill();
-                    ctx.lineWidth = 1.2;
-                    ctx.strokeStyle = "rgba(242,252,255,.9)";
-                    if (!mobile) {
-                        ctx.shadowColor = "rgba(150,215,255,.75)";
-                        ctx.shadowBlur = 8;
-                    }
-                    ctx.stroke();
-                    alive = true;
-                    continue;
-                }
-                const u = (tt * 1000) / FALL;
-                if (u >= 1) continue;
-                alive = true;
-                const dy = 0.5 * s.g * tt * tt;
-                const dx = s.vx * tt;
-                const a = 1 - Math.max(0, (u - 0.5) / 0.5);
-                ctx.save();
-                ctx.translate(dx, dy);
-                ctx.translate(s.mx, s.my);
-                ctx.rotate(s.spin * u);
-                ctx.translate(-s.mx, -s.my);
-                poly(s.pts);
-                ctx.fillStyle = "rgba(206,236,255," + (0.15 * a).toFixed(3) + ")";
-                ctx.fill();
-                ctx.lineWidth = 1.2;
-                ctx.strokeStyle = "rgba(242,252,255," + (0.9 * a).toFixed(3) + ")";
-                if (!mobile) {
-                    ctx.shadowColor = "rgba(150,215,255," + (0.7 * a).toFixed(3) + ")";
-                    ctx.shadowBlur = 8 * a;
-                }
-                ctx.stroke();
-                ctx.restore();
-            }
-            // 破开那一瞬的强光
-            if (st < 190) {
-                const k = 1 - st / 190;
-                const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(120, maxR * 0.8));
-                g.addColorStop(0, "rgba(255,255,255," + (0.72 * k).toFixed(3) + ")");
-                g.addColorStop(0.42, "rgba(180,230,255," + (0.34 * k).toFixed(3) + ")");
-                g.addColorStop(1, "rgba(120,190,255,0)");
-                ctx.fillStyle = g;
-                ctx.fillRect(0, 0, vw, vh);
-            }
-
-            if (!alive) {
-                try {
-                    if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
-                } catch (e) {}
-                window._shuoyeWjJueRaf = null;
-                return;
-            }
-            window._shuoyeWjJueRaf = requestAnimationFrame(frame);
-        };
-        window._shuoyeWjJueRaf = requestAnimationFrame(frame);
-    } catch (e) {}
+            ctx.moveTo(0,0); ctx.lineTo(size * .32,size * .26); ctx.lineTo(size,-size * .62);
+            ctx.fill();
+            ctx.restore();
+        }
+        // 仅在碎裂前后约三成秒绘制淡蓝闪光，低性能模式进一步缩小覆盖范围。
+        const flash = z * clamp(1 - b * 8);
+        if (flash > 0) {
+            if (lowPerf) glow(741,440,480,280,flash * .17,"#9dbbe0");
+            else glow(741,440,650,370,flash * .32,"#accaf0");
+        }
+        ctx.restore();
+        if (holding) {
+            const tile = document.createElement("canvas");
+            tile.width = patch.w;
+            tile.height = patch.h;
+            tile.getContext("2d").drawImage(canvas, -patch.x, -patch.y);
+            tiles[index] = tile;
+            if (JUE_HOLD.every((_, i) => tiles[i])) releasePaint();
+        }
+        return true;
+    }
+    canvas.releaseJue = releasePaint;
+    return {render, canvas, accelerated: !!paint};
 }
 
 // ---------------------------------------------------------------- 主演出
@@ -1196,6 +1367,7 @@ function playJue(pidV, pidT) {
         const stage = fxStage();
         const vw = stage.w;
         const vh = stage.h;
+        const boardPromise = jueBoard(vw, vh, lowPerf).catch(() => null);
         const vbox = measure(vnode, vw, vh);
         const vx = vbox.x;
         const vy = vbox.y;
@@ -1204,7 +1376,7 @@ function playJue(pidV, pidT) {
         const far = Math.max(Math.hypot(vx, vy), Math.hypot(vw - vx, vy), Math.hypot(vx, vh - vy), Math.hypot(vw - vx, vh - vy));
         // 光环已经完全改成 canvas 绘制，画多大都只是多几个像素的描边，
         // 所以手机端不再需要（也不能）把外径收小——必须真的扩到屏幕边缘最远的那个角
-        const R = Math.max(160, far * 1.03);
+        const R = Math.max(160, far * 1.105);
         const s0 = Math.max(0.01, Math.min(0.5, vr / R));
 
         const layer = document.createElement("div");
@@ -1227,52 +1399,161 @@ function playJue(pidV, pidT) {
         if (hostWin) hostWin.appendChild(layer);
         else document.body.appendChild(layer);
 
-        // 光环 / 球壳 / 雾气全部改成 canvas 绘制：
-        // 不再用 CSS 的 transform 缩放动画（超大元素逐帧重栅格 = 手机上“闪”的最后一处源头）
-        startAura(layer, vx, vy, vr, R, lowPerf);
-        // 斩击中心（2.0s 时量一次，收尾那一斩的打光沿用同一个点）
-        let hitBox = null;
+        // 气浪与连斩共用同一纹理和时钟。底图未就绪时短暂使用兼容光环。
+        const startAt = performance.now();
+        // 不把气浪和灰幕拍进牌桌底图。只等最初几帧，计时仍从技能触发时开始。
+        veil.style.visibility = "hidden";
+        let scene = null, freezeSlash = null, raf = null;
+        let hit = false, opening = false;
+        function stopAura() {
+            layer.querySelector(".swj-jue-aura")?.remove();
+            if (window._shuoyeWjJueRafAura) cancelAnimationFrame(window._shuoyeWjJueRafAura);
+            window._shuoyeWjJueRafAura = null;
+            if (opening) grayWorldOff();
+            opening = false;
+            veil.style.visibility = "hidden";
+        }
+        function openAura() {
+            if (opening || hit || scene?.accelerated || !layer.isConnected) return;
+            opening = true;
+            veil.style.visibility = "";
+            grayWorldOn();
+            try { startAura(layer, vx, vy, R, lowPerf, startAt); } catch (e) {}
+        }
+        later(openAura, 80);
 
-        // 一开始就灰化：全场发灰，只有本演出的蓝光与后面被斩的那一个是彩色的
-        grayWorldOn();
+        // 先准备对局纹理。到点直接开斩，不让读取或编译延后台词和伤害。
+        boardPromise.then(board => {
+            if (hit || !layer.isConnected) return;
+            if (!board) return openAura();
+            const aim = measure(tnode, vw, vh);
+            const origin = {x:(aim.x * 1280 / vw - 820) * .35, y:(aim.y * 720 / vh - 309) * .35};
+            const caster = {x:vx * 1280 / vw, y:vy * 720 / vh};
+            const full = tplayer?.getBoundingClientRect?.();
+            const card = full?.width > 4 && full.height > 4 && full.width < vw * .55 ? measure(tplayer, vw, vh) : aim;
+            const focus = tnode ? {x:card.x * 1280 / vw, y:card.y * 720 / vh,
+                w:card.w * 1280 / vw, h:card.h * 720 / vh} : null;
+            scene = jueScene(layer, board.dark, origin, caster, lowPerf, false, board.base, focus);
+            if (!scene?.accelerated) return openAura();
+            stopAura();
+            animate(performance.now());
+        }).catch(e => {
+            console.warn("[次元斩·绝] 底图准备失败", e);
+            openAura();
+        });
 
-        // 2.0s（光圈刚收完）：先量几何（抖动前的中心），再让牌抖起来，然后立刻开斩
+        function drawScene(ms) {
+            if (!scene || !layer.isConnected) return false;
+            try { return scene.render(ms); }
+            catch (e) {
+                scene.canvas.releaseJue?.();
+                scene.canvas.remove();
+                scene = null;
+                console.warn("[次元斩·绝] 画面合成失败", e);
+                return false;
+            }
+        }
+        let nextDraw = 0;
+        function animate(now) {
+            if (!layer.isConnected || !scene) return;
+            const ms = now - startAt;
+            if (ms >= FX_RESTORE_AT) return;
+            const holding = ms >= FX_FREEZE_AT && ms < FX_BREAK_AT;
+            // 只合并高刷设备上同一帧内的重复绘制，所有关键点仍由原始时钟驱动。
+            const step = holding ? 50 : 1000 / 60;
+            if (ms + (holding ? 0 : 1) < nextDraw) {
+                raf = window._shuoyeWjJueRaf = requestAnimationFrame(animate);
+                return;
+            }
+            nextDraw = ms - nextDraw > step ? ms + step : nextDraw + step;
+            if (drawScene(Math.max(0, ms))) {
+                raf = window._shuoyeWjJueRaf = requestAnimationFrame(animate);
+            }
+        }
         later(function () {
+            hit = true;
+            if (raf) cancelAnimationFrame(raf);
+            const aura = layer.querySelector(".swj-jue-aura");
+            if (aura) aura.remove();
+            if (window._shuoyeWjJueRafAura) cancelAnimationFrame(window._shuoyeWjJueRafAura);
+            window._shuoyeWjJueRafAura = null;
+            if (scene?.accelerated && drawScene(FX_HIT_AT)) {
+                raf = window._shuoyeWjJueRaf = requestAnimationFrame(animate);
+                return;
+            }
+            // 无 WebGL 时仍保持六弯七直及同一出伤时间。
+            veil.style.visibility = "";
+            grayWorldOn();
             const r = measure(tnode, vw, vh);
-            hitBox = r;
-            addFlash(layer, r.x, r.y);
+            addFlash(layer, vx, vy);
             startHit(layer, tnode, r);
-            // 画布用视口坐标（解 的定位法），DOM 层用布局坐标
-            startSlash(layer, tnode, lowPerf, r);
-            // 抖动全端都开：走的是 margin 动画（swjJueShake / swjJueScreenShake），
-            // 不碰 transform，手机上不会逐帧重栅格，所以不再按 z 跳过。
-            shakeCard(tplayer);
-            shakeScreen(true);
-            // 刀光出现的同一刻推近整屏。必须放在上面量完坐标之后：
-            // 否则 measure() 量到的是被缩放过的 rect，刀光中心会偏。
-            screenZoomIn();
+            freezeSlash = startSlash(layer, r, lowPerf, startAt + FX_HIT_AT);
+            const bounds = tplayer?.getBoundingClientRect?.();
+            const safe = !bounds || Math.min(bounds.left, bounds.top, window.innerWidth - bounds.right, window.innerHeight - bounds.bottom) >= 20;
+            if (safe) {
+                shakeCard(tplayer);
+                shakeScreen(true);
+                screenZoomIn(tplayer);
+            } else {
+                const hitLayer = layer.querySelector(".swj-jue-hit");
+                if (hitLayer) {
+                    hitLayer.style.animation = "swjJueHitIn .2s ease-out forwards";
+                    // 贴边时仅让头像副本在牌框内震动，外层裁剪保持不变。
+                    const face = hitLayer.querySelector(".swj-jue-face");
+                    if (face?.animate) {
+                        const duration = FX_FREEZE_AT - FX_HIT_AT;
+                        const frames = Array.from({length:61}, (_, i) => {
+                            const [x,y] = jueKick(duration * i / 60, r.w, r.h);
+                            return {transform:"translate(" + x + "px," + y + "px)"};
+                        });
+                        face.animate(frames, {duration});
+                    }
+                }
+            }
         }, FX_HIT_AT);
 
-        // 3.0s：刀光定格（startSlash 内部 frozen）——**只**收画布抖动。
-        // ！这里千万不能 shakeScreen(false) 摘 #window 上的 margin 抖动类：
-        //   此刻整页正处在 transform:scale(FX_ZOOM) 的合成层里（2.0s 起到 8.4s 才跳回），
-        //   摘类会让整页重排 + 重栅格，手机上一帧就是白闪——就是“刀光停住那一瞬的闪屏”。
-        //   而那个 margin 动画本身只有 1s（2.0s 起跑，3.0s 已经跑完、停在 margin:0），
-        //   留着类不会有任何位移；真正摘类放到 8.23s / 结尾（那两下本来就在大改画面）。
         later(function () {
             clearShake();
+            if (freezeSlash) freezeSlash();
+            if (raf) {
+                cancelAnimationFrame(raf);
+                window._shuoyeWjJueRaf = null;
+            }
+            if (scene?.accelerated && drawScene(FX_FREEZE_AT) && tnode) {
+                nextDraw = FX_FREEZE_AT + 50;
+                raf = window._shuoyeWjJueRaf = requestAnimationFrame(animate);
+            } else {
+                const face = layer.querySelector(".swj-jue-face");
+                if (face?.animate) {
+                    const frames = [...JUE_HOLD, JUE_HOLD[0]].map(([x,y]) =>
+                        ({transform:"translate(" + x + "px," + y + "px)"}));
+                    const duration = JUE_HOLD.length * 50;
+                    face.animate(frames, {duration, iterations:(FX_BREAK_AT - FX_FREEZE_AT) / duration});
+                }
+            }
         }, FX_FREEZE_AT);
 
-        // 8.23s：画面裂成玻璃（满屏随机碎片，裂纹从被斩角色身上爬开）
         later(function () {
+            if (raf) cancelAnimationFrame(raf);
+            nextDraw = FX_BREAK_AT;
             shakeScreen(false);
-            startGlass(layer, hitBox || measure(tnode, vw, vh));
+            if (!scene) {
+                const empty = document.createElement("canvas");
+                empty.width = 1280;
+                empty.height = 720;
+                scene = jueScene(layer, empty, {x:0,y:0}, {x:vx,y:vy}, lowPerf, true);
+            }
+            if (freezeSlash) screenZoomReset();
+            if (drawScene(FX_BREAK_AT)) {
+                layer.querySelector(".swj-jue-slash")?.remove();
+                raf = window._shuoyeWjJueRaf = requestAnimationFrame(animate);
+            }
         }, FX_BREAK_AT);
 
-        // 8.4s：出伤的那一瞬——玻璃碎掉、碎片往下掉，世界同时恢复彩色，整屏放大也在这一帧跳回
+        // 出伤的那一瞬——玻璃碎掉、碎片往下掉，世界同时恢复彩色，整屏放大也在这一帧跳回
         later(function () {
             try {
-                // 画布在 body 上，高亮层在特效层里，分开收
+                // 兼容模式下清理额外的头像和刀光层
                 const old = document.querySelectorAll(".swj-jue-slash");
                 for (let i = 0; i < old.length; i++) old[i].remove();
                 const hitEls = layer.querySelectorAll(".swj-jue-hit");
@@ -1282,7 +1563,7 @@ function playJue(pidV, pidT) {
             // 整屏放大保持到这里：玻璃碎掉的同一帧直接跳回原尺寸（不做过渡）
             screenZoomReset();
             // 碎玻璃开始下落的同一帧就把世界接回彩色：滤镜 + 压暗遮罩一起撤
-            // （遮罩属于特效层，不会随滤镜一起消失，之前就是它把画面继续压到 9.8s，看起来“滤镜晚了好久”）
+            // （遮罩属于特效层，不会随滤镜一起消失，之前就是它把画面继续压到 碎片落完，看起来“滤镜晚了好久”）
             grayWorldOff();
             try {
                 const v = layer.querySelector(".swj-jue-veil");
@@ -1298,8 +1579,9 @@ function playJue(pidV, pidT) {
             } catch (e) {}
         }, FX_SHATTER_AT);
 
-        // 9.8s：碎片落完，撤掉全部特效
+        // 碎片落完，撤掉全部特效
         later(function () {
+            scene?.canvas.releaseJue?.();
             try {
                 if (window._shuoyeWjJueRaf) cancelAnimationFrame(window._shuoyeWjJueRaf);
             } catch (e) {}
@@ -1322,6 +1604,8 @@ function playJue(pidV, pidT) {
 // 停掉上一发【次元斩·绝】的台词（上一刀还没放完时，不能和新的叠在一起）
 function stopVoice() {
     try {
+        clearTimeout(window._shuoyeWjJueVoiceTimer);
+        window._shuoyeWjJueVoiceTimer = null;
         const a = window._shuoyeWjJueVoice;
         window._shuoyeWjJueVoice = null;
         if (!a) return;
@@ -1375,24 +1659,32 @@ function playVoice() {
         window._shuoyeWjJueVoiceAt = voiceAt;
         // 先停上一发的台词，再停掉场上 BGM，整个次元斩绝期间只留这一句
         stopVoice();
-        bgmSilence();
         if (lib.config && lib.config.background_speak === false) {
-            // 不播台词时也别把 BGM 捂太久
-            later(bgmResume, 1200);
+            bgmResume();
             return;
         }
+        bgmSilence();
         const a = game.playAudio({ path: FX_VOICE });
-        window._shuoyeWjJueVoice = a || null;
-        if (a && typeof a.addEventListener == "function") {
-            // 台词放完 -> 接回 BGM（addEventListener 不会顶掉引擎自己的 onended）
-            a.addEventListener("ended", function () {
-                window._shuoyeWjJueVoice = null;
-                bgmResume();
-            });
+        if (!a || typeof a.addEventListener !== "function") {
+            bgmResume();
+            return;
         }
-        // 保险：ended 万一没触发，30 秒后一定把 BGM 接回来
-        later(bgmResume, 30000);
-    } catch (e) {}
+        window._shuoyeWjJueVoice = a;
+        // 旧音频的延迟事件不能解除新一轮静音。语音计时器独立于画面清理。
+        const finish = function () {
+            if (window._shuoyeWjJueVoice !== a) return;
+            clearTimeout(window._shuoyeWjJueVoiceTimer);
+            window._shuoyeWjJueVoiceTimer = null;
+            window._shuoyeWjJueVoice = null;
+            bgmResume();
+        };
+        a.addEventListener("ended", finish, {once:true});
+        a.addEventListener("error", finish, {once:true});
+        window._shuoyeWjJueVoiceTimer = setTimeout(finish, 30000);
+    } catch (e) {
+        stopVoice();
+        bgmResume();
+    }
 }
 
 // ---------------------------------------------------------------- 安装
@@ -1417,34 +1709,27 @@ try {
 window.shuoyeWjFx = window.shuoyeWjFx || {};
 window.shuoyeWjFx.jue = playJue;
 window.shuoyeWjFx.voice = playVoice;
-window.shuoyeWjFx.clear = clearFx;
-
-// 离开对局时把残留的层与灰化收干净
-try {
-    if (Array.isArray(lib.onfree) && !lib._shuoyeWjFxOnfree) {
-        lib._shuoyeWjFxOnfree = true;
-        lib.onfree.push(function () {
-            try {
-                clearFx();
-            } catch (e) {}
-            // 离开对局：台词停掉、BGM 接回去，别把安静带出这局
-            try {
-                stopVoice();
-            } catch (e) {}
-            try {
-                bgmResume();
-            } catch (e) {}
-        });
-    }
-} catch (e) {}
+window.shuoyeWjFx.clear = function () {
+    clearFx();
+    stopVoice();
+    bgmResume();
+};
+lib.shuoyeWj.fx = window.shuoyeWjFx;
+// onfree 为开局空闲任务，结算清理应在 onover 执行。热重载时只调用最新入口。
+if (Array.isArray(lib.onover) && !lib._shuoyeWjFxOnOver) {
+    lib._shuoyeWjFxOnOver = true;
+    lib.onover.push(function () {
+        lib.shuoyeWj?.fx?.clear?.();
+    });
+}
 
 // 技能侧入口：await lib.shuoyeWj.jueCutscene(player, target)
-// 下发演出/台词（各端各自播），然后等满 FX_TOTAL，让伤害正好落在台词第 8.4 秒。
+// 各端本地播放，主机等到碎屏时出伤。
 // 每次加载都重新赋值（热重载时 lib.shuoyeWj 已存在，写成 if (!...) 的话新版永远不生效）
 if (lib.shuoyeWj && typeof lib.shuoyeWj == "object") {
     lib.shuoyeWj.jueCutscene = async function (player, target) {
         try {
-            if (!player || !target) return false;
+            if (game.online || !player || !target) return false;
             // 录像回放：不演出也不等（回放不重现这段演出）
             if (_status.video) return false;
             const pidV = player.playerid;
@@ -1452,25 +1737,26 @@ if (lib.shuoyeWj && typeof lib.shuoyeWj == "object") {
             const animOff = !!(lib.config && lib.config.animation === false);
             // 动画关 + 台词关：什么都不播，别白等 8 秒（结算直接走）
             const voiceOff = !!(lib.config && lib.config.background_speak === false);
-            if (animOff && voiceOff) return false;
+            // 房主的本地设置不能替客机决定是否播放。各接收端自行检查设置。
+            const hasPeers = !!(_status.connectMode || lib.node?.clients?.length);
+            if (animOff && voiceOff && !hasPeers) return false;
             // 下发用的函数只能引用全局（客机沙箱里没有本模块的闭包）
             const runFx = function (p1, p2) {
                 try {
-                    var api = (typeof window !== "undefined" && window.shuoyeWjFx) || (typeof globalThis !== "undefined" && globalThis.shuoyeWjFx);
+                    var api = (lib.shuoyeWj && lib.shuoyeWj.fx) || (typeof window !== "undefined" && window.shuoyeWjFx) || (typeof globalThis !== "undefined" && globalThis.shuoyeWjFx);
                     if (api && typeof api.jue === "function") api.jue(p1, p2);
                 } catch (e) {}
             };
             const runVoice = function () {
                 try {
-                    var api = (typeof window !== "undefined" && window.shuoyeWjFx) || (typeof globalThis !== "undefined" && globalThis.shuoyeWjFx);
+                    var api = (lib.shuoyeWj && lib.shuoyeWj.fx) || (typeof window !== "undefined" && window.shuoyeWjFx) || (typeof globalThis !== "undefined" && globalThis.shuoyeWjFx);
                     if (api && typeof api.voice === "function") api.voice();
                 } catch (e) {}
             };
-            // 关闭动画时不画特效（只放台词），但结算仍按台词第 8.4 秒走
-            if (!animOff) fxDispatch(runFx, pidV, pidT);
+            if (hasPeers || !animOff) fxDispatch(runFx, pidV, pidT);
             fxDispatch(runVoice);
             await new Promise(function (resolve) {
-                setTimeout(resolve, FX_TOTAL);
+                setTimeout(resolve, FX_SHATTER_AT);
             });
             return true;
         } catch (e) {

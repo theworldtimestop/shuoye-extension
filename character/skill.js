@@ -1152,6 +1152,30 @@ lib.shuoyeDrawScene = function (p, key) {
     setTimeout(()=>root.remove(),1250);
 };
 
+// 在空闲帧解码首用图片，避免把大图解码和首帧 SVG 栅格化挤在同一帧。
+function warmShuoyeEffects() {
+    if (typeof document === "undefined" || !document.body || lib.config.animation === false) return;
+    const images = [];
+    for (const file of ["shuoye_sanlun_falun.png","shuoye_chengjinji.jpg"]) {
+        const image = new Image();
+        image.src = (lib.assetURL || "") + "extension/朔夜/image/" + file;
+        image.decode?.().catch(() => {});
+        images.push(image);
+    }
+    lib.shuoyeDrawScene.warmImages = images;
+    // 只预绘纯图形，不广播、不播放声音、不触发技能。
+    const host = document.createElement("div");
+    host.style.cssText = "position:fixed;left:0;top:0;width:92px;height:124px;pointer-events:none;opacity:.001;overflow:hidden";
+    document.body.appendChild(host);
+    try { lib.shuoyeDrawScene(host, "domain"); }
+    finally { setTimeout(() => host.remove(), 120); }
+}
+if (typeof window !== "undefined") {
+    if (window.requestIdleCallback) window.requestIdleCallback(warmShuoyeEffects);
+    else setTimeout(warmShuoyeEffects, 450);
+}
+
+
 
 // ===== 【雷伊/圣谕邪魇/天循道】主题视觉特效（纯展示：不改技能结算、不弹技能名） =====
 // 技能处只调用 lib.shuoyeFxShow(目标, 主题, 可选参数)：经 game.broadcastAll 下发，各端按本机座位与缩放自行绘制，结束后自动清理。
@@ -5218,7 +5242,7 @@ if (!lib.shuoyeNilu) {
 // 写法参考鸽府包【伤害】(gf_damage_a) 在伤害最早期封掉 cancel / filterStop，
 // 以及错乱时空 cl_abdamage 的「峰值保底 + 强制目标」；这里直接锁事件字段，
 // 不额外挂监听技能，联机时只在主机结算，客机不需要额外状态。
-async function shuoyeJuehuiDamage(target, num, source, replay = false) {
+async function shuoyeJuehuiDamage(target, num, source, replay = false, jueBurst = false) {
     if (!target || typeof target.damage !== "function" || typeof num !== "number" || num <= 0) return null;
     // 顺序照老周泰：伤害先打出去（体力先变成 0 / -1），之后才由目标自己的【不屈】翻「创」免死。
     // 【不屈】的实现是 shuoye_wj_buqu（trigger: player changeHp，照官方 gzbuqu）：体力已经扣完
@@ -5231,6 +5255,7 @@ async function shuoyeJuehuiDamage(target, num, source, replay = false) {
     // 标记：【万煌】阴形态的「伤害改为弃牌」跳过绝毁伤害
     next._shuoye_juehui = true;
     if (replay) next._wjReplay = true;
+    if (jueBurst) next._wjJueBurst = true;
     if (next._wjProtected) {
         // 虚界技已在创建时保护 finish，直接交付的绝毁不能再被阎魔刀延后。
         next._wjDirect = true;
@@ -5452,7 +5477,7 @@ async function shuoyeForceDeath(target, source) {
 // 回调里只依赖 lib/game/get 等全局，不引用模块闭包变量
 if (!lib.shuoyeDihuang) {
     lib.shuoyeDihuang = {
-        juehui: (target, num, source, replay = false) => shuoyeJuehuiDamage(target, num, source, replay),
+        juehui: (target, num, source, replay = false, jueBurst = false) => shuoyeJuehuiDamage(target, num, source, replay, jueBurst),
         forceDeath: (target, source) => shuoyeForceDeath(target, source),
         deathSkills: (player) => shuoyeDeathConditionSkills(player),
     };
@@ -14072,8 +14097,9 @@ shuoye_diedai: {
                     ['手牌区'],
                     ['武将牌'],
                 ]);
+                next.set('shuoye_star_count', player.getExpansions('shuoye_qunxing').length);
                 next.set('filterMove', function (from, to, moved) {
-                    var start = player.getExpansions('shuoye_qunxing').length;
+                    var start = _status.event.shuoye_star_count;
                     if (to == 2 && (moved[2].length + start) > 6) return false;
                     return true;
                 });
@@ -14122,10 +14148,11 @@ shuoye_diedai: {
                         ['获得牌', trigger.cards],
                         ['星', player.getExpansions('shuoye_qunxing')],
                     ]);
+                    next.set('shuoye_star_count', player.getExpansions('shuoye_qunxing').length);
                     next.set('filterMove', function (from, to, moved) {
                         if (typeof to != 'number') return true;
-                        var start = player.getExpansions('shuoye_qunxing').length;
-                        if (to == 0 && moved[0].length >= trigger.cards.length) return false;
+                        var start = _status.event.shuoye_star_count;
+                        if (to == 0 && moved[0].length >= _status.event.shuoye_cards_len) return false;
                         if (to == 1 && (start > 6)) return false;
                         return true;
                     });
@@ -14280,8 +14307,9 @@ shuoye_diedai: {
                 if (result.targets.length > 1) {
                     player.useCard(event.cardx, result.targets, true, false);
                 } else {
-                    player.chooseUseTarget(event.cardx, result.targets[0], true, false).set('oncard', function (card, player) {
-                        _status.event.effectCount = event.cards.length;
+                    player.chooseUseTarget(event.cardx, result.targets[0], true, false).set('shuoye_shangbian_count', event.cards.length).set('oncard', function (card, player) {
+                        const count = _status.event.getParent('chooseUseTarget')?.shuoye_shangbian_count;
+                        if (count > 0) _status.event.effectCount = count;
                     });
                 }
             }
@@ -14869,7 +14897,7 @@ shuoye_diedai: {
                     var next = player.chooseUseTarget({ name: 'sha' }, true, false);
                     next.set('oncard', function (card, player) {
                         _status.event.directHit.addArray(game.players);
-                        _status.event.baseDamage += (player.storage[event.name] || 0);
+                        _status.event.baseDamage += (player.storage.shuoye_duchen_dying || 0);
                     });
                     next.card.shuoye_xianzong = true;
                     await next;

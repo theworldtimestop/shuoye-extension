@@ -49,6 +49,19 @@ function preloadCuts(){
         return img;
     }));
 }
+// 在首次时删前低优先级加载并解码图集，保留同一批 Image 供 frameAt 使用。
+function warmSydImages() {
+    if (lib.config.animation === false || typeof Image === "undefined") return;
+    preloadCuts();
+    const star = new Image();
+    star.src = (lib.assetURL || "") + "extension/朔夜/image/syd_starfield.gif";
+    warmSydImages.star = star;
+    for (const img of [star, ...sheets.flat()]) img.decode?.().catch(() => {});
+}
+if (typeof window !== "undefined") {
+    if (window.requestIdleCallback) window.requestIdleCallback(warmSydImages);
+    else setTimeout(warmSydImages, 650);
+}
 function frameAt(g,type,index,x,y,w,h){
     const img=sheets[type][Math.floor(index/12)];
     if(!img?.naturalWidth)return;
