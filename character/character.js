@@ -1,6 +1,12 @@
 import { lib } from "noname";
 
 const characters = {
+    shuoye_sp_diyabolo: {
+        sex:"male", group:"jin", hp:4, maxHp:4, hujia:0, hasHiddenSkill:true, isZhugong:true,
+        skills:["syd_twin","syd_eye","syd_boss"],
+        img:"extension/朔夜/image/shuoye_sp_diyabolo.webp",
+        dieAudios:["ext:朔夜/audio/die/shuoye_sp_diyabolo1.mp3"],
+    },
     //怒涛沧岚
 //#noname-kit-begin character:shuoye_nutaocanglan
     shuoye_nutaocanglan: {
@@ -395,7 +401,7 @@ const characters = {
         sex: "male",
         hp: 4,
         group: "qun",
-        skills: ["shuoye_lx_huiren", "shuoye_lx_yinian", "shuoye_lx_beam_fx", "shuoye_lx_hpwatch", "shuoye_lx_hpsnap"],
+        skills: ["shuoye_lx_huiren", "shuoye_lx_yinian", "shuoye_lx_beam_fx"],
         img: "extension/朔夜/image/shuoye_lixin.jpg",
         dieAudios: ["ext:朔夜/audio/die/shuoye_lixin1.mp3"],
         trashBin: [],

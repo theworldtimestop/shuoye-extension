@@ -29,7 +29,7 @@ lib.lsjPresent=function(p,k,g,v){
 };
 
 lib.lsjPaperFx=function(p,k,g){
-    if(!p?.getBoundingClientRect) return;
+    if(!p?.getBoundingClientRect || lib.config.animation===false) return;
     const layer=document.createElement("section"),canvas=document.createElement("canvas");
     layer.className="lsj-paper-effect";
     layer.style.cssText="position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:2147483599";
@@ -62,9 +62,12 @@ lib.lsjPaperFx=function(p,k,g){
     }
     const gold="#ffdf91", red="#bd2b20", teal="#276059", ink="#202629", tau=Math.PI*2;
     const path=(d,color,line=gold)=>{
-        const shape=new Path2D(d);
+        let shape=silhouettes.get(d);
+        if(!shape){shape=new Path2D(d);silhouettes.set(d,shape);}
         c.fillStyle=color;c.fill(shape);c.strokeStyle=line;c.lineWidth=2;c.stroke(shape);
     };
+    // 同一帧与后续帧重复使用剪纸轮廓。
+    const silhouettes=new Map();
     const start=performance.now();
     function draw(now){
         if(!canvas.isConnected||!position()){finish();return;}
@@ -79,7 +82,16 @@ lib.lsjPaperFx=function(p,k,g){
         }
         c.restore();
         if(k==="army"){
-            for(const i of [-2,2,-1,1,0]){
+            // 三名候选武将各有一张纸人，两侧展开令旗。
+            for(const side of [-1,1]){
+                c.save();c.scale(side*u,u);c.translate(173,0);
+                path("M0 90V-126L-5 -116 0 -147 5 -116 3 90Z",ink);
+                path("M0 -119Q44 -137 94 -112L72 -86 97 -52Q39 -79 0 -57Z",red);
+                path("M14 -90L41 -113 70 -89 42 -70Z",gold);
+                path("M24 -91L41 -104 58 -90 42 -80Z",red);
+                c.restore();
+            }
+            for(const i of [-1,1,0]){
                 c.save();
                 const spread=Math.min(1,u*1.2);
                 const scale=(1.08-.15*Math.abs(i))*spread;
@@ -88,6 +100,9 @@ lib.lsjPaperFx=function(p,k,g){
                 path("M-18 -36 L0 -58 18 -36 13 -17 48 -26 42 -7 17 0 34 38 15 34 22 62 6 62 0 34 -9 62 -25 62 -16 34 -34 38 -18 0 -48 -10 -48 -26 -12 -17Z",red);
                 path("M41 43 L41 -53 35 -49 43 -83 51 -49 45 -53 45 43Z",ink);
                 path("M-16 -4 L0 5 16 -4 0 16Z",gold);
+                path("M-11 -31H11L7 -24H-7Z",ink);
+                path("M-14 14L0 22 14 14 0 29Z",gold);
+                path("M-29 -13L-59 18 -34 3 -41 18 -12 -8Z",i?teal:red);
                 c.restore();
             }
         }else if(k==="fish"||k==="rise"){
@@ -96,10 +111,19 @@ lib.lsjPaperFx=function(p,k,g){
                 path("M0 -87 Q-66 -36 -8 45 L-42 85 0 67 37 92 6 44 Q55 -33 0 -87Z",j?teal:red);
                 path("M-25 -28 L-55 13 -18 -1 M22 -30 L52 12 14 -1",j?red:teal);
                 for(let m=0;m<4;m++)path("M-17 "+(-30+m*14)+" q17 23 34 0 q-17 14 -34 0",gold);
+                path("M-19 -46Q0 -33 19 -46Q0 -20 -19 -46Z",gold);
+                path("M0 56L-23 75 0 64 23 78Z",gold);
                 c.fillStyle=gold;c.beginPath();c.arc(-9,-55,5,0,tau);c.fill();c.restore();
             }
         }else if(k==="heal"||k==="loss"){
             c.save();c.rotate((k==="heal"?1:-1)*u*tau);
+            for(let n=0;n<8;n++){
+                c.rotate(tau/8);c.fillStyle=k==="heal"?teal:red;
+                for(let b=0;b<3;b++){
+                    if(n & (1<<b)){c.fillRect(-24,-135+b*10,48,6);}
+                    else{c.fillRect(-24,-135+b*10,20,6);c.fillRect(4,-135+b*10,20,6);}
+                }
+            }
             for(const color of [ink,"#fff1c7"]){
                 path("M0 -99 A99 99 0 0 1 0 99 A49.5 49.5 0 0 1 0 0 A49.5 49.5 0 0 0 0 -99",color);
                 c.fillStyle=red;c.beginPath();c.arc(0,49,11,0,tau);c.fill();c.rotate(Math.PI);

@@ -735,6 +735,424 @@ lib.shuoyeYkPlay = function (keys, kind) {
     } catch (e) {}
 };
 
+// 特效只传角色与主题。各端独立渲染，不创建游戏事件或改变随机序列。
+lib.shuoyeScene = function (target, theme) {
+    game.broadcastAll(function (p, key) {
+        try { lib.shuoyeDrawScene?.(p, key); }
+        catch (error) { console.warn("[朔夜] 特效", key, error); }
+    }, target, theme);
+};
+lib.shuoyeDrawScene = function (p, key) {
+    if (!p?.isConnected || lib.config.animation === false || typeof document === "undefined") return;
+    const host = p;
+    const root = document.createElement("div");
+    const colors = {
+        parry:"#aaddff",debt:"#66aaff",crest:"#c0fffa",aftercut:"#affaff",eject:"#e1afff",
+        spring:"#91ffec",shell:"#37e7ff",swell:"#40caff",exchange:"#86ffff",eclipse:"#d594ff",fallen:"#ff628a",
+        bonus:"#63ffae",bust:"#718d80",jackhit:"#74ff98",pulse:"#64eda8",
+        grey:"#d4d6f4",dawn:"#ffda79",sunwing:"#ffef94",thunder:"#f6c359",blaze:"#ff7532",
+        resolve:"#f25659",rend:"#ff295b",night:"#bc2864",balance:"#ffc260",
+        flight:"#fff9db",chop:"#ff4232",stance:"#fc5044",elbow:"#ffc368",guard:"#e1eeff",hammer:"#ff7561",
+        orbitred:"#e64541",banner:"#ff8568",victory:"#ffda83",fracture:"#ec443e",invasion:"#ff7657",
+        shark:"#51dfff",domain:"#8ddfff",vow:"#548cff",tide:"#61ffff",vortex:"#47bfff",breaker:"#71edff",
+        wings:"#dc98ff",salvo:"#fbb4ff",reload:"#bcaaff",halo:"#fee584",shield:"#b98bff",
+        eye:"#49ceff",petals:"#ef435e",thrust:"#a7fcff",step:"#62e8d7",sakura:"#ffbbda",
+        cross:"#a546ff",purify:"#ffe595",light:"#fff5bf",dark:"#b263ff",seal:"#fc7995",abyss:"#c871ff",
+    };
+    const color = colors[key];
+    if (!color) return;
+    // 连续结算同类被动时合并视觉提示，不改变技能触发或结算。
+    if (["pulse","eject","reload","parry","night","jackhit","fallen"].includes(key) &&
+        host.querySelector(':scope > .shuoye-scene[data-effect="'+key+'"]')) return;
+    root.dataset.effect = key;
+    if (key==="cross") host.querySelector(':scope > .shuoye-scene[data-effect="cross"]')?.remove();
+    const old = host.querySelectorAll(":scope > .shuoye-scene");
+    if (old.length >= 2) {
+        // 不让短促的被动反馈盖掉正在播放的主技能。
+        if (["pulse","eject","parry","aftercut","jackhit"].includes(key)) return;
+        old[0].remove();
+    }
+    root.className = "shuoye-scene";
+    root.style.cssText = "position:absolute;inset:0;margin:0;transform:none;width:100%;height:100%;pointer-events:none;z-index:99;overflow:visible;color:"+color;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","-100 -100 200 200");
+    svg.style.cssText = "position:absolute;left:-40%;top:-25%;width:180%;height:150%;overflow:visible;filter:drop-shadow(0 0 1.6px currentColor)";
+    root.appendChild(svg);
+    // 每个座位与每次播放分别命名，避免多目标同时发动时引用到另一张牌的渐变。
+    const id = "syfx" + (lib.shuoyeSceneSerial = (lib.shuoyeSceneSerial || 0) + 1);
+    const paint = name => "url(#" + id + name + ")";
+    const repeat = (count, fn) => Array.from({length:count}, (_,i)=>fn(i)).join("");
+    const grad = (name, colors, radial=false) => {
+        const tag = radial ? "radialGradient" : "linearGradient";
+        return '<'+tag+' id="'+id+name+'" '+(radial?'':'x2="0%" y2="100%"')+'>'+
+            colors.map((c,i)=>'<stop offset="'+i/(colors.length-1)+'" stop-color="'+c.slice(0,7)+'" stop-opacity="'+(c.length===9?parseInt(c.slice(7),16)/255:1)+'"/>').join("")+'</'+tag+'>';
+    };
+    svg.innerHTML = '<defs>'+grad("mist",[color+"a0",color+"34",color+"00"],true)+
+        grad("metal",["#fffcdb","#9b7141","#ffe7a0","#fffdf6","#b46a27"])+
+        grad("ice",["#ffffff","#8defff","#269ffc","#0c3569","#08204200"])+
+        grad("fin",["#062343","#1c607e","#489db0","#c1f7f9","#4a83a2"])+
+        grad("sea",["#edffff","#2defff","#019cd9","#063ea2","#08184822"])+
+        grad("ink",["#0c0619","#281059","#9561ef","#f7deff"])+
+        grad("iris",["#02071c","#010818","#ff2451","#6a154e","#083ca9","#1deaff","#0c1843"],true)+
+        grad("abyss",["#03010c","#100428","#421484","#ad65ff","#fff4ca","#8461ff00"],true)+'</defs>';
+    function layer(shape, start, end, delay=0, duration=820, opacity=1) {
+        const g = document.createElementNS(svg.namespaceURI,"g");
+        g.setAttribute("fill","none");
+        g.setAttribute("stroke","currentColor");
+        g.setAttribute("stroke-width","1");
+        g.setAttribute("stroke-linejoin","round");
+        g.innerHTML = shape;
+        svg.appendChild(g);
+        g.animate([{transform:start,opacity:0},{opacity,offset:.15},{opacity,offset:.58},{transform:end,opacity:0}],
+            {duration,delay,fill:"both",easing:"cubic-bezier(.19,.62,.4,1)"});
+    }
+    const path = (d,fill="none",stroke="white",w=.75) => '<path d="'+d+'" fill="'+fill+'" stroke="'+stroke+'" stroke-width="'+w+'"/>';
+    const ring = '<circle r="68"/><circle r="72" stroke-width=".6"/><circle r="75" stroke-dasharray=".7 3.23" stroke-width="4"/>';
+    const flare = path("M-46 0L-4 -2 -1 -23 1 -3 44 0 2 2 0 26 -2 2Z","white","none");
+    const mirror = shape=>shape+'<g transform="scale(-1 1)">'+shape+'</g>';
+    const wheel = (n,shape)=>repeat(n,i=>'<g transform="rotate('+360*i/n+')">'+shape+'</g>');
+    const droplets = repeat(33,i=>'<circle cx="'+(i*53%174-87)+'" cy="'+(i*83%141-70)+'" r="'+(.4+i%5*.37)+'" opacity="'+(.4+i%6*.1)+'" stroke-width=".6" fill="'+(i%3?"white":"none")+'"/>');
+    function slash(a,delay=0,y=0) {
+        const angle="translateY("+y+"px) rotate("+a+"deg) ";
+        const line="M-114 1Q-28 -5 115 0Q-19 4 -114 1";
+        layer(path(line,color,"none")+path("M-113 1Q-33 -2 115 0","none","white",1.75)+
+            path("M-83 -5L25 -3M-38 4L87 2M-117 6L-53 3","none",color,.65),
+            angle+"translateX(-48px) scaleX(.04)",angle+"translateX(15px) scaleX(1.15)",delay,520);
+        layer(flare,angle+"scale(.25)",angle+"scale(1.4)",delay+75,350);
+    }
+    if (key!=="cross") layer('<circle r="98" stroke="none" fill="'+paint("mist")+'"/>',"scale(.3)","scale(1.14)",0,940,.68);
+    if (key==="cross") {
+        svg.setAttribute("viewBox","-123 -123 246 246");
+        const impact = 252;
+        const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+        // 按武器横向轮廓绘制。护手偏左，右侧为长刃，落点保持水平。
+        const defs = svg.querySelector("defs");
+        defs.innerHTML += grad("frost",["#101948","#4c70d4","#91efff","#ffffff","#a6f5ff","#4667c8","#171e64"]) +
+            grad("crystal",["#d8ffff","#269fe4","#181a55","#080e2b","#53daff"],true);
+        svg.style.filter = "drop-shadow(0 0 2px #4acaff) drop-shadow(0 2px 1px #182760)";
+        const sword = document.createElementNS(svg.namespaceURI,"g");
+        const metal=paint("frost"), ice="#bcffff", blue="#294f9d";
+        const spur=path("M-11 -5Q-28 -14 -28 -35L-18 -23 -19 -33 -6 -18Q10 -25 25 -12L36 -12 26 -7 18 -9Q9 -15 5 -9Z",metal,blue,1.2)+
+            path("M-24 -29L-10 -12 1 -15 -10 -18Z",ice,"none");
+        sword.innerHTML =
+            path("M-106 0L-94 -2 -90 -7 -87 -3 -81 -4 -76 -2 -48 -3V3L-76 2 -81 4 -87 3 -90 7 -94 2Z",metal,blue,1.2)+
+            path("M-103 0H-47M-90 -8V8","none","#fff",1.3)+
+            path("M-41 -8Q-15 -6 -6 -10L-3 -19 3 -10 20 -8 34 -15 29 -9 63 -7 53 -14 77 -8 88 -5 111 0 89 5 55 6 64 11 39 7 19 7 13 12 10 8 1 9 -5 19 -7 10 -38 7Z",metal,blue,1.5)+
+            path("M-29 0L-6 -7 16 -4 12 -2 63 -4 94 -1 108 0 56 2 16 1 21 4 -9 5Z","#eeffff","none")+
+            path("M-19 5L6 4 15 6 55 4 49 3 102 1 81 5 35 6 5 6Z","#66e6ff","none")+
+            path("M17 -7L26 1 39 3 24 -2 34 -3 13 -11Z M62 -6L80 -2 71 -6Z","#3976c6","none")+
+            '<g transform="translate(-41 0)">'+spur+'<g transform="rotate(180)">'+spur+'</g>'+
+            '<circle r="14.5" fill="#284b9b" stroke="#c9ffff" stroke-width="2.4"/><circle r="10.8" fill="'+paint("crystal")+'" stroke="white" stroke-width="1.8"/>'+
+            path("M-8 -6L0 -10 7 -4 2 -5 5 1 -1 -3 -4 2Z","#79bdff","none")+
+            path("M-5 -7L-1 -8 1 -5 -3 -5Z","#ffffff","none")+
+            path("M-17 -9Q-12 -20 3 -18M17 9Q11 20 -4 18","none","#edffff",1.6)+'</g>'+
+            path("M-8 0L-4 -13 -2 -1 7 0 -3 1 -6 12Z","#fff","none");
+        // 以护手为支点轻微压腕，刀尖走浅弧，在震动的第一帧压平。
+        const pose = (x,y,a) => "translate("+x+"px,"+y+"px) rotate("+a+"deg)";
+        const rest = pose(0,10,0);
+        const duration = 840, contact = impact/duration;
+        if (!reduced) {
+            const wake = path("M-39 -61Q-17 -21 -41 10L108 10Q131 -45 105 -87Q116 -46 92 -19Q36 -32 -39 -61Z","#76eaff32","none")+
+                path("M101 -85Q128 -40 108 10M92 -65Q105 -28 91 4M-43 -58Q-24 -21 -41 8","none","#bdfaff",.9);
+            layer(wake,"translateY(-23px) scaleY(.54)","translateY(0px) scaleY(1)",impact-90,170,.62);
+        }
+        svg.appendChild(sword);
+        const swing = [{transform:pose(-7,-44,-6),opacity:0,offset:0}];
+        for (let i=0;i<=10;i++) {
+            const t=i/10, u=t*(.24+.76*t);
+            swing.push({
+                transform:pose(-6*(1-u)+12*Math.sin(Math.PI*u),-58+68*u,-10*(1-u)),
+                opacity:1,offset:.12+(contact-.12)*t
+            });
+        }
+        swing.push({transform:pose(1,4,-2),opacity:1,offset:.37},
+            {transform:rest,opacity:1,offset:.48},{transform:rest,opacity:1,offset:.66},
+            {transform:pose(0,-5,0),opacity:0,offset:1});
+        sword.animate(reduced ? [{transform:rest,opacity:0},{transform:rest,opacity:1,offset:contact},
+            {transform:rest,opacity:0}] : swing,{duration,fill:"both"});
+        const cracks="M0 0L-18 3 -21 13 -47 22M-18 3L-32 -3 -45 -2M0 0L15 12 17 24 34 36M15 12L29 9 47 17M0 0L-17 -11 -13 -20 -30 -35";
+        layer(path(cracks,"none","#091439",2.4)+path(cracks,"none","#a8faff",.85),
+            "translateY(10px) scale(.35)","translateY(10px) scale(1.25)",impact,525);
+        if (!reduced) {
+            const ringWave='<ellipse rx="82" ry="35" stroke="#cbffff" stroke-width="1.6"/>'+
+                '<ellipse rx="76" ry="30" stroke="#59cbff" stroke-dasharray="39 8 16 4"/>';
+            layer(ringWave,"translateY(10px) scale(.12)","translateY(12px) scale(1.36)",impact,385,.86);
+            layer(flare,"translateY(10px) scale(.22)","translateY(10px) scale(1.56,.84)",impact,208);
+            const chips=repeat(17,i=>{
+                const r=16+i*29%48, length=4+i%10;
+                return '<g transform="rotate('+i*137.5+') translate(0 '+r+')">'+
+                    path("M0 0L3 4 1 "+length+" -2 3Z",i%3?"#2d72c1":"#ddffff","#8defff",.6)+
+                    path("M0 0L1 "+length+" -1 3Z","#ebffff","none")+'</g>';
+            });
+            layer(chips,"translateY(10px) scale(.12)","translateY(17px) scale(1.29) rotate(9deg)",impact,472);
+        }
+        // 独立 translate 叠加位移，保留座位 transform、原有动画及各端布局。
+        // 重复出刀只取消本特效自己的震动，结束后由浏览器恢复原位。
+        const shakes = lib.shuoyeDrawScene.crossShakes ??= new WeakMap();
+        shakes.get(host)?.cancel();
+        if (!reduced && typeof host.animate==="function" && window.CSS?.supports("translate","1px 1px")) {
+            const shake = host.animate([[0,0],[-5,6],[5,-3],[-4,2],[3,-2],[-2,1],[1,-1],[0,0]]
+                .map(([x,y])=>({translate:x+"px "+y+"px"})),
+                {delay:impact,duration:238,composite:"add",fill:"none"});
+            shakes.set(host,shake);
+            shake.onfinish = shake.oncancel = () => {
+                if (shakes.get(host)===shake) shakes.delete(host);
+            };
+        }
+    } else if (key==="rend") {
+        // 刀痕以刀尖入画的位置为轴展开，先落刀，再收窄成余光。
+        const edge = "#ff2549";
+        const hot = "#fff0ce";
+        const shade = "#8c0328";
+        function cleave(angle, delay, width) {
+            const blade = document.createElementNS(svg.namespaceURI,"g");
+            blade.setAttribute("transform","rotate("+angle+") scale("+width+" 1)");
+            const cut = document.createElementNS(svg.namespaceURI,"g");
+            const arc = "M-5 -108L9 -15 5 -23 7 22 -5 108 -3 32 -8 45 -4 -28 -9 -14Z";
+            const rim = "M-5 -108L9 -15 5 -23 7 22 -5 108";
+            cut.innerHTML = path(arc,shade,shade,9)+path(arc,"#080310",edge,2.2)+
+                path(rim,"none",hot,1.35)+
+                path("M-5 -68L2 -12 -3 -19 2 56 -6 12Z",shade,"none")+
+                path("M12 -68L15 1M-14 -42L-10 27M10 35L3 83","none",edge,.95);
+            cut.style.transformOrigin="0px -108px";
+            blade.appendChild(cut);
+            svg.appendChild(blade);
+            cut.animate([
+                {transform:"scale(.2,0)",opacity:0},
+                {transform:"scale(.55,.2)",opacity:1,offset:.07},
+                {transform:"scale(1.25,1)",opacity:1,offset:.25},
+                {transform:"scale(.86,1)",opacity:1,offset:.59},
+                {transform:"scale(.04,1)",opacity:0}
+            ],{delay,duration:725,fill:"both"});
+        }
+        cleave(-45,0,.96);
+        cleave(45,144,.96);
+        const impact=266;
+        const shards=repeat(23,i=>{
+            const r=18+(i*37)%63, size=3+(i*7)%15;
+            return '<g transform="rotate('+i*137.5+')">'+path("M0 "+r+"l"+(1+i%4)+" "+size+" -5 -4Z",i%3?"#0f0618":hot,edge,.64)+'</g>';
+        });
+        layer(shards,"scale(.1)","scale(1.23) rotate(14deg)",impact,545);
+        layer(flare,"scale(.04)","rotate(-9deg) scale(1.36,.77)",impact,330);
+    } else if (key==="debt" || key==="parry") {
+        const links=repeat(11,i=>'<rect x="'+(i*11-60)+'" y="-3" width="15" height="6" rx="3" stroke="'+paint("ice")+'" stroke-width="2"/>');
+        if(key==="debt")for(const d of [-1,1])layer(links,"rotate(-25deg) translateX("+d*54+"px)","translate("+d*88+"px,"+(-d*50)+"px) rotate(-40deg)",0,540);
+        else layer(path("M-72 26Q-22 -79 69 -29Q-8 -54 -72 26",paint("ice")),"rotate(-70deg) scale(.4)","rotate(46deg) scale(.95)",0,540);
+        layer(flare,"scale(.1)","scale(.87)",65,430);
+    } else if (["crest","aftercut","fallen"].includes(key)) {
+        if(key==="crest"){
+            const petal=path("M0 0Q-22 -20 -6 -45L0 -38 6 -45Q22 -20 0 0","#ffa1bd","#a43662",1.4);
+            layer(wheel(5,petal)+wheel(5,path("M0 0L1 -23","none","#d25572"))+flare,"scale(.2) rotate(-72deg)","scale(.97) rotate(0deg)",0,685);
+        } else if (key==="fallen") {
+            layer(wheel(5,path("M0 -14Q-16 -29 -5 -49L0 -42 6 -49Q16 -29 0 -14","#a21b3d","#ffa3ae")),
+                "translateY(-18px) scale(.2)","translateY(23px) scale(1.12) rotate(88deg)",0,825);
+        } else slash(-25,0);
+    } else if (key==="eject") {
+        const shell=path("M-6 -14H6V11H8V15H-8V11H-6Z",paint("metal"),"#ffffcc")+
+            path("M-6 10H6M-5 -12H5","none","#86541c",1.8);
+        for(let j=0;j<3;j++)layer(shell,"translate(5px,18px)","translate("+(46+j*14)+"px,"+(10-j*26)+"px) rotate("+(158+j*90)+"deg)",j*62,480);
+    } else if (["spring","shell","swell","exchange"].includes(key)) {
+        const pearl='<circle r="10" fill="'+paint("sea")+'" stroke="white"/>'+path("M-7 0Q-6 -7 1 -7","none","white",1.6);
+        const foam=path("M-82 7Q-59 -22 -25 -5T32 0Q58 -19 82 1Q42 -3 26 13T-26 10Q-60 -9 -82 7Z",paint("sea"),"#b4ffff");
+        if (key==="shell"){
+            layer(wheel(6,path("M0 -60Q-25 -49 -20 -34L0 -7 20 -34Q25 -49 0 -60",paint("sea"),"#e1fffe"))+pearl,
+                "scale(.23) rotate(-30deg)","scale(1.08) rotate(0deg)",0,885);
+        } else if (key==="exchange"){
+            const current=path("M-61 0Q-42 -74 43 -35L38 -46 68 -19 28 -15 40 -25Q-22 -55 -61 0Z",paint("sea"));
+            layer(wheel(2,current)+pearl,"rotate(-138deg) scale(.6)","rotate(75deg) scale(1.12)",0,910);
+        } else if(key==="spring"){
+            layer(foam,"translateY(72px) scale(.56)","translateY(26px)",0,720);
+            for(let i=-1;i<=1;i++)layer(pearl,"translate("+i*45+"px,53px) scale(.45)","translate("+i*18+"px,"+(-32+Math.abs(i)*19)+"px) scale(1.12)",95+70*i,750);
+        } else {
+            for(let i=0;i<3;i++)layer(foam,"translateY(78px) scale(.7)","translateY("+(-48+i*21)+"px) scale(1.14)",i*68,730);
+        }
+        layer(droplets,"translateY(66px) scale(.54)","translateY(-24px) scale(.84)",55,740);
+    } else if (key==="eclipse") {
+        layer('<circle r="47" fill="'+paint("abyss")+'"/>'+wheel(4,path("M0 -27L-8 -50 0 -77 8 -50Z",paint("metal"))),
+            "scale(1.03) rotate(55deg)","scale(.24) rotate(-40deg)",0,640);
+    } else if (["pulse","bonus","bust","jackhit"].includes(key)) {
+        const ball='<circle r="8" fill="'+paint("ice")+'" stroke="#f2fff5"/><circle cx="-3" cy="-3" r="2" fill="#fff"/>';
+        if(key==="pulse"){
+            layer('<path d="M-58 0H58" stroke-width="3" stroke-dasharray="3 4"/>'+ball,
+                "translate(-22px,56px) scale(.56)","translate(26px,38px)",0,530);
+        } else if(key==="jackhit") {
+            layer(ball+wheel(8,path("M-2 -13L0 -58 2 -10Z",color,"none")),"scale(.12)","scale(1.25) rotate(-24deg)",0,580);
+        } else {
+            const win=key==="bonus";
+            const sign='<rect x="-66" y="-26" width="132" height="52" rx="12" fill="#002318" stroke-width="3"/><rect x="-61" y="-21" width="122" height="42" rx="8" stroke-dasharray="2 3"/>';
+            layer(sign+'<text x="0" y="14" font-family="serif" font-size="40" font-weight="bold" text-anchor="middle" fill="'+(win?"#efff99":"#8dbaad")+'">'+(win?"777":"×")+'</text>',
+                "scale(.2)","translateY("+(win?-22:28)+"px) scale(1.04)",0,840);
+        }
+    } else if (["grey","dawn","sunwing","thunder","blaze","resolve","night","balance"].includes(key)) {
+        const sword=path("M0 -82L10 -54 6 19 18 12 22 20 4 28 4 52 0 57 -4 52 -4 28 -22 20 -18 12 -6 19 -10 -54Z",key==="grey"?paint("ice"):paint("metal"))+
+            path("M0 -76L3 16 0 22 -3 16Z","#494758","none")+path("M0 14L5 21 0 27 -5 21Z",color);
+        if(key==="balance"){
+            layer('<circle r="55" fill="#291225"/>'+path("M0 -55A55 55 0 0 1 0 55A27.5 27.5 0 0 1 0 0A27.5 27.5 0 0 0 0 -55",paint("metal"))+
+                '<circle cy="-27" r="7" fill="#fff2b4"/><circle cy="27" r="7" fill="#570e29"/>'+ring,"scale(.3) rotate(-155deg)","scale(1) rotate(60deg)",0,1020);
+        } else if (key==="grey"){
+            for(const d of [-1,1])layer(sword,"translate("+d*66+"px,0px) rotate("+d*12+"deg)","translate(0px,12px) rotate("+(-d*46)+"deg)",0,810);
+            layer(flare,"scale(.12)","scale(1.45)",195,460);
+        } else if (key==="sunwing" || key==="dawn"){
+            const rays=repeat(6,i=>'<g transform="rotate('+i*9+' 5 12)">'+path("M3 14L"+(79-i*6)+" -71L45 -10Z",paint("metal"))+'</g>');
+            layer(mirror(rays),"scale(.16,.64)","scale(1,.88)",10,940);
+            layer(key==="dawn"?flare:sword,"translateY(56px) scale(.48)","translateY(-10px) scale(.94)",105);
+        } else if (key==="thunder" || key==="blaze") {
+            if(key==="thunder"){
+                const bolt="M14 -98L-16 -37 -3 -42 -21 0 -5 -6 -25 72 24 -21 7 -16 29 -62 15 -54 23 -98Z";
+                layer(path(bolt,"#fff9bc","#fff8be",1.1)+path("M-9 -32L-38 -10 -35 -1 -61 29M-5 -7L29 9 26 17 52 42M19 -46L40 -66 62 -67","none","#fff8c7",1.6),
+                    "scaleY(.12)","scaleY(1.17)",0,690);
+                layer(ring,"translateY(46px) scale(.18,.08)","translateY(46px) scale(.92,.21)",118,615);
+            } else {
+                const fire=path("M0 46C-35 29 -29 -6 -21 -22Q-21 -8 -11 -4C-21 -29 3 -38 -7 -66Q23 -49 11 -11Q29 -22 24 -35C43 -8 37 29 0 46","#e6410c","#ff9538")+
+                    path("M0 43Q-26 28 -13 -6Q-12 6 -7 7Q-9 -15 5 -40Q2 -9 12 0L16 -12Q28 19 0 43","#ffae25","#fff0a2")+
+                    path("M0 40Q-13 24 -3 9L1 19 8 2Q14 29 0 40","#fffccc","none");
+                for(const d of [-1,1,0])layer(fire,"translate("+d*21+"px,62px) scale(.26)","translate("+d*29+"px,"+(d?-10:-35)+"px) rotate("+d*23+"deg) scale("+(d ? .78:1.06)+")",d?0:96,810);
+            }
+            layer(droplets+flare,"scale(.18)","scale(1.12)",116,730);
+        } else {
+            const claw=path("M-60 39L-5 -21 -15 1 69 -51 0 20 7 -2Z","#750c31",color,2);
+            layer(wheel(key==="resolve"?4:3,claw)+flare,"scale(.32) rotate(-70deg)","scale(.9) rotate(20deg)",0,740);
+        }
+    } else if (["flight","chop","stance","elbow","guard","hammer","orbitred","banner","victory","fracture","invasion"].includes(key)) {
+        // 诺兰：红白制服纹样、轨道、飞行音爆和漫画网点。
+        const badge=path("M0 -51L46 -32 39 16 0 53 -39 16 -46 -32Z","#ab202d","#480c19",2)+
+            path("M-44 -25L-24 -12A28 28 0 1 1 24 -12L44 -25 38 -4 26 4A28 28 0 0 1 -26 4L-38 -4Z","#fff5df","#53121b",2)+
+            '<circle r="17" fill="#ab202d" stroke="#50141b" stroke-width="2"/>';
+        const shock=wheel(11,path("M-4 -12L-9 -47 0 -36 4 -84 10 -41 16 -54 6 -12Z","#fff2ac","#3d1420",1.6));
+        const streak=repeat(9,i=>path("M-91 "+(i*7-28)+"L"+(28+i*17%54)+" "+(i*3-12),"none",i%3?"#ffffff":"#b01a29",i%3?1.2:4));
+        if(key==="flight" || key==="invasion"){
+            const n=key==="flight"?1:4;
+            for(let j=0;j<n;j++)layer(streak+path("M-91 13L12 -14 46 -5 15 9 -40 17 -16 5Z","#b41323","#511b25",2),
+                "translate("+(-114+j*17)+"px,"+(60-j*5)+"px) rotate(-34deg) scale(.7)","translate("+(48-j*17)+"px,"+(-56+j*11)+"px) rotate(-34deg) scale(.75)",j*105,535);
+            layer(ring,"scale(.1)","scale(1.22)",136,623);
+        } else if(["orbitred","banner","stance","victory"].includes(key)) {
+            if(key!=="banner")layer('<circle r="57" fill="#2c293e" fill-opacity=".65" stroke="#fcceaa"/>'+wheel(3,'<ellipse ry="23" rx="78" stroke="#fee8c9"/>'),"scale(.36) rotate(-51deg)","scale(1.06) rotate(20deg)",0,835);
+            if(key==="victory")layer(wheel(12,path("M0 -45L-5 -56 0 -91 5 -56Z",paint("metal"),"#641313")),"scale(.13)","scale(1.17)",100,830);
+            layer(badge,"translateY("+ (key==="stance"?55:-42)+"px) scale(.17)","scale("+(key==="banner" ? .78 : 1.06)+")",32,804);
+        } else if(key==="fracture") {
+            layer(badge,"scale(1)","scale(.32) rotate(35deg)",0,754);
+            layer(path("M8 -79L-19 -6 6 -15 -6 81 29 -26 6 -20Z","#240e12","#ff6a52",2),"scaleY(.04)","scaleY(1.12)",145,621);
+        } else {
+            const angle=key==="chop"?53:key==="elbow"?-14:key==="hammer"?90:0;
+            layer(streak,"rotate("+angle+"deg) translateX(-76px)","rotate("+angle+"deg) translateX(38px)",0,380);
+            layer(key==="guard"?badge:shock,"scale(.13)","scale("+(key==="hammer"?1.25:.91)+")",95,575);
+            layer(flare+droplets,"scale(.3)","scale(1.13)",126,578);
+        }
+    } else if (key==="domain") {
+        // 从脚底向外扩张的术式边界，刀光在结界成形后掠过。
+        const script = wheel(12,path("M-7 -61L0 -67 7 -61 0 -54Z M0 -67V-46 M-4 -57L4 -52","none","#ecffff",.9));
+        layer(ring+script+'<circle r="50"/><circle r="81" stroke="white" stroke-width="2"/>',
+            "translateY(49px) scale(.15,.04)","translateY(49px) scale(1.22,.36) rotate(56deg)",0,1050);
+        layer(path("M-97 49C-100 -120 100 -120 97 49Q0 92 -97 49",paint("mist"),"#beffff",1.5)+
+            repeat(9,i=>path("M"+(i*22-88)+" 49Q"+(i*20-82)+" -54 0 -77","none","#bbfaff66",.6)),
+            "translateY(49px) scale(1,.03)","translateY(-4px) scale(1,1.04)",55,940);
+        layer(droplets,"translateY(56px) scaleY(.3)","translateY(-15px)",60,860);
+        slash(-21,245);
+    } else if (key==="vow") {
+        const cord=repeat(14,i=>'<g transform="translate('+(i*13-95)+' 0)"><rect width="18" height="7" rx="3.5" y="-3.5" stroke="#102354" stroke-width="4"/><rect width="18" height="7" rx="3.5" y="-3.5" stroke="'+paint("ice")+'" stroke-width="2"/><path d="M13 0h8" stroke="white"/></g>');
+        for(const d of [-1,1]) layer(cord,"rotate("+d*58+"deg) scale(1.45)","rotate("+d*18+"deg) scale(.91)",0,970);
+        const hilt=path("M-91 -4H-47V4H-91Z","#0b183f","#dec99a")+repeat(7,i=>path("M"+(-89+i*6)+" -3l5 6m-5 0 5 -6","none","#739acb"))+path("M-49 -14Q-41 -16 -43 14H-48Z",paint("metal"));
+        layer(hilt+path("M-43 -4L-4 -4 -9 0 -3 4 -43 4Z",paint("ice")),"rotate(-43deg)","translate(-12px,15px) rotate(-43deg)",40);
+        layer(path("M1 -4Q73 -3 101 -12L93 -4Q60 4 1 4L-3 1 3 -1Z",paint("ice")),"rotate(-43deg)","translate(23px,-6px) rotate(-28deg)",120);
+        layer(flare+droplets,"scale(.12)","scale(1.21) rotate(25deg)",165,650);
+    } else if (["tide","vortex","breaker","shark"].includes(key)) {
+        const crest=path("M-96 38C-36 55 -58 -31 2 -39Q33 -45 54 -13L39 -19 45 -7Q16 -29 12 -2C7 23 52 37 93 6Q60 70 -4 65Q-68 66 -96 38Z",paint("sea"),"#aefaff",1)+
+            path("M-91 38C-39 54 -54 -29 2 -39Q34 -43 54 -13L32 -24 37 -14 22 -19 18 -11 12 -14 4 -1 4 -14 -10 0 -5 -17 -20 -1 -16 -14Q-41 54 -91 38","#dfffff","#ffffff",.55)+
+            repeat(7,i=>path("M"+(-73+i*5)+" "+(44+i*2)+"Q-33 "+(44+i*5)+" -19 "+(2+i*5)+"Q9 "+(66+i*2)+" "+(75-i*5)+" "+(28+i*5),"none",i%2?"#45faff":"#deffff",.62));
+        if (key==="vortex") {
+            const jet=path("M-88 14C-78 -81 40 -76 52 -15C25 -56 -52 -44 -88 14Z",paint("sea"),"#eaffff")+
+                repeat(5,i=>path("M-82 "+(10+i*4)+"C-65 "+(-75+i*5)+" 57 "+(-61+i*4)+" 45 2","none","#9dffff",.65));
+            layer(wheel(3,jet),"rotate(-190deg) scale(1.42)","rotate(55deg) scale(.42)",0,1050);
+            layer(ring+wheel(4,path("M0 -90L-4 -62 0 -34 4 -62Z","white","none")),"scale(1.2)","scale(.57) rotate(-32deg)",90,850);
+        } else if (key==="shark") {
+            layer(crest,"translateY(88px) scale(.6)","translateY(34px) scale(1.28)",0,1100);
+            // 背鳍、胸鳍、鼻孔、鳃裂及两排牙齿跟随一次咬合。
+            const fin=path("M28 0Q59 6 91 36L44 25Z",paint("ice"),"#8af9ff");
+            const head=path("M-19 -28Q-18 -65 22 -85Q9 -57 22 -29Z",paint("ice"))+mirror(fin)+
+                path("M-46 6Q-46 -42 0 -55Q46 -42 46 6Q45 53 0 58Q-45 53 -46 6Z",paint("fin"),"#daffff",1.4)+
+                path("M-43 3Q0 -34 43 3Q35 57 0 57Q-35 57 -43 3","#a9cadf")+
+                mirror(path("M0 -51Q-27 -43 -39 -15L-17 -23 -8 -16 0 -28Z","#0f415d","#386d84",.45)+path("M0 -28L11 -17 20 -20 11 -11 0 -15Z","#719eae","none"))+
+                mirror(path("M18 -17Q31 -28 42 -21L32 -13Z","#011328","#00214c",1.5)+'<circle cx="31" cy="-20" r="2.3" fill="#ff4740" stroke="white"/>'+path("M8 -23l5 -2M37 0l6 7M37 6l6 7M37 12l4 6","none","#093460",1.6))+
+                path("M-35 7Q0 -21 35 7Q31 48 0 49Q-31 48 -35 7Z","#180d21","#bc4864",2)+path("M-24 32Q0 13 24 32Q0 55 -24 32","#6a233a","#a04860");
+            const teeth=repeat(11,i=>{const x=i*6-33;return path("M"+x+" "+(-5+Math.pow((x+3)/9,2))+"l3 "+(i%2?10:15)+" 3 -"+(i%2?10:15)+"Z","#ffffff","#b7e9ff",.45)});
+            layer(head+teeth+'<g class="sy-jaw">'+path("M-33 17Q0 69 33 17Q26 60 0 61Q-27 60 -33 17",paint("fin"))+'<g transform="translate(0 46) scale(1 -1)">'+teeth+'</g></g>',"translateY(68px) rotate(-25deg) scale(.18)","translateY(-24px) rotate(9deg) scale(1.19)",50,875);
+            svg.querySelector(".sy-jaw").animate([
+                {transform:"translateY(-19px)"},{transform:"translateY(1px)",offset:.45},
+                {transform:"translateY(-22px)",offset:.76},{transform:"translateY(-16px)"}
+            ],{duration:780,delay:55,fill:"both"});
+            layer(mirror(path("M-56 6L-28 32 -43 21 -28 42 -74 10 -52 16 -84 -29 -35 16Z",paint("sea"))),"translateY(45px) scale(.4)","translateY(22px) scale(1.25)",190,820);
+        } else if (key==="breaker") {
+            for(const d of [-1,1])layer(crest,"translate("+d*65+"px,-92px) scale("+d+",-1)","translate("+d*9+"px,44px) scale("+d+",-1)",0,810);
+            layer(wheel(7,path("M0 3L-4 -29 2 -77 4 -24Z",paint("sea"))),"scale(.12)","scale(1.08)",225,690);
+        } else {
+            layer(path("M0 -76L53 -40 46 20Q41 53 0 77Q-41 53 -46 20L-53 -40Z",paint("mist"),"#f4ffff",2)+
+                wheel(3,path("M0 0L-7 -27 0 -56 7 -27Z",paint("ice"))),"scale(.3)","scale(1.1)",0,940);
+            layer(crest,"translateY(80px)","translateY(10px)",40,870);
+        }
+        layer(droplets,"translateY(34px) scale(.36)","translateY(-20px) scale(1.28)",120,815);
+
+    } else if (["wings","salvo","reload","shield","halo"].includes(key)) {
+        const crown=wheel(4,path("M-29 -49L-16 -64 16 -64 29 -49 15 -55 -15 -55Z","#ffc2ff","#feeaff")+path("M0 -79L6 -59 0 -33 -6 -59Z","#a761ff","#ffd5ff"));
+        layer(crown+'<circle r="51" stroke="white" stroke-width="3"/>',"translateY(-55px) scale(.22,.08)","translateY(-55px) scale(.73,.24) rotate(36deg)",0,1060);
+        if(key==="wings"){
+            const feather=path("M13 23Q51 3 103 -74Q93 -5 36 25L57 4Z",paint("ink"),"#dfa7ff",1.3)+
+                path("M26 19Q81 -21 99 -65L78 -13 80 -23Z","#edb6ff","#fceaff");
+            const wing=repeat(5,i=>'<g transform="rotate('+i*11+' 13 23) scale('+(1-i*.07)+')">'+feather+'</g>')+
+                path("M12 23L53 -17 45 3 73 -10 37 21 39 12Z","#2c1947","#f2b6ff",1.2);
+            for(const d of [-1,1])layer(wing,"scale("+d*.25+",.4) rotate(35deg)","scale("+d+",1) rotate(-7deg)",35,1040);
+            layer(droplets,"translateY(30px)","translateY(-18px)",130);
+        } else if(key==="shield"){
+            layer(wheel(6,path("M0 -62L27 -46 27 -16 0 0 -27 -16 -27 -46Z",paint("mist"))),"scale(.15)","scale(1.04)",0,900);
+        } else if(key==="halo"){
+            layer(crown+flare,"scale(.14)","scale(.96) rotate(-45deg)");
+        } else {
+            const casing=path("M-14 3L-16 -3 8 -3 16 0 8 3Z",paint("metal"));
+            if(key==="reload")layer(repeat(5,i=>'<g transform="translate('+(i*9-19)+' 38) rotate(-90)">'+casing+'</g>'),"translateY(33px)","translateY(-33px)");
+            else for(let i=0;i<7;i++)layer(path("M-68 55L0 -3 17 -11 2 3Z","#fff3ff","#be6cff",1.8)+flare,
+                "translate("+(i*10-116)+"px,84px)","translate("+(i*10+32)+"px,-78px)",i*45,425);
+        }
+    } else if (key==="eye" || key==="petals") {
+        if(key==="eye"){
+            const iris='<circle r="30" fill="'+paint("iris")+'" stroke="#020f32" stroke-width="3"/>'+
+                wheel(48,path("M0 -28L.5 -19M1 -24L1 -16","none","#9efcff99",.55))+
+                '<circle r="12" stroke="#fb1d59" stroke-width="2"/><circle r="8" fill="#060315" stroke="none"/><ellipse cx="-12" cy="-16" rx="6" ry="3" fill="white" transform="rotate(-24)"/>';
+            layer(path("M-83 -12Q-13 65 78 -6Q2 -59 -83 -12Z","#030b20","#83faff",1.2)+iris+
+                path("M-90 -19Q-8 -39 26 -32Q56 -28 85 -3Q21 -42 -82 -9Z","#060617","#57adff"),
+                "scale(1,.015)","scale(1.05,1)",0,975);
+        }
+        const fault="M-78 -93L-44 -38 -48 -19 -34 10 -11 22 11 81M-34 10L-65 21 -91 63M-48 -19L-21 -44 -19 -71M33 89L24 38 49 19 42 -9 53 -69 72 -86M42 -9L83 -31 94 -58M49 19L75 33 88 61M-11 22L-14 40 -29 58";
+        layer(path(fault,"none","#13071e",3.6)+path(fault,"none","#ff123d",1.5)+path(fault,"none","#ffc7cb",.38),"scale(.64)","scale(1.04)",95,825);
+        slash(-30,415);
+    } else if (["sakura","step","thrust"].includes(key)) {
+        // 同一处交汇的三次突刺，残光叠加在同一条进攻轴线上。
+        const lanes=repeat(13,i=>path("M-110 "+(i*9-55)+"L"+(i*37%135-56)+" "+(i*5-30),"none",i%3?"#b9fffa":"#ffffff",i%3 ? .55 : 1.2));
+        layer(lanes,"translateX(-43px) rotate(-20deg)","translateX(64px) rotate(-20deg)",0,650);
+        if(key==="thrust") {
+            for(let i=0;i<3;i++)slash(-15-i*4,90*i,i*3-3);
+            layer(wheel(12,path("M0 -7L-1 -18 0 -55 1 -16Z","#fff","none")),"scale(.08)","scale(1.13)",190,480);
+        } else slash(key==="step"?-10:-36,120);
+    } else {
+        const crown=wheel(8,path("M-19 -49L0 -82 19 -49 0 -62Z M-6 -60L0 -74 6 -60 0 -44Z",paint("metal"),"#fff3ba",.6)+
+            path("M-12 -46Q-10 -67 0 -53Q10 -67 12 -46Q9 -31 0 -42Q-9 -31 -12 -46Z","none","#ffe9a8",.8));
+        const deep=["abyss","dark","seal"].includes(key);
+        const core=deep?paint("abyss"):paint("mist");
+        layer('<circle r="60" stroke="none" fill="'+core+'"/>'+ring+crown,"rotate(-76deg) scale(.25)","rotate(25deg) scale(1.12)",0,1060);
+        layer(wheel(6,path("M0 -58L48 28 -48 28Z","none","#fce9b2",.55))+'<circle r="41" stroke-dasharray="3 2"/>',"scale(1.38)","scale(.62) rotate(-60deg)",35,970);
+        if (key==="seal")layer(path("M-24 -9H24V30H-24Z",paint("ink"))+path("M-15 -10V-22A15 15 0 0 1 15 -22V-10M0 4V17","none","#ffeab3",4),"translateY(-60px)","translateY(0px)",100);
+        if(key==="abyss"){slash(-43,130);slash(43,225)}
+        if(key==="dark")slash(-57,210);
+        if(key==="abyss")layer('<circle r="45" fill="'+paint("abyss")+'" stroke="none"/>'+wheel(8,path("M0 -34L-4 -45 0 -81 4 -45Z",paint("metal"))),"scale(.15)","scale(1.31) rotate(-30deg)",225,810);
+        if(!deep)layer(flare+droplets,"translateY(40px) scale(.4)","translateY(-24px) scale(1.3)",60,810);
+    }
+    if (["sakura","petals","thrust"].includes(key)) {
+        for(let i=0;i<14;i++)layer(path("M0 0Q-8 -2 -4 -12L0 -9 3 -13Q9 -5 0 0",key==="petals"?"#e13156":"#ffb3d0","#ffebf6",.65),
+            "translate("+(i*41%164-88)+"px,-72px) rotate("+i*63+"deg)","translate("+(i*41%164-65)+"px,"+(30+i*37%70)+"px) rotate("+(160+i*88)+"deg)",i*16,900);
+    }
+    host.appendChild(root);
+    setTimeout(()=>root.remove(),1250);
+};
+
+
 // ===== 【雷伊/圣谕邪魇/天循道】主题视觉特效（纯展示：不改技能结算、不弹技能名） =====
 // 技能处只调用 lib.shuoyeFxShow(目标, 主题, 可选参数)：经 game.broadcastAll 下发，各端按本机座位与缩放自行绘制，结束后自动清理。
 // 主题：thunder 雷电链 / bolt 落雷 / spark 电火花 / flash 雷光 / crossblade 金紫双刃 /
@@ -6206,6 +6624,7 @@ const skills = {
             if (X < 1) return;
             const dis = Math.min(X, player.countCards("h"));
             if (dis > 0) await player.chooseToDiscard("h", dis, true);
+            lib.shuoyeScene(player, "tide");
             const num = player.maxHp - player.hp;
             if (num > 0) await player.recover(num);
             await player.changeHujia(X);
@@ -6232,6 +6651,7 @@ const skills = {
                     return player.hujia > 0 && !event.numFixed;
                 },
                 async content(event, trigger, player) {
+                    lib.shuoyeScene(player, "spring");
                     trigger.num += player.maxHp - player.hp + 1;
                 },
             },
@@ -6251,6 +6671,26 @@ const skills = {
 //#noname-kit-end skill:shuoye_canghai
 //#noname-kit-begin skill:shuoye_yongshi
     shuoye_yongshi: {
+        group: "shuoye_yongshi_impact",
+        subSkill: {
+            impact: {
+                charlotte: true, silent: true, forced: true, popup: false,
+                trigger: { player: "useCardToTargeted" },
+                filter(event, player) {
+                    const use = event.getParent();
+                    const target = event.target;
+                    return target && target !== player && target.isIn() && use?.name === "useCard" &&
+                        use._shuoyeYongshi && use.directHit?.includes(target) &&
+                        !use.all_excluded && !use.excluded?.includes(target) &&
+                        !use._shuoyeyongshiShown?.includes(target);
+                },
+                content(event, trigger) {
+                    const use = trigger.getParent();
+                    (use._shuoyeyongshiShown ??= []).push(trigger.target);
+                    lib.shuoyeScene(trigger.target, "vortex");
+                },
+            },
+        },
         trigger: {
             player: "useCard",
         },
@@ -6267,12 +6707,28 @@ const skills = {
         async content(event, trigger, player) {
             await player.loseHp(1);
             trigger.directHit.addArray(trigger.targets);
+            trigger._shuoyeYongshi = true;
             game.log(trigger.card, "不可被响应");
         },
     },
 //#noname-kit-end skill:shuoye_yongshi
 //#noname-kit-begin skill:shuoye_qingtian
     shuoye_qingtian: {
+        // 只看本次倾天引起的实扣。失去体力被防止时，不显示命中。
+        group: "shuoye_qingtian_impact",
+        subSkill: {
+            impact: {
+                charlotte: true, silent: true, forced: true, popup: false,
+                trigger: { global: "changeHp" },
+                filter(event, player) {
+                    const loss = event.getParent();
+                    return event.changedHp < 0 && loss?.name === "loseHp" && loss._shuoyeTideSource === player;
+                },
+                content(event, trigger) {
+                    lib.shuoyeScene(trigger.player, "breaker");
+                },
+            },
+        },
         trigger: {
             source: "damageEnd",
         },
@@ -6284,9 +6740,13 @@ const skills = {
         },
         async content(event, trigger, player) {
             const target = trigger.player;
-            player.line(target, "fire");
+            player.line(target, "water");
             await player.changeHujia(-1);
-            if (target.isIn()) await target.loseHp(1);
+            if (target.isIn()) {
+                const loss = target.loseHp(1);
+                loss._shuoyeTideSource = player;
+                await loss;
+            }
         },
     },
 //#noname-kit-end skill:shuoye_qingtian
@@ -7910,20 +8370,16 @@ const skills = {
                 await player.chooseToDiscard(-draw, true);
             }
             const num = hujia + recover;
-            const result = await player
+            const result = event.targets?.length ? { targets: event.targets } : await player
                 .chooseTarget(`${get.translation(player)}发动${get.translation(event.name)}：选择令一名角色失去${num}点体力，弃置${draw}张牌。`, true)
                 .set("ai", target => {
                     const { num, draw } = get.event();
                     const player = get.player();
                     const att = get.attitude(player, target);
-                    if (att > 0) {
-                        return 0;
-                    }
+                    if (att > 0) return 0;
                     return get.effect(target, { name: "losehp" }, player, player) * num + get.effect(target, { name: "guohe_copy2" }, player, player) * draw;
                 })
-                .set("num", num)
-                .set("draw", draw)
-                .forResult();
+                .set("num", num).set("draw", draw).forResult();
             if (result?.targets?.length) {
                 const target = result.targets[0];
                 await target.loseHp(num).set("source", player);
@@ -9589,6 +10045,7 @@ const skills = {
     //冲田总司
 //#noname-kit-begin skill:shuoye_wuming
     shuoye_wuming: {
+        group: "shuoye_wuming_pierce",
         trigger: {
             player: "useCard",
         },
@@ -9601,6 +10058,7 @@ const skills = {
             player.markAuto("shuoye_wuming_used", [get.type(trigger.card)]);
             //player.addTip(event.name, get.translation(event.name) + player.getStorage(event.name).reduce((str, type) => str + get.translation(type), ""));
             if (player.getStorage("shuoye_wuming_used").length >= 3) {
+                lib.shuoyeScene(player, "crest");
                 player.removeSkill("shuoye_wuming_used");
                 //player.removeTip(event.name);
                 //delete player.storage[event.name];
@@ -9639,6 +10097,18 @@ const skills = {
             },
         },
         subSkill: {
+            pierce: {
+                charlotte: true, forced: true, silent: true, popup: false,
+                trigger: { player: "useCardToTargeted" },
+                filter(event, player) {
+                    const use = event.getParent();
+                    return !!event.card?.storage?.shuoye_wuming && event.target !== player &&
+                        event.target?.isIn() && !use.all_excluded && !use.excluded?.includes(event.target);
+                },
+                content(event, trigger) {
+                    lib.shuoyeScene(trigger.target, "thrust");
+                },
+            },
             used: {
                 charlotte: true,
                 onremove: true,
@@ -9696,6 +10166,7 @@ const skills = {
             event.result.cost_data = { card: { name: name, isCard: true } };
         },
         async content(event, trigger, player) {
+
             player.logSkill('shuoye_suodi', trigger.player);
             var card = event.cost_data.card,
                 types = player.getStorage("shuoye_wuming_used");
@@ -9717,6 +10188,7 @@ const skills = {
                     .forResult();
             } else event.result = { bool: true };
             if (event.result?.bool) {
+                lib.shuoyeScene(trigger.player, "step");
                 trigger.untrigger();
                 trigger.set('responded', true);
                 var result = {
@@ -9739,6 +10211,7 @@ const skills = {
                 charlotte: true,
                 onremove: true,
                 async content(event, trigger, player) {
+                    lib.shuoyeScene(trigger.player, "aftercut");
                     trigger.num += player.countMark(event.name);
                     player.removeSkill(event.name);
                 },
@@ -9827,6 +10300,7 @@ const skills = {
                     },
                     log: false,
                     async precontent(event, trigger, player) {
+
                         player.logSkill("shuoye_juedao");
                         var viewAs = new lib.element.VCard({
                             name: event.result.card.name,
@@ -9840,6 +10314,7 @@ const skills = {
                             event.result2 = { bool: true }
                         }
                         if (event.result2?.bool) {
+                            lib.shuoyeScene(player, "sakura");
                             game.broadcastAll(viewAs => {
                                 lib.skill.shuoye_juedao_backup2.viewAs = viewAs;
                             }, lib.skill.shuoye_juedao_backup.viewAs);
@@ -16462,6 +16937,7 @@ shuoye_diedai: {
                             return lib.filter.cardDiscardable(card, player, 'shuoye_zhongzhuang')
                         })
                     ) {
+                        lib.shuoyeScene(player, "eject");
                         await player.chooseToDiscard('hes', true)
                             .set('ai', card => {
                                 let player = get.player(),
@@ -16492,6 +16968,7 @@ shuoye_diedai: {
                     player.draw();
                     if (player.getHistory('useSkill', evt => evt.skill == event.name).length <= 3 &&
                         player.countMark('charge') < get.info('shuoye_zhongzhuang').getLimit) {
+                        lib.shuoyeScene(player, "reload");
                         player.addMark('charge');
                     }
                 },
@@ -16518,6 +16995,7 @@ shuoye_diedai: {
             }).filter(card => event.filterCard({ name: card[2], nature: card[3] }, player, event)).length;
         },
         async content(event, trigger, player) {
+            lib.shuoyeScene(player, "wings");
             player.removeMark('charge', player.countMark('charge'));
             for (var i = 0; i < 7; i++) {
                 const list = get.inpileVCardList(info => {
@@ -16614,6 +17092,7 @@ shuoye_diedai: {
                 },
                 log: false,
                 async precontent(event, trigger, player) {
+                    lib.shuoyeScene(player, "salvo");
                     event.getParent().addCount = false;
                 }
             },
@@ -16643,6 +17122,8 @@ shuoye_diedai: {
         async content(event, trigger, player) {
             player.logSkill(event.name);
             const num = Math.floor(event.cards.length / 2);
+            if (num > 0) lib.shuoyeScene(player, "shield");
+            else lib.shuoyeScene(player, "eject");
             await player.discard(event.cards);
             if (num > 0) player.changeHujia(num);
         },
@@ -16673,6 +17154,7 @@ shuoye_diedai: {
             });
         },
         async content(event, trigger, player) {
+            lib.shuoyeScene(player, "halo");
             for (const target of event.targets) {
                 const { bool, cards } = await target
                     .chooseToDiscard("he", "弃置一张牌，或令" + get.translation(player) + "摸一张牌")
@@ -19760,6 +20242,7 @@ shuoye_diedai: {
         },
         async applyFail(player, specs) {
             game.log(player, "坐杀博徒", "抽奖失败");
+            lib.shuoyeScene(player, "bust");
             await player.loseHp(1);
             if (player.isDead()) return;
             const cards = specs.map((spec) => game.createCard2(spec.name, spec.suit, spec.number));
@@ -19776,6 +20259,8 @@ shuoye_diedai: {
         },
         async applyEffects(player, specs, data) {
             const S = lib.skill.shuoye_zuosha;
+            if (data.tier3.length) lib.shuoyeScene(player, "bonus");
+            else lib.shuoyeScene(player, "pulse");
             let buffGroup = null;
             const getBuffGroup = () => (buffGroup || (buffGroup = S.newBuffGroup(player)));
             if (data.odd === 1) {
@@ -19884,9 +20369,11 @@ shuoye_diedai: {
                 return;
             }
             const labels = data.fail ? ["抽奖失败"] : S.labels(data);
-            game.broadcastAll((func, specText, labelText, failed, power) => {
-                func(JSON.parse(specText), JSON.parse(labelText), failed, power);
-            }, effect, JSON.stringify(specs), JSON.stringify(labels), data.fail, data.count);
+            game.broadcastAll((specText, labelText, failed, power, jackpot) => {
+                try {
+                    lib.skill.shuoye_zuosha_anim?.effect?.(JSON.parse(specText), JSON.parse(labelText), failed, power, jackpot);
+                } catch (error) { console.warn("[朔夜] 抽奖演出", error); }
+            }, JSON.stringify(specs), JSON.stringify(labels), data.fail, data.count, data.tier3.length > 0);
         },
         startJackpot(player) {
             game.broadcastAll((p) => {
@@ -20179,6 +20666,7 @@ shuoye_diedai: {
             if (left <= 0) {
                 delete player.storage.shuoye_zuosha_countdown;
                 player.restoreSkill("shuoye_zuosha");
+                lib.shuoyeScene(player, "pulse");
                 player.popup("坐杀博徒");
                 game.log(player, "的", "#g坐杀博徒", "已刷新");
             }
@@ -20199,6 +20687,7 @@ shuoye_diedai: {
             return event.num > 0;
         },
         content(event, trigger, player) {
+            lib.shuoyeScene(trigger.player, "jackhit");
             trigger.num += Math.max(1, lib.skill.shuoye_zuosha.getBuffStack(player, "dmgup"));
         },
     },
@@ -20217,6 +20706,7 @@ shuoye_diedai: {
             return event.num > 0;
         },
         content(event, trigger, player) {
+            lib.shuoyeScene(player, "pulse");
             trigger.num = Math.max(0, trigger.num - Math.max(1, lib.skill.shuoye_zuosha.getBuffStack(player, "dmgdown")));
         },
     },
@@ -20245,6 +20735,7 @@ shuoye_diedai: {
             return true;
         },
         content(event, trigger, player) {
+            lib.shuoyeScene(player, "pulse");
             player.draw(Math.max(1, lib.skill.shuoye_zuosha.getBuffStack(player, "losedraw")));
         },
     },
@@ -20263,6 +20754,7 @@ shuoye_diedai: {
             return !!event.card && !event.card.isCard;
         },
         content(event, trigger, player) {
+            lib.shuoyeScene(player, "pulse");
             player.draw(Math.max(1, lib.skill.shuoye_zuosha.getBuffStack(player, "convdraw")));
         },
     },
@@ -20298,6 +20790,7 @@ shuoye_diedai: {
             return !!target && target !== player && target.isAlive() && target.countCards("hej") > 0;
         },
         async content(event, trigger, player) {
+            lib.shuoyeScene(trigger.player, "jackhit");
             const count = Math.max(1, lib.skill.shuoye_zuosha.getBuffStack(player, "suit3"));
             for (let i = 0; i < count; i++) {
                 if (!trigger.player || trigger.player === player || !trigger.player.isAlive() || trigger.player.countCards("hej") <= 0) break;
@@ -20324,6 +20817,7 @@ shuoye_diedai: {
             }
             // 填全场而不是只填目标：虚拟牌、结算中再使用的牌都走同一个 useCard 事件，
             // useCard2 阶段追加的目标也在这个名单里
+            lib.shuoyeScene(player, "pulse");
             trigger.directHit.addArray(game.filterPlayer());
         },
     },
@@ -20375,6 +20869,7 @@ shuoye_diedai: {
                     },
                     selectCard: 2,
                     position: "h",
+                    precontent(event, trigger, player) { lib.shuoyeScene(player, "pulse"); },
                     popname: true,
                     viewAs: { name: links[0][2], nature: links[0][3] },
                     prompt: "将两张牌当做" + (get.translation(links[0][3]) || "") + get.translation(links[0][2]) + "使用或打出",
@@ -20453,6 +20948,7 @@ shuoye_diedai: {
                     },
                     selectCard: 1,
                     position: "h",
+                    precontent(event, trigger, player) { lib.shuoyeScene(player, "pulse"); },
                     popname: true,
                     viewAs: { name: links[0][2], nature: links[0][3], storage: { shuoye_zuosha_any3: true } },
                     prompt: "将坐杀所得的牌当做" + (get.translation(links[0][3]) || "") + get.translation(links[0][2]) + "使用或打出",
@@ -20510,6 +21006,7 @@ shuoye_diedai: {
             return event.num > 0;
         },
         content(event, trigger, player) {
+            lib.shuoyeScene(player, "pulse");
             player.draw(Math.max(1, lib.skill.shuoye_zuosha.getBuffStack(player, "healdraw")));
         },
     },
@@ -20572,22 +21069,59 @@ shuoye_diedai: {
         sub: true,
         popup: false,
         silent: true,
-        effect(specs2, labels2, fail, power) {
+        effect(specs2, labels2, fail, power, jackpot) {
                     if (!document.body) return;
-                    if (!document.getElementById("szs-style-v4")) {
+                    if (!document.getElementById("szs-style-jade-6")) {
                         const style = document.createElement("style");
-                        style.id = "szs-style-v4";
+                        style.id = "szs-style-jade-6";
                         style.innerHTML = [
                             ".szs-overlay{position:fixed;left:0;top:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.62);opacity:0;transition:opacity .25s linear;pointer-events:none;font-family:sans-serif;}",
                             ".szs-overlay.show{opacity:1}",
-                            ".szs-machine{position:relative;width:760px;height:480px;border-radius:26px;background:linear-gradient(160deg,#3a0d1e,#1b0710 60%);border:4px solid #f5c451;box-shadow:0 0 26px rgba(245,196,81,.55),inset 0 0 30px rgba(255,120,60,.25);display:flex;flex-direction:column;align-items:center;padding:40px 20px 12px;box-sizing:border-box;transform:scale(.85);transition:transform .35s cubic-bezier(.2,1.4,.4,1),box-shadow .3s;}",
-                            ".szs-machine.hit{box-shadow:0 0 46px rgba(255,215,90,.95),inset 0 0 44px rgba(255,150,60,.55);}",
+                            ".szs-machine{position:relative;width:760px;height:480px;border-radius:26px;background:linear-gradient(160deg,#036849,#00271f 60%);border:4px solid #f5c451;box-shadow:0 0 26px rgba(52,255,147,.58),inset 0 0 30px rgba(16,255,126,.38);display:flex;flex-direction:column;align-items:center;padding:40px 20px 12px;box-sizing:border-box;transform:scale(.85);transition:transform .35s cubic-bezier(.2,1.4,.4,1),box-shadow .3s;}",
+                            ".szs-machine.hit{box-shadow:0 0 46px rgba(33,255,141,.95),inset 0 0 44px rgba(35,255,135,.65);}",
                             ".szs-title{font-size:28px;letter-spacing:8px;color:#ffd97a;text-shadow:0 0 10px rgba(255,180,60,.9);font-weight:700;}",
-                            ".szs-sub{font-size:14px;color:#ff9aa8;letter-spacing:3px;margin-top:2px;}",
-                            ".szs-slots{display:flex;gap:30px;margin-top:20px;}",
+                            ".szs-sub{font-size:14px;color:#baffd9;letter-spacing:3px;margin-top:2px;}",
+                            ".szs-machine .szs-sub{position:relative;display:flex;justify-content:space-between;align-items:center;width:474px;font:bold 23px/36px serif;letter-spacing:6px;color:white;background:#022b20;border:1px solid #62e399;border-radius:5px;padding:0 9px;text-shadow:0 0 7px #1fff85;margin:0;box-shadow:0 3px #001c19}",
+                            ".szs-machine .szs-sub b{position:relative;background:#adee77;color:#033c28;padding:1px 9px;font:bold 13px/20px sans-serif;letter-spacing:2px;border-radius:3px}",
+                            ".szs-lamps{position:absolute;inset:7px;border-radius:19px;border:1px solid #73ffb3;box-shadow:inset 0 0 12px #39f486;pointer-events:none}",
+                            ".szs-lamps:before,.szs-lamps:after{content:'';position:absolute;left:18px;right:18px;height:10px;background:radial-gradient(circle,#fff 1px,#7dff97 3px,#159b55 4px,transparent 5px) 0 0/17px 10px;animation:szsBulbs 1s linear 7}",
+                            ".szs-lamps:before{top:4px}.szs-lamps:after{bottom:4px}@keyframes szsBulbs{to{background-position:34px 0}}",
+                            ".szs-machine .szs-track{position:absolute;top:373px;width:478px;height:28px;border-bottom:2px solid #80ffb8;overflow:hidden;background:repeating-linear-gradient(90deg,#a0ffd033 0 1px,transparent 1px 15px) 0 100%/100% 5px no-repeat}",
+                            ".szs-track svg{position:absolute;animation:szsTrain 2.45s linear 3}@keyframes szsTrain{from{transform:translateX(-155px)}to{transform:translateX(490px)}}",
+                            ".szs-machine .szs-slots{position:relative;display:flex;gap:22px;margin-top:18px;align-items:center}",
+                            ".szs-machine .szs-slot{box-sizing:content-box;box-shadow:0 0 0 3px #004029,0 0 0 5px #78efb5,0 0 0 7px #002d1c,0 0 17px 6px #14f599;background:#012e22}",
+                            ".szs-machine .szs-title{position:relative;display:flex;align-items:center;justify-content:center;gap:14px;font:italic 900 42px/48px serif;letter-spacing:5px;color:#ffe294;text-shadow:0 3px 0 #063f25,0 0 9px #eaff8d}",
+                            ".szs-title:before,.szs-title:after{content:'';width:76px;height:20px;transform:skewX(-35deg);background:repeating-linear-gradient(90deg,#d7ff91 0 7px,transparent 7px 12px)}",
+                            ".szs-machine .szs-effectbar{position:absolute;left:25px;right:25px;bottom:27px;min-height:33px;max-height:79px;padding:5px 9px;background:#012c20;border:1px solid #5aca8f;border-radius:6px;color:#d8ffba;box-sizing:border-box;line-height:1.35;overflow:auto}",
+                            ".szs-machine .szs-effectbar.fail{color:#ffcfa0}",
                             ".szs-slot{position:relative;width:140px;height:200px;border-radius:12px;background:rgba(0,0,0,.35);border:2px dashed rgba(255,215,120,.35);}",
                             ".szs-card{position:absolute;left:0;top:0;width:100%;height:100%;border-radius:10px;background:linear-gradient(160deg,#fffdf5,#ffefc8);border:2px solid #caa04a;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#3a1c0c;box-shadow:0 0 14px rgba(255,210,120,.5);opacity:0;transform:translate(-320px,180px) scale(.18) rotate(-14deg);transition:transform .95s cubic-bezier(.2,.9,.25,1),opacity .55s linear;box-sizing:border-box;}",
                             ".szs-card.in{opacity:1;transform:translate(0,0) scale(1) rotate(0deg);}",
+                            ".szs-machine .szs-rail{height:275px!important;top:32px!important}",
+                            ".szs-machine .szs-sub{font-size:21px;letter-spacing:5px}",
+                            ".szs-machine .szs-title{font-size:30px;line-height:32px;margin-top:3px!important}",
+                            ".szs-machine .szs-track{top:384px;height:17px}.szs-machine .szs-track svg{height:17px;width:100px;left:0;top:0}",
+                            ".szs-machine .szs-panel{display:flex;position:relative;gap:96px;align-items:center;justify-content:center;width:480px;height:38px;margin-top:10px;background:linear-gradient(#9affd6,#115542 8%,#023026 45%,#000e0c 88%,#218b65);border:1px solid #91ffbd;border-radius:14px;box-shadow:0 4px 0 #001e12;flex:none}",
+                            ".szs-panel i,.szs-machine .szs-push{position:relative;display:grid;place-items:center;width:62px;height:29px;border-radius:50%;color:#d7ffda;font:bold 13px sans-serif;letter-spacing:1px;background:radial-gradient(ellipse at 45% 20%,#fff8,#fff0 30%),linear-gradient(#15bc80,#005138);box-shadow:inset 0 0 0 2px #adf8db,0 4px 0 #003121,0 5px 0 2px #c89d43,0 6px 1px 4px #020b08}",
+                            ".szs-panel i.on{background:linear-gradient(#fffbd0,#fcac2a 40%,#a64108);color:#621c00;box-shadow:inset 0 0 0 2px #fffec8,0 2px 0 #9a4e09,0 0 16px #ffe83f;transform:translateY(2px)}",
+                            ".szs-machine .szs-push{position:absolute;left:28px;top:328px;width:65px;height:48px;font-size:15px;font-style:italic;color:white;text-shadow:0 1px 1px #6c0010;background:radial-gradient(ellipse at 40% 16%,#fff 0%,#ff8888 12%,#ed1d32 39%,#960019 80%);box-shadow:inset 0 0 0 3px #ffb376,0 4px 0 #670812,0 5px 0 4px #ffd779,0 8px 1px 6px #061820,0 0 20px #ff302d}",
+                            ".szs-machine .szs-handle{position:absolute;right:-24px;top:136px;width:58px;height:182px;background:linear-gradient(90deg,#081912,#4b8574 46%,#092f27);border-radius:26px;box-shadow:0 0 0 3px #121f14,0 0 0 5px #dcba60,inset 0 1px 8px #000}",
+                            ".szs-handle:before{content:\"\";position:absolute;inset:15px 19px;background:#00160e;border-radius:18px;box-shadow:0 0 0 2px #74c699}",
+                            ".szs-handle i{position:absolute;left:21px;top:5px;width:16px;height:95px;border-radius:4px;background:linear-gradient(90deg,#4b4441,#fffad4,#d9a957,#62441b);transform-origin:50% 100%}",
+                            ".szs-handle i:before{content:\"\";position:absolute;left:-22px;top:-29px;width:60px;height:60px;border-radius:50%;background:radial-gradient(circle at 33% 24%,#fff 2%,#ffb49f 9%,#ff3940 24%,#aa0017 56%,#480019 72%,#ff9164);border:2px solid #ffd484;box-shadow:0 6px 12px #001e14,0 0 16px #ffab36}",
+                            ".szs-handle:after{content:\"\";position:absolute;top:80px;left:11px;width:36px;height:36px;border-radius:50%;background:radial-gradient(circle,#f9d87d 12%,#33291c 15%,#675136 26%,#ffe9a1 30%,#ae792a 60%,#fffbcc 70%);box-shadow:0 2px 6px #000}",
+                            ".szs-machine .szs-ticket{position:absolute;left:50%;top:50%;width:134px;height:194px;overflow:hidden;border-radius:9px;box-sizing:border-box;background:repeating-conic-gradient(from -9deg at 50% 48%,#fff1 0 3deg,transparent 3deg 14deg),radial-gradient(ellipse,var(--glow),var(--ink) 69%);border:2px solid #ffe7a0;box-shadow:inset 0 0 0 2px var(--ink),inset 0 0 0 3px #ffdc81;color:#ffedb6;text-align:center}",
+                            ".szs-ticket .szs-rank{position:absolute;top:7px;left:7px;width:26px;background:#fff3cd;border-radius:4px 4px 12px 12px;color:var(--pip);font:bold 22px/22px Georgia,serif;padding:3px 0 5px;box-shadow:1px 2px 4px #0007;z-index:2}",
+                            ".szs-ticket .szs-pip{position:absolute;top:7px;right:10px;font:27px/30px serif;text-shadow:0 2px 3px #0008}",
+                            ".szs-ticket .szs-art{position:absolute;top:43px;left:14px;width:96px;height:96px;border-radius:50%;border:3px double #ffe5a0;background:#ffeec9;box-shadow:0 0 0 3px var(--ink),0 0 0 4px #ffda74,0 0 20px #ffca51;overflow:hidden}",
+                            ".szs-ticket .szs-art img{position:absolute;left:-21px;top:-15px;width:127px;height:127px;max-width:none;mix-blend-mode:multiply}",
+                            ".szs-ticket .szs-legend{position:absolute;left:0;top:12px;width:100%;font:bold 12px/20px serif;letter-spacing:2px}",
+                            ".szs-ticket .szs-cname{position:absolute;bottom:9px;left:4px;right:4px;font:900 22px/30px KaiTi,serif;color:#23150c;background:linear-gradient(110deg,#b37b28,#ffefaf 18%,#ffe4a2 70%,#b77d2c);clip-path:polygon(0 0,100% 0,94% 50%,100% 100%,0 100%,6% 50%)}",
+                            ".szs-ticket:after{content:\"\";position:absolute;inset:0;background:linear-gradient(115deg,transparent 38%,#fff8 49%,transparent 57%);transform:translateX(-140%)}",
+                            ".szs-ticket.szs-hit:after{animation:szsMintFoil 1.65s ease-in-out 2}",
+                            "@keyframes szsMintFoil{to{transform:translateX(140%)}}",
+                            ".szs-machine .szs-badge{position:absolute;right:28px;top:321px;width:58px;height:58px;border:3px double #fff1ad;border-radius:50%;background:#013e2e;box-shadow:0 0 16px #4fff9d;overflow:hidden}",
+                            ".szs-machine .szs-badge img{position:absolute;width:100%;height:100%;left:0;top:0;object-fit:cover;object-position:50% 14%}",
                             ".szs-enginecard{z-index:2;}",
                             ".szs-enginecard.szs-hit{filter:drop-shadow(0 0 10px rgba(255,215,90,.95)) brightness(1.12);}",
                             ".szs-suit{font-size:24px;line-height:1;}",
@@ -20600,7 +21134,7 @@ shuoye_diedai: {
                             "@keyframes szsBurst{0%{opacity:1;transform:translate(-50%,-50%) scale(.4)}100%{opacity:0;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(1.1)}}",
                             ".szs-ring{position:absolute;left:50%;top:48%;width:46px;height:46px;margin-left:-23px;margin-top:-23px;border-radius:50%;border:3px solid #ffd75e;pointer-events:none;animation:szsRing 1.15s ease-out forwards;}",
                             "@keyframes szsRing{0%{opacity:.9;transform:scale(.35)}100%{opacity:0;transform:scale(6)}}",
-                            ".szs-rainbow{position:absolute;left:50%;top:50%;width:800px;height:520px;margin-left:-400px;margin-top:-260px;border-radius:32px;background:conic-gradient(from 0deg,#ff5f4d,#ffd75e,#4fe08a,#5ce1e6,#6ea8ff,#b56cff,#ff6ad5,#ff5f4d);filter:blur(22px);opacity:0;transition:opacity .5s linear;animation:szsRainbowSpin 7s linear infinite;pointer-events:none;}",
+                            ".szs-rainbow{position:absolute;left:50%;top:50%;width:800px;height:520px;margin-left:-400px;margin-top:-260px;border-radius:32px;background:conic-gradient(from 0deg,#00ea90,#dcff71,#00843d,#50ffd7,#00a553,#bdffa3,#00ff80,#00ea90);filter:blur(22px);opacity:0;transition:opacity .5s linear;animation:szsRainbowSpin 7s linear infinite;pointer-events:none;}",
                             "@keyframes szsRainbowSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}",
                             ".szs-glow{position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:0;background:radial-gradient(circle at 50% 42%,var(--szs-glow-color,#ffdc82),transparent 72%);animation:szsGlowBreath 6.4s ease-in-out infinite,szsGlowColor 22s linear infinite;}",
                             "@property --szs-glow-color{syntax:'<color>';inherits:false;initial-value:#ffdc82;}",
@@ -20619,19 +21153,62 @@ shuoye_diedai: {
                     document.body.appendChild(overlay);
                     const machine = document.createElement("div");
                     machine.className = "szs-machine";
-                    const scale = Math.min(1, (W - 30) / 800);
+                    const scale = Math.max(.1, Math.min(1, (W - 32) / 858, (H - 20) / 500));
+                    machine.style.flexShrink = "0";
                     machine.style.transform = "scale(" + scale * 0.85 + ")";
-                    machine.innerHTML = '<div class="szs-sub">PACHINKO · 抽 奖</div>';
+                    machine.innerHTML = '<div class="szs-lamps"></div><div class="szs-sub"><b>急行</b> 私鉄純愛列車 <b>CR</b></div>'+
+                        '<div class="szs-track"><svg viewBox="0 0 160 28" width="154" height="27" fill="#a1ffcc"><path d="M1 6h109q20 0 45 15H1z"/><path fill="#004a2d" d="M3 9h109l23 7H3z"/><path stroke="#99ffd3" stroke-width="3" stroke-dasharray="3 11" d="M5 9h103v7H5z"/><path d="M2 24h148v1H2z"/></svg></div>';
+                    // 双侧钉板与弹珠只表现运动，牌面仍取主机已生成的三张牌。
+                    machine.style.background = "repeating-linear-gradient(125deg,#5eff9c0a 0 1px,transparent 1px 5px),radial-gradient(ellipse at 50% 65%,#0cbe6f,#006044 50%,#001d17 78%)";
+                    machine.style.borderColor = "#97ffbd";
+                    for (const side of ["left", "right"]) {
+                        const rail = document.createElement("div");
+                        rail.style.cssText = "position:absolute;top:24px;width:74px;height:360px;overflow:hidden;border-radius:38px;border:2px solid #56ffae;background:radial-gradient(circle,#fff 1px,#7ae8af 3px,transparent 4px) 0 0/36px 40px,radial-gradient(circle,#ffdf91 2px,#1bd775 3px,transparent 4px) 18px 20px/36px 40px,#002c1c;box-shadow:inset 0 0 16px #00ce71,0 0 9px #50ff9b";
+                        rail.className = "szs-rail";
+                        rail.style[side] = "20px";
+                        machine.appendChild(rail);
+                        for (let i = 0; i < 4; i++) {
+                            const ball = document.createElement("div");
+                            ball.style.cssText = "position:absolute;left:30px;top:-16px;width:14px;height:14px;border-radius:50%;background:radial-gradient(circle at 30% 24%,white 10%,#cad5ef 26%,#354264 59%,white 85%);box-shadow:0 0 7px cyan";
+                            rail.appendChild(ball);
+                            ball.animate?.(Array.from({length:21}, (_, j) => ({
+                                transform: "translate(" + (j % 2 ? 17 : -17) + "px," + j * 20 + "px)"
+                            })), {duration:1600, delay:i*400+(side==="left"?0:190), iterations:4});
+                        }
+                    }
                     const slots = document.createElement("div");
                     slots.className = "szs-slots";
                     machine.appendChild(slots);
+                    // 机台按键随揭牌自动响应，无输入监听，也不发送选择事件。
+                    const panel = document.createElement("div");
+                    panel.className = "szs-panel";
+                    panel.innerHTML = "<i>Ⅰ</i><i>Ⅱ</i><i>Ⅲ</i>";
+                    machine.appendChild(panel);
+                    const handle = document.createElement("div");
+                    handle.className = "szs-handle";
+                    handle.innerHTML = "<i></i>";
+                    machine.appendChild(handle);
+                    const push = document.createElement("div");
+                    push.className = "szs-push";
+                    push.textContent = "PUSH";
+                    machine.appendChild(push);
+                    const badge = document.createElement("div");
+                    badge.className = "szs-badge";
+                    const portrait = document.createElement("img");
+                    portrait.src = (lib.assetURL || "") + "extension/朔夜/image/shuoye_chengjinji.jpg";
+                    badge.appendChild(portrait);
+                    machine.appendChild(badge);
+                    handle.firstChild.animate?.([{transform:"perspective(360px) rotateX(0deg)"},{transform:"perspective(360px) rotateX(-162deg)",offset:.49},{transform:"perspective(360px) rotateX(-162deg)",offset:.61},{transform:"perspective(360px) rotateX(0deg)"}],{duration:850,delay:100,easing:"ease-in-out"});
+                    push.animate?.([{transform:"translateY(0)"},{transform:"translateY(5px) scale(.92)"},{transform:"translateY(0)"}],{duration:320,delay:3340});
+                    for (let index=0;index<3;index++) setTimeout(()=>panel.children[index].classList.add("on"), 750+980*index);
                     const title = document.createElement("div");
                     title.className = "szs-title";
-                    title.style.marginTop = "260px";
+                    title.style.marginTop = "19px";
                     title.textContent = "坐 杀 博 徒";
                     machine.appendChild(title);
                     const bar = document.createElement("div");
                     bar.className = "szs-effectbar";
+                    bar.textContent = "領域展開　◆　坐殺博徒";
                     machine.appendChild(bar);
                     overlay.appendChild(machine);
                     const rainbow = document.createElement("div");
@@ -20650,19 +21227,58 @@ shuoye_diedai: {
                         const spec = specs2[i];
                         const slot = document.createElement("div");
                         slot.className = "szs-slot";
-                        let card = null;
-                        try {
-                            card = ui.create.card(ui.special, "noclick", true);
-                            card.init([spec.suit, spec.number, spec.name]);
-                        } catch (e) {
-                            card = null;
+                        slot.style.overflow = "hidden";
+                        slot.style.border = "2px solid #a3ffba";
+                        // 车门向两侧打开，再由左至右依次停轮。
+                        for (const side of [-1,1]) {
+                            const door = document.createElement("div");
+                            door.style.cssText = "position:absolute;top:0;width:50%;height:100%;box-sizing:border-box;z-index:4;border:2px solid #154435;border-radius:7px;background:linear-gradient(#edfff5,#7b9b8d 61%,#00713f 61% 70%,#bbf05b 70% 73%,#aac7b1 73%,#537869)";
+                            door.style.left = side < 0 ? "0" : "50%";
+                            door.innerHTML = '<div style="position:absolute;inset:16px 8px 88px;border:3px solid #264836;border-radius:8px;background:linear-gradient(125deg,#01261c 30%,#429676 31% 42%,#1d5645 43% 47%,#529679 48% 52%,#073529 53%)"></div>';
+                            slot.appendChild(door);
+                            door.animate?.([{transform:"translateX(0)"},{transform:"translateX("+side*100+"%)",opacity:0}],{duration:260,delay:80+i*120,fill:"both"});
+                            setTimeout(()=>door.remove(),365+i*120);
                         }
-                        if (!card) {
-                            card = document.createElement("div");
-                            card.className = "szs-card";
-                            const suitText = { spade: "♠", heart: "♥", club: "♣", diamond: "♦" }[spec.suit] || spec.suit;
-                            card.innerHTML = '<div class="szs-suit">' + suitText + '</div><div class="szs-num">' + (get.strNumber(spec.number) || spec.number) + '</div><div class="szs-name">' + get.translation(spec.name) + "</div>";
-                        }
+                        const reel = document.createElement("div");
+                        reel.style.cssText = "position:absolute;inset:0;overflow:hidden;border-radius:10px;background:linear-gradient(#022419,#038357,#022419)";
+                        const strip = document.createElement("div");
+                        strip.style.cssText = "position:absolute;width:100%;top:0;text-align:center;font:bold 72px/100px serif;color:#ffe394;text-shadow:0 0 12px #00ff86";
+                        strip.innerHTML = "7<br>◆<br>3<br>♥<br>7<br>◆";
+                        reel.appendChild(strip);
+                        slot.appendChild(reel);
+                        strip.animate?.([{transform:"translateY(-400px)"},{transform:"translateY(0)"}], {duration:320,iterations:12});
+                        setTimeout(() => reel.remove(), 750 + i * 980);
+                        // 独立展示牌，直接读取本局牌名、点数与花色，不向牌堆或 special 创建实体牌。
+                        const card = document.createElement("div");
+                        card.className = "szs-ticket";
+                        const [pip,ink,glow,fg] = ({
+                            heart:["♥","#601024","#ed5d50","#b81932"],
+                            diamond:["♦","#481349","#d84ca7","#ba1246"],
+                            club:["♣","#012b25","#17b083","#082f24"],
+                            spade:["♠","#101641","#485fcd","#13183c"]
+                        })[spec.suit] || ["","black","#666","black"];
+                        card.style.setProperty("--ink",ink);
+                        card.style.setProperty("--glow",glow);
+                        card.style.setProperty("--pip",fg);
+                        const label = (name,text) => {
+                            const part = document.createElement("span");
+                            part.className = "szs-"+name;
+                            part.textContent = text;
+                            card.appendChild(part);
+                            return part;
+                        };
+                        label("legend","◆ "+["壱","弐","参"][i]+" ◆");
+                        const rank = label("rank",get.strNumber(spec.number)||spec.number);
+                        rank.appendChild(document.createElement("br"));
+                        rank.appendChild(document.createTextNode(pip));
+                        label("pip",pip);
+                        const art=label("art","");
+                        const image=document.createElement("img");
+                        image.src=(lib.assetURL||"")+"image/card/"+spec.name+".png";
+                        image.onerror=()=>{ image.remove(); art.textContent=pip; art.style.cssText="font:70px/96px serif;color:"+fg; };
+                        art.appendChild(image);
+                        const name=label("cname",get.translation(spec.name));
+                        if(name.textContent.length>=4) name.style.fontSize="19px";
                         card.classList.add("szs-enginecard");
                         card.style.margin = "0";
                         card.style.position = "absolute";
@@ -20675,7 +21291,7 @@ shuoye_diedai: {
                         slots.appendChild(slot);
                         cards.push(card);
                     }
-                    } catch (e) {}
+                    } catch (e) { console.warn("[朔夜] 机台展示牌", e); }
                     setTimeout(function () {
                         for (let i = 0; i < cards.length; i++) {
                             (function (card, index) {
@@ -20683,7 +21299,7 @@ shuoye_diedai: {
                                 const naturalH = card.offsetHeight || 150;
                                 const fit = Math.min(135 / naturalW, 195 / naturalH);
                                 card.style.transition = "none";
-                                card.style.transform = "translate(-50%,-50%) translate(-420px,240px) scale(" + fit * 0.18 + ") rotate(-14deg)";
+                                card.style.transform = "translate(-50%,-50%) translateY(-48px) scale(" + fit * 0.72 + ") rotateX(80deg)";
                                 void card.offsetWidth;
                                 card.style.transition = "transform .95s cubic-bezier(.2,.9,.25,1), opacity .55s linear, filter .3s linear";
                                 setTimeout(function () {
@@ -20693,7 +21309,7 @@ shuoye_diedai: {
                             })(cards[i], i);
                         }
                     }, 80);
-                    const palette = ["#ffd75e", "#fff3b0", "#ffb347", "#ff7a4d", "#ff5f4d", "#ff6ad5", "#b56cff", "#6ea8ff", "#5ce1e6", "#4fe08a", "#ffffff"];
+                    const palette = ["#d0ff86","#efffbb","#9aff9d","#22ffab","#68fff0","#ffd880","#ffffff"];
                     const spawnBurst = function (count, baseDistance, sizeScale) {
                         for (let i = 0; i < count; i++) {
                             const particle = document.createElement("div");
@@ -20735,7 +21351,7 @@ shuoye_diedai: {
                     };
                     const playEffects = function () {
                         if (power <= 0) return;
-                        const base = 16 + power * 18;
+                        const base = 9 + power * 6;
                         spawnBurst(base, 150, 1);
                         spawnRings(Math.max(2, power));
                         setTimeout(function () {
@@ -20763,6 +21379,13 @@ shuoye_diedai: {
                                 rainbow.style.opacity = "0.38";
                             } catch (e) {}
                             playEffects();
+                        }
+                        if (jackpot) {
+                            title.textContent = "大 当 り";
+                            title.style.color = "#f2ffa3";
+                            machine.animate?.([{boxShadow:"0 0 28px #6effb5, inset 0 0 32px #18ab93"},
+                                {boxShadow:"0 0 46px #cdff74, inset 0 0 42px #06874d"}],
+                                {duration:520, direction:"alternate", iterations:6});
                         }
                         bar.textContent = labels2.join("　");
                     }, 3800);
@@ -22087,6 +22710,7 @@ shuoye_diedai: {
                     return;
                 }
                 const target = result.targets[0];
+                lib.shuoyeScene(target, "dawn");
                 player.logSkill("shuoye_lx_xiwang", target);
                 // 【希望】是按钮/瞬发驱动的技能，没走引擎的 round 计数；这里手动记录并广播，
                 // 否则描述里的「每轮限一次」实际没有生效，客机按钮也不会变灰。
@@ -22296,6 +22920,7 @@ shuoye_diedai: {
             } catch (e) {}
             if (current.isAlive()) {
                 try {
+                    lib.shuoyeScene(current, "blaze");
                     await current.damage(num, "fire", player);
                 } catch (e) {}
             }
@@ -22434,6 +23059,7 @@ shuoye_diedai: {
             if (!used) {
                 return;
             }
+            lib.shuoyeScene(player, "sunwing");
             player.storage.shuoye_lx_guangyi_add = (Number(player.storage.shuoye_lx_guangyi_add) || 0) + 1;
             player.storage.shuoye_lx_guangyi_mod = player.storage.shuoye_lx_guangyi_add;
             if (!player.hasSkill("shuoye_lx_guangyi_mod")) {
@@ -22480,6 +23106,7 @@ shuoye_diedai: {
         },
         async content(event, trigger, player) {
             try {
+                lib.shuoyeScene(player, "resolve");
                 await player.draw(2);
             } catch (e) {}
             if (!player.isAlive()) {
@@ -22549,6 +23176,7 @@ shuoye_diedai: {
             if (!player.isAlive() || !target || !target.isAlive() || !name) {
                 return;
             }
+            lib.shuoyeScene(target, "rend");
             const pool = target.getCards("h", (card) => get.name(card, target) === name);
             if (!pool.length) {
                 // 没有同名牌：令其随机重铸一张
@@ -22653,6 +23281,7 @@ shuoye_diedai: {
                 x = 1;
             }
             try {
+                lib.shuoyeScene(player, "night");
                 await player.gainMaxHp(x);
             } catch (e) {}
             if (!player.isAlive()) {
@@ -22805,13 +23434,39 @@ shuoye_diedai: {
         // 台词不由引擎自动播放（useSkill 在硬校验之前就会放 audio）；通过 content 的校验后再手动播
         audio: false,
         enable: "phaseUse",
+        group: "shuoye_lx_huiren_watch",
+        onremove(player) { delete player.storage.shuoye_lx_huiren_down; },
+        blocked(player) {
+            // 客机不一定持有完整历史，主机再查当前回合历史，覆盖中途获得灰刃的情况。
+            return !!player.storage.shuoye_lx_huiren_down ||
+                (!_status.connectMode || !game.online) && game.hasGlobalHistory("changeHp",
+                    evt => evt.player !== player && evt.changedHp < 0);
+        },
+        subSkill: {
+            watch: {
+                charlotte: true, forced: true, silent: true, firstDo: true,
+                trigger: { global: ["phaseBeforeStart", "changeHpAfter", "loseMaxHpAfter"] },
+                filter(event, player) {
+                    const down = player.storage.shuoye_lx_huiren_down;
+                    return event.name === "phase" ? !!down : !down && event.player !== player && event.changedHp < 0;
+                },
+                content(event, trigger, player) {
+                    game.broadcastAll(function (owner, down) {
+                        owner.storage.shuoye_lx_huiren_down = down;
+                        let evt = _status.event;
+                        while (evt && evt.name !== "chooseToUse") evt = evt.parent;
+                        if (evt && evt.player === owner) evt._skillChoice = null;
+                    }, player, trigger.name !== "phase");
+                },
+            },
+        },
         filter(event, player) {
             // 正在结算中不可以再次发动
             if (player.storage.shuoye_lx_huiren_busy) {
                 return false;
             }
             // 本回合其他角色体力值减少过（含受伤 / 失去体力）就不能再发动
-            if (lib.lsxFx && typeof lib.lsxFx.hasOtherHpDown === "function" && lib.lsxFx.hasOtherHpDown(player)) {
+            if (lib.skill.shuoye_lx_huiren.blocked(player)) {
                 return false;
             }
             return game.hasPlayer((target) => target !== player && player.canUse({ name: "juedou" }, target, false));
@@ -22823,13 +23478,7 @@ shuoye_diedai: {
             player.storage.shuoye_lx_huiren_busy = true;
             try {
                 // 硬校验：按钮状态可能滞后，这里再拦一次
-                let blocked = false;
-                try {
-                    if (lib.lsxFx && typeof lib.lsxFx.hasOtherHpDown === "function" && lib.lsxFx.hasOtherHpDown(player)) {
-                        blocked = true;
-                    }
-                } catch (e) {}
-                if (blocked) {
+                if (lib.skill.shuoye_lx_huiren.blocked(player)) {
                     try {
                         game.log(player, "本回合已有其他角色体力值减少，无法发动", "#g【灰刃】");
                     } catch (e) {}
@@ -22859,6 +23508,7 @@ shuoye_diedai: {
                 if (!res || !res.bool) {
                     return;
                 }
+                lib.shuoyeScene(player, "grey");
                 let drawn = [];
                 try {
                     const result = await player.draw(1).forResult();
@@ -23008,72 +23658,6 @@ shuoye_diedai: {
         },
     },
 //#noname-kit-end skill:shuoye_lx_huiren_dmg
-    //【李信】回合开始体力快照（内部技）
-//#noname-kit-begin skill:shuoye_lx_hpsnap
-    shuoye_lx_hpsnap: {
-        charlotte: true,
-        nopop: true,
-        popup: false,
-        silent: true,
-        forced: true,
-        trigger: { global: "phaseBegin" },
-        async content(event, trigger, player) {
-            try {
-                if (lib.lsxFx && typeof lib.lsxFx.resetHpSnap === "function") {
-                    lib.lsxFx.resetHpSnap();
-                }
-            } catch (e) {}
-        },
-    },
-//#noname-kit-end skill:shuoye_lx_hpsnap
-    //【李信】灰刃·本回合体力减少监视（内部技）
-//#noname-kit-begin skill:shuoye_lx_hpwatch
-    shuoye_lx_hpwatch: {
-        charlotte: true,
-        nopop: true,
-        popup: false,
-        silent: true,
-        forced: true,
-        trigger: { global: "changeHpAfter" },
-        filter(event, player) {
-            return event.changedHp < 0;
-        },
-        async content(event, trigger, player) {
-            try {
-                if (lib.lsxFx && typeof lib.lsxFx.markHpDown === "function") {
-                    lib.lsxFx.markHpDown(trigger.player);
-                }
-            } catch (e) {}
-            // 让出牌阶段的技能按钮立即重新判定（灰刃/光翼等会因此变灰）
-            try {
-                let evt = _status.event;
-                while (evt && evt.name !== "chooseToUse") {
-                    evt = evt.parent;
-                }
-                if (evt) {
-                    evt._skillChoice = null;
-                }
-            } catch (e) {}
-            try {
-                game.broadcastAll(function () {
-                    try {
-                        let evt = _status && _status.event;
-                        while (evt && evt.name !== "chooseToUse") {
-                            evt = evt.parent;
-                        }
-                        if (!evt) {
-                            return;
-                        }
-                        evt._skillChoice = null;
-                        if (game.Check && typeof game.Check.skill === "function") {
-                            game.Check.skill(evt);
-                        }
-                    } catch (e) {}
-                });
-            } catch (e) {}
-        },
-    },
-//#noname-kit-end skill:shuoye_lx_hpwatch
     //【李信】一念（太极技）
 //#noname-kit-begin skill:shuoye_lx_yinian
     shuoye_lx_yinian: {
@@ -23153,6 +23737,7 @@ shuoye_diedai: {
             const yangFull = (Number(player.storage.shj_yang) || 0) >= MAX;
             // 未变身且任一侧满：结算「极」+ 阳/阴/调和
             if (!inForm && (yinFull || yangFull)) {
+                lib.shuoyeScene(player, "balance");
                 player.logSkill("shuoye_lx_yinian");
                 // 极：体力上限+1
                 try {
@@ -23271,6 +23856,7 @@ shuoye_diedai: {
                 lib.lsxFx.taiji(player);
             } catch (e) {}
             const target = player.name1 === lib.lsxFx.FORM_GUANG ? lib.lsxFx.FORM_AN : lib.lsxFx.FORM_GUANG;
+            lib.shuoyeScene(player, "balance");
             await lib.lsxFx.changeForm(player, target);
         },
     },
@@ -23384,6 +23970,7 @@ shuoye_diedai: {
             trigger.directHit.addArray(game.filterPlayer());
             const list = (trigger.targets || []).filter(target => target != player && target.isAlive() && target.countCards("he") > 0);
             if (!list.length) {
+                lib.shuoyeScene(player, "eclipse");
                 return;
             }
             let target = list[0];
@@ -23415,9 +24002,9 @@ shuoye_diedai: {
                 }
                 target = result.targets[0];
             }
-            player.line(target, "green");
-            lib.shuoyeFxShow(target, "crossblade", { from: player });
+            player.line(target, { color: [109, 220, 255] });
             if (target.isAlive() && target.countCards("he") > 0) {
+                lib.shuoyeScene(target, "cross");
                 await target.randomDiscard({ discarder: player, position: "he", random: true, num: 1 });
             }
         },
@@ -23515,7 +24102,7 @@ shuoye_diedai: {
                     .forResult();
                 if (result3.cards && result3.cards.length) {
                     await player.give(result3.cards, target);
-                    lib.shuoyeFxShow(target, "holyhalo", { from: player });
+                    lib.shuoyeScene(target, "purify");
                 }
             }
         },
@@ -23554,15 +24141,15 @@ shuoye_diedai: {
             }
             player.logSkill("shuoye_shengxie", target);
             if (types.basic.length) {
-                lib.shuoyeFxShow(player, "triune", { type: "basic" });
+                lib.shuoyeScene(player, "light");
                 await player.draw(types.basic.length);
             }
             if (types.trick.length && target.isAlive()) {
-                lib.shuoyeFxShow(target, "triune", { type: "trick" });
+                lib.shuoyeScene(target, "dark");
                 await target.loseHp(types.trick.length);
             }
             if (types.equip.length && target.isAlive()) {
-                lib.shuoyeFxShow(target, "triune", { type: "equip" });
+                lib.shuoyeScene(target, "seal");
             }
             for (const card of types.equip) {
                 if (!target.isAlive()) {
@@ -23673,7 +24260,7 @@ shuoye_diedai: {
             }
             const target = result.targets[0];
             player.line(target, "green");
-            lib.shuoyeFxShow(target, "avici", { from: player });
+            lib.shuoyeScene(target, "abyss");
             // 不用 logSkill：那会给技能名套【】；这里直接上带色的名字
             game.log(player, "对", target == player ? "#b自己" : target, "发动了", lib.translate["shuoye_cishenjiwujian"]);
             game.logv(player, "shuoye_cishenjiwujian", target);
@@ -23694,6 +24281,7 @@ shuoye_diedai: {
                 }
             }
             if (target.isAlive() && !hurt) {
+                lib.shuoyeScene(target, "eclipse");
                 await target.loseMaxHp(1);
                 // 被扣上限扣死也算「因此死亡」
                 if (!target.isAlive()) {
@@ -29094,6 +29682,7 @@ shuoye_weiyan_enter: {
         async content(event, trigger, player) {
             const target = event.targets[0];
             const expire = ["phaseJieshuAfter", "phaseZhunbeiAfter"];
+            lib.shuoyeScene(target, "domain");
             target.addTempSkill("shuoye_yinliu_fengyin", expire);
             player.addTempSkill("shuoye_yinliu_buff", expire);
             game.broadcastAll(
@@ -29182,6 +29771,7 @@ shuoye_weiyan_enter: {
                     return !!evt && evt.player === player;
                 },
                 content(event, trigger, player) {
+                    lib.shuoyeScene(trigger.player, "parry");
                     trigger.num = Math.max(0, trigger.num - 1);
                 },
                 onremove(player) {
@@ -29288,6 +29878,7 @@ shuoye_weiyan_enter: {
                     game.broadcastAll(function (player) {
                         player.storage.shuoye_shufu_debt = (player.storage.shuoye_shufu_debt || 0) + 1;
                     }, player);
+                    lib.shuoyeScene(player, "vow");
                     player.popup("束缚");
                     // 子技能是 silent，引擎不会自动播台词，这里显式播主技能的 audio（引擎会广播给客机）
                     game.trySkillAudio("shuoye_shufu", player);
@@ -29313,6 +29904,7 @@ shuoye_weiyan_enter: {
                     }, player);
                     const num = Math.min(debt, player.countCards("h"));
                     if (num <= 0) return;
+                    lib.shuoyeScene(player, "debt");
                     game.log(player, "束缚：需弃置", get.cnNumber(num), "张牌");
                     await player.chooseToDiscard("h", num, true).set("prompt", "束缚：弃置" + num + "张牌");
                 },
@@ -29354,6 +29946,7 @@ shuoye_weiyan_enter: {
                 game.broadcastAll(function (player1, player2) {
                     game.swapSeat(player1, player2);
                 }, player, target);
+                lib.shuoyeScene(player, "flight");
                 game.log(player, "与", target, "交换了座位");
             }
             for (const current of [player, target]) {
@@ -29406,6 +29999,7 @@ shuoye_weiyan_enter: {
             if (!target || !target.isIn() || !target.isAlive()) {
                 return;
             }
+            lib.shuoyeScene(target, "chop");
             await target.loseHp(1);
         },
         group: ["shuoye_weitelumu_shoudao_record"],
@@ -29466,6 +30060,7 @@ shuoye_weiyan_enter: {
                     return !event.numFixed;
                 },
                 content(event, trigger, player) {
+                    lib.shuoyeScene(player, "stance");
                     game.trySkillAudio("shuoye_weitelumu_zitai", player);
                     trigger.num = Math.max(0, player.maxHp);
                 },
@@ -29500,6 +30095,7 @@ shuoye_weiyan_enter: {
                 async content(event, trigger, player) {
                     const target = trigger.player;
                     await player.draw(1);
+                    lib.shuoyeScene(target, "elbow");
                     trigger.num += 1;
                     if (!target.isIn() || !target.isAlive() || !target.countCards("he")) {
                         return;
@@ -29550,6 +30146,7 @@ shuoye_weiyan_enter: {
                     const source = trigger.source;
                     await player.draw(1);
                     const before = trigger.num;
+                    lib.shuoyeScene(player, "guard");
                     trigger.num = Math.max(0, before - 1);
                     const reduced = before - trigger.num;
                     if (!source.isIn() || !source.isAlive() || !source.countCards("he")) {
@@ -29667,6 +30264,7 @@ shuoye_weiyan_enter: {
                     // baseDamage 同时是伤害与回复事件的默认基数（player.recover/damage 里
                     // next.num = (event.baseDamage || 1)），所以“伤害/回复基数+1”只在这里加一次，
                     // 不能再额外写 recoverBegin 的 +1，否则桃会变成 1+1+1=3
+                    lib.shuoyeScene(player, "hammer");
                     trigger.baseDamage += 1;
                     trigger._shuoyeBaoQuanHit = 0;
                 },
@@ -29772,6 +30370,7 @@ shuoye_weiyan_enter: {
         },
         prompt: "摸两张牌，然后可令一名角色观看并获得你的一张牌",
         async content(event, trigger, player) {
+            lib.shuoyeScene(player, "orbitred");
             await player.draw(2);
             if (!player.countCards("h")) {
                 return;
@@ -29848,6 +30447,7 @@ shuoye_weiyan_enter: {
                     }
                 }
             }, cards);
+            lib.shuoyeScene(target, "banner");
             target.addSkill("shuoye_zhengfu_buff");
             player.markSkill("shuoye_zhengfu");
             game.log(target, "获得了被【征服】标记的牌");
@@ -29922,6 +30522,7 @@ shuoye_weiyan_enter: {
                 },
                 async content(event, trigger, player) {
                     player.awakenSkill("shuoye_zhengfu");
+                    lib.shuoyeScene(player, "victory");
                     game.log(player, "#g成功完成使命");
                     lib.skill.shuoye_zhengfu.cleanup(player);
                     player.addSkill("shuoye_weitelumu_chongji");
@@ -29950,6 +30551,7 @@ shuoye_weiyan_enter: {
                     player.awakenSkill("shuoye_zhengfu");
                     // 使命失败专属台词（走 trySkillAudio，联机会广播给客机）
                     game.trySkillAudio("shuoye_zhengfu_fail", player);
+                    lib.shuoyeScene(player, "fracture");
                     game.log(player, "#g使命失败");
                     lib.skill.shuoye_zhengfu.cleanup(player);
                     player.addSkill(["shuoye_weitelumu_zitai", "shuoye_weitelumu_zhouji", "shuoye_weitelumu_baoQuan"]);
@@ -32238,7 +32840,7 @@ shuoye_shanxian: {
             }
             return !(get.tag(card, "damage") > 0);
         },
-        
+
         mod: {
             // 不能使用（实体牌走 cardEnabled2，转化牌走 cardEnabled）
             cardEnabled2(card, player) {
@@ -35330,10 +35932,12 @@ shuoye_shanxian: {
             const suit = get.suit(card, false);
             // 自己弃置时「交给其一张牌」对自己没有移动，这张牌只用来确定花色
             if (target !== player) {
+                lib.shuoyeScene(target, "fallen");
                 await player.give(card, target);
             }
             const gain = (trigger.cards || []).filter(card2 => get.position(card2) === "d" && get.suit(card2, false) === suit);
             if (gain.length) {
+                lib.shuoyeScene(player, "petals");
                 await player.gain(gain, "gain2");
             }
         },
@@ -35359,7 +35963,7 @@ shuoye_shanxian: {
         async content(event, trigger, player) {
             const target = trigger.player;
             const suit = get.suit(trigger.card, player);
-            lib.shuoyeHeroFx(target, 'eye');
+            lib.shuoyeScene(target, "eye");
             await target.loseHp(1);
             if (_status.over || !player.isIn()) return;
             // 候选：其手牌中的同花色牌 + 你自己手牌中的同花色牌（都要求按牌自身规则可用，不计次数）
@@ -38050,9 +38654,10 @@ shuoye_shanxian: {
                 choice = picked;
             }
             if (choice === cancelChoice) return false;
-            lib.shuoyeHeroFx(player, 'wave');
+
             if (optional) game.log(player, "执行了", "#g【上善】");
             if (choice === drawChoice) {
+                lib.shuoyeScene(player, "spring");
                 await player.draw(2);
                 let cards = [];
                 if (player.countCards("h")) {
@@ -38073,6 +38678,7 @@ shuoye_shanxian: {
                 await water.putWater(player, cards);
                 return true;
             }
+            lib.shuoyeScene(player, "shell");
             await player.changeHujia(1);
             return true;
         },
@@ -38100,7 +38706,7 @@ shuoye_shanxian: {
             const triggername = event.triggername || (trigger && trigger.name) || "";
             // 摸牌阶段：摸牌数 +【水】数（trigger 是 phaseDraw 事件，num 就是摸牌数）
             if (triggername == "phaseDrawBegin2" || triggername == "phaseDraw") {
-                if (water.waterNum(player) > 0) lib.shuoyeHeroFx(player, 'wave');
+                if (water.waterNum(player) > 0) lib.shuoyeScene(player, "swell");
                 trigger.num += water.waterNum(player);
                 return;
             }
@@ -38146,7 +38752,7 @@ shuoye_shanxian: {
                 const wantIn = cardsOf(result.moved[1]).filter((card) => !hand.includes(card));
                 if (wantOut.length && wantOut.length === wantIn.length) {
                     pushs = wantOut;
-                    lib.shuoyeHeroFx(player, 'wave');
+                    lib.shuoyeScene(player, "exchange");
                     gains = wantIn;
                 }
             }
@@ -38189,6 +38795,26 @@ shuoye_shanxian: {
 //#noname-kit-begin skill:shuoye_kuangsha
     // 【狂鲨】非因此法受到/造成伤害后，可使用一张【水】
     shuoye_kuangsha: {
+        group: "shuoye_kuangsha_impact",
+        subSkill: {
+            impact: {
+                charlotte: true, silent: true, forced: true, popup: false,
+                trigger: { player: "useCardToTargeted" },
+                filter(event, player) {
+                    const use = event.getParent();
+                    const target = event.target;
+                    return target && target !== player && target.isIn() && use?.name === "useCard" &&
+                        use.getParent()?.name === "chooseUseTarget" && use.getParent()._shuoyeShark &&
+                        !use.all_excluded && !use.excluded?.includes(target) &&
+                        !use._shuoyekuangshaShown?.includes(target);
+                },
+                content(event, trigger) {
+                    const use = trigger.getParent();
+                    (use._shuoyekuangshaShown ??= []).push(trigger.target);
+                    lib.shuoyeScene(trigger.target, "shark");
+                },
+            },
+        },
         trigger: { player: "damageEnd", source: "damageEnd" },
         filter(event, player) {
             if (!event || !event.num || event.num <= 0) return false;
@@ -38233,7 +38859,6 @@ shuoye_shanxian: {
             const water = lib.skill.shuoye_shi_shui;
             const card = event.cards && event.cards[0];
             if (!card) return;
-            lib.shuoyeHeroFx(player, 'shark');
             const before = water.waterNum(player);
             let used = false;
             try {
@@ -38245,6 +38870,7 @@ shuoye_shanxian: {
                         cards: [card],
                         addCount: false,
                         forced: true,
+                        _shuoyeShark: true,
                         prompt: "狂鲨：使用【" + get.translation(card) + "】",
                     })
                     .forResult();

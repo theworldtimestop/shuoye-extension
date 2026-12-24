@@ -134,7 +134,7 @@ const translates = {
 //#noname-kit-end translate:shuoye_nutaocanglan
 //#noname-kit-begin translate:shuoye_canghai
     shuoye_canghai: "沧海",
-    shuoye_canghai_info: "出牌阶段限一次：若你的体力值不满且手牌数不小于X（X为你的已损体力值），你可以弃置X张手牌，将体力回复至满值，然后获得X点护甲。你拥有护甲时，摸牌数、出【杀】的次数上限与手牌上限均+X+1（X为你的已损体力值，实时刷新）。",
+    shuoye_canghai_info: "出牌阶段限一次：若你的体力值不满且手牌数不小于X（X为你的已损体力值），你可以弃置X张手牌，将体力回复至满值，然后获得X点护甲。你拥有护甲时，摸牌数、出【杀】的次数上限与手牌上限均+X+1（X为你的已损体力值）。",
 //#noname-kit-end translate:shuoye_canghai
 //#noname-kit-begin translate:shuoye_yongshi
     shuoye_yongshi: "永蚀",
@@ -1409,7 +1409,7 @@ shuoye_kuanggu: "狂骨",
 //#noname-kit-begin translate:shuoye_zhengfu
     shuoye_zhengfu: "征服",
     shuoye_zhengfu_ab: "【征服】",
-    shuoye_zhengfu_info: "使命技，出牌阶段限一次，你可摸两张牌，然后可令一名角色观看并获得你的一张手牌，这些牌无任何限制且不计入次数限制，伤害与回复量+1。成功：其使用这些牌击杀角色，你获得【维特鲁姆冲击】。失败：这些牌对你造成伤害或令你回复体力，你获得【维特鲁姆姿态】【维特鲁姆肘击】【维特鲁姆抱拳】。",
+    shuoye_zhengfu_info: `使命技，出牌阶段限一次，你可摸两张牌，然后可令一名角色观看并获得你的一张手牌，这些牌无任何限制且不计入次数限制，伤害与回复量+1。成功：其使用这些牌击杀角色，你获得${get.poptip("shuoye_weitelumu_chongji")}。失败：这些牌对你造成伤害或令你回复体力，你获得${get.poptip("shuoye_weitelumu_zitai")}${get.poptip("shuoye_weitelumu_zhouji")}${get.poptip("shuoye_weitelumu_baoQuan")}。`,
 //#noname-kit-end translate:shuoye_zhengfu
 //#noname-kit-begin translate:shuoye_weitelumu_feixing
     shuoye_weitelumu_feixing: "维特鲁姆飞行",

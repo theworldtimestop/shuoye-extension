@@ -991,6 +991,7 @@ function shunfaQueue(player, skillname) {
 					await sk.doAction(pl);
 				}
 			} catch (e) {
+                if (skillname === "syd_time") console.error("[朔夜] 时间删除结算失败", e);
 			} finally {
 				try {
 					setShunfaCd(pl, 0);
@@ -1204,26 +1205,6 @@ function syncButtons() {
 			return;
 		}
 		const alive = game.filterPlayer ? game.filterPlayer() : game.players || [];
-		// 本回合体力快照（只读兜底：只拍快照，不写 storage、不改按钮）
-		// 事件路径偶尔漏记时靠它兜底；只读不会造成状态翻转抖动。
-		try {
-			const phase = typeof _status !== "undefined" && _status.currentPhase;
-			const turnKey = phase && phase.playerid != null ? String(phase.playerid) : (lib.lsxFx._huirenTurnKey || "");
-			if (!lib.lsxFx) {
-				lib.lsxFx = {};
-			}
-			if (lib.lsxFx._huirenTurnKey !== turnKey) {
-				lib.lsxFx._huirenTurnKey = turnKey;
-				const snap = {};
-				const all = (game.players || []).concat(game.dead || []);
-				for (const p of all) {
-					if (p) {
-						snap[p.playerid] = p.hp;
-					}
-				}
-				lib.lsxFx._huirenSnap = snap;
-			}
-		} catch (e) {}
 		const wanted = {};
 		for (let i = 0; i < alive.length; i++) {
 			const p = alive[i];
@@ -1237,50 +1218,6 @@ function syncButtons() {
 					const animOff = !!(lib.config && lib.config.animation === false);
 					if (av && !av.querySelector(".shj-aura") && !animOff) {
 						aura(p.playerid, p.name1 === FORM_GUANG ? "gold" : "dark");
-					}
-				}
-			} catch (e) {}
-			// 灰刃：只在「可用 ↔ 不可用」翻转时刷新一次技能栏。
-			// 不要每个 tick 反复改 display、重建技能栏——十周年UI会重绘技能按钮，看起来就是一直在闪。
-			try {
-				if (p.skills && p.skills.includes("shuoye_lx_huiren")) {
-					const huiren = lib.skill.shuoye_lx_huiren;
-					let can = true;
-					try {
-						can = huiren && typeof huiren.filter === "function" ? !!huiren.filter(null, p) : true;
-					} catch (e) {}
-					// 不能发动时每次同步都把按钮藏住（十周年UI 重绘技能栏后新节点会重新显示）；只在不一致时才改，不会反复闪
-					if (!can) {
-						try {
-							const huirenBtns = document.querySelectorAll('[data-id="shuoye_lx_huiren"]');
-							for (let k = 0; k < huirenBtns.length; k++) {
-								if (huirenBtns[k].style.display !== "none") {
-									huirenBtns[k].style.display = "none";
-								}
-							}
-						} catch (e) {}
-					}
-					if (p._shjHuirenCan !== can) {
-						p._shjHuirenCan = can;
-						// 翻转时同步一次面板按钮；只做一次，不要每 tick 重复隐藏/显示
-						try {
-							const btns = document.querySelectorAll('[data-id="shuoye_lx_huiren"]');
-							for (let k = 0; k < btns.length; k++) {
-								btns[k].style.display = can ? "" : "none";
-							}
-						} catch (e) {}
-						try {
-							let evt = _status && _status.event;
-							while (evt && evt.name !== "chooseToUse") {
-								evt = evt.parent;
-							}
-							if (evt) {
-								evt._skillChoice = null;
-								if (game.Check && typeof game.Check.skill === "function") {
-									game.Check.skill(evt);
-								}
-							}
-						} catch (e) {}
 					}
 				}
 			} catch (e) {}
@@ -1474,128 +1411,6 @@ function addTaiji(player, type, num) {
 	} catch (e) {}
 }
 
-// 本回合「其他角色体力值减少」标记（灰刃的发动条件用，包含受伤与失去体力）
-function markHpDown(victim) {
-	try {
-		if (!victim) {
-			return;
-		}
-		const pid = victim.playerid;
-		const holder = turnEvent();
-		if (holder) {
-			if (!holder._shjHpDown) {
-				holder._shjHpDown = {};
-			}
-			holder._shjHpDown[pid] = true;
-		}
-		// 跨端记录：本地先写，再广播给另一端（客机上 broadcast 不会回传）
-		const run = function (vid) {
-			try {
-				const phase = typeof _status !== "undefined" && _status.currentPhase;
-				const turnKey = phase ? String(phase.playerid) : "";
-				const list = (game.players || []).concat(game.dead || []);
-				for (let i = 0; i < list.length; i++) {
-					const p = list[i];
-					if (!p || !p.storage || typeof p.hasSkill !== "function") {
-						continue;
-					}
-					// 李信变成光/暗形态时没有【灰刃】，但变回来还要用掉血记录，所以任一形态都写
-					if (!p.hasSkill("shuoye_lx_huiren") && formKeyOf(p) === null) {
-						continue;
-					}
-					if (!p.storage.shuoye_lx_hpdown || !p.storage.shuoye_lx_hpdown.victims) {
-						p.storage.shuoye_lx_hpdown = { victims: {} };
-					}
-					p.storage.shuoye_lx_hpdown.turn = turnKey;
-					p.storage.shuoye_lx_hpdown.victims[vid] = true;
-				}
-			} catch (e) {}
-		};
-		try {
-			game.broadcast(run, pid);
-		} catch (e) {}
-		run(pid);
-	} catch (e) {}
-}
-
-// 回合开始时快照全体体力（作为第三道兵底，即使事件记录漏了也能比出来）
-function resetHpSnap() {
-	try {
-		const holder = turnEvent();
-		const snap = {};
-		const list = (game.players || []).concat(game.dead || []);
-		for (let i = 0; i < list.length; i++) {
-			const p = list[i];
-			if (p) {
-				snap[p.playerid] = p.hp;
-			}
-		}
-		if (holder) {
-			holder._shjHpDown = {};
-			holder._shjHpSnap = snap;
-		}
-		lib.lsxFx._hpSnap = snap;
-		// 每回合开始清空跨端记录（本地先清，再广播给另一端）
-		const clearRun = function () {
-			try {
-				const list = (game.players || []).concat(game.dead || []);
-				for (let i = 0; i < list.length; i++) {
-					const p = list[i];
-					if (!p || !p.storage || typeof p.hasSkill !== "function" || !p.hasSkill("shuoye_lx_huiren")) {
-						continue;
-					}
-					p.storage.shuoye_lx_hpdown = { victims: {} };
-				}
-			} catch (e) {}
-		};
-		try {
-			game.broadcast(clearRun);
-		} catch (e) {}
-		clearRun();
-	} catch (e) {}
-}
-
-function hasOtherHpDown(player) {
-	try {
-		if (!player) {
-			return false;
-		}
-		const holder = turnEvent();
-		// ① 跨端广播的本回合掉血记录（写在李信自己的 storage 上，每回合开始清空）
-		// 带回合戳的记录只在本回合算数，防止客机收不到清空广播时旧记录残留
-		const phaseKey = typeof _status !== "undefined" && _status.currentPhase ? String(_status.currentPhase.playerid) : "";
-		const rec = player.storage && player.storage.shuoye_lx_hpdown;
-		if (rec && rec.victims && (!rec.turn || rec.turn === phaseKey)) {
-			if (Object.keys(rec.victims).some((pid) => String(pid) !== String(player.playerid))) {
-				return true;
-			}
-		}
-		// ② 事件记录（changeHpAfter 捕获的）
-		const marked = (holder && holder._shjHpDown) || {};
-		if (Object.keys(marked).some((pid) => String(pid) !== String(player.playerid))) {
-			return true;
-		}
-		// ③ 体力快照比对（回合开始时 resetHpSnap 拍的快照，只读不回写，状态稳定不会抖）
-		const snap = (holder && holder._shjHpSnap) || (lib.lsxFx && lib.lsxFx._hpSnap) || (lib.lsxFx && lib.lsxFx._huirenSnap) || null;
-		if (snap) {
-			const list = (game.players || []).concat(game.dead || []);
-			for (let i = 0; i < list.length; i++) {
-				const p = list[i];
-				if (!p || p === player) {
-					continue;
-				}
-				const before = snap[p.playerid];
-				if (typeof before === "number" && p.hp < before) {
-					return true;
-				}
-			}
-		}
-		return false;
-	} catch (e) {
-		return false;
-	}
-}
-
 // 变身：只更换武将牌（技能/立绘/特效），体力值与体力上限保持
 async function changeForm(player, formId) {
 	try {
@@ -1773,9 +1588,7 @@ export function installLixinFx() {
 	api.turnCounter = turnCounter;
 	api.addTaiji = addTaiji;
 	api.changeForm = changeForm;
-	api.markHpDown = markHpDown;
-	api.hasOtherHpDown = hasOtherHpDown;
-	api.resetHpSnap = resetHpSnap;
+
 	// 保留旧版入口，清除旧会话残留的内联定位。新条身随 CSS 自动布局。
 	api.relayoutTaiji = function () {
 		document.querySelectorAll('.player > .shj-taiji').forEach(el => {
@@ -2104,6 +1917,7 @@ export function installLixinFx() {
 		lib.message.server.shuoye_lx_shunfa_click = function (playerid, skillname) {
 			try {
 				const player = findPlayerByPid(playerid);
+                if (skillname === "syd_time" && (!this?.id || lib.playerOL?.[this.id] !== player)) return;
 				const skill = player && lib.skill[skillname];
 				if (!player || !skill || typeof skill.doAction !== "function") {
 					return;

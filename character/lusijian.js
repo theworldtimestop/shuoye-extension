@@ -5,7 +5,7 @@ import {write} from "./lusijianWriting.js";
 export const titles={shuoye_lusijian:"天地一悠游"};
 export const intros={shuoye_lusijian:"神秘学家艺术品，展出于14世纪末，16世纪末，17世纪初以及20世纪90年代，参展时长未知，据称诞生于盛夏，曾展出于中国多地，现保藏于圣洛夫基金会。"};
 const blessing="福，与一名角色手牌上限+1，各选择获得一张指定牌名的牌。禄：与一名角色本轮摸牌阶段摸牌数+1，出牌阶段使用杀次数+1。寿：令一名角色体力上限+2，恢复一点体力，或体力上限+1，恢复2点体力。喜：与一名角色下次受到的伤害-1，造成的伤害+1。财：与一名角色各摸三张牌。";
-const army="若存在于武将池的武将名，列出其中五个，并可令至多五名角色依次选择其中一个技能获得";
+const army="若存在于武将池的武将名，列出其中三个，并可令至多五名角色依次选择其中一个技能获得";
 function tip(id,info){
     if(!lib.poptip?.add)return "剪剪窗花";
     lib.poptip.add({id,name:"剪剪窗花",info});
@@ -117,7 +117,7 @@ async function enlist(p){
     }
     show(p,"army",ch);
     game.log(p,"剪出了","#y"+ch);
-    const list=ids.filter(id=>get.translation(id).includes(ch)).randomGets(5);
+    const list=ids.filter(id=>get.translation(id).includes(ch)).randomGets(3);
     if(!list.length){
         p.addTempSkill("lsj_attempt",{global:"phaseBeforeStart"});
         p.popup("无匹配武将");return;

@@ -3,6 +3,7 @@ import characters from './character.js'
 import { characters as epicCharacters } from './epicThree.js'
 
 const banCharacters = [
+	"shuoye_sp_diyabolo",
 	"shuoye_u_aoerjiamali",
 	"shuoye_tianqixinghun",
 	"shuoye_taikongyishitaer",
@@ -17,6 +18,7 @@ const banCharacters = [
 
 // 【区模式】开启后仅保留这些武将
 const quModeAllow = [
+	"shuoye_sp_diyabolo",
 	"shuoye_v",
 	"shuoye_longyan",
 	"shuoye_fengchuanxiangzi",

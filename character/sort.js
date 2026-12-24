@@ -9,7 +9,7 @@ const characterSort = {
 	shuoye_sort_zhoushuhuizhan: ["shuoye_yiguyoutai", "shuoye_wutiaowu", "shuoye_ifwutiaowu", "shuoye_chengjinji", "shuoye_richekuanjian", "shuoye_sanlunxia", "shuoye_huzhangyuren"],
 	shuoye_sort_ba: ["shuoye_ailisi", "shuoye_feiniaomashi", "shuoye_kongqirinai"],
 	shuoye_sort_bengbeng: ["shuoye_xier", "shuoye_fuhua", "shuoye_kongzhilvzhe", "shuoye_huangquan", "shuoye_leidianyayi"],
-	shuoye_sort_jojo: ["shuoye_diyabolo", "shuoye_puqishenfu"],
+	shuoye_sort_jojo: ["shuoye_sp_diyabolo", "shuoye_diyabolo", "shuoye_puqishenfu"],
 	shuoye_sort_qiongmingsanjie: ["shuoye_weiyue", "shuoye_huoguang", "shuoye_wuxinchan"],
 	shuoye_sort_qunyou: ["shuoye_ruolian", "shuoye_huangtian", "shuoye_huan_tianjiangshi"],
 	shuoye_sort_taren: ["shuoye_bojiaoyang"],

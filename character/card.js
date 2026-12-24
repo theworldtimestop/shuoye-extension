@@ -171,6 +171,7 @@ const cards = {
             const target = event.target;
             const parent = event.getParent();
             const first = parent && parent.shj_syqj_first;
+            lib.shuoyeScene(target, "thunder");
             await target.damage(1, "thunder", player);
             if (!target.isAlive()) {
                 return;
@@ -343,6 +344,7 @@ const cards = {
             if (!player.isIn() || !target.isIn()) {
                 return;
             }
+            lib.shuoyeScene(target, "invasion");
             const suits = (event.cards || []).reduce(function (list, card) {
                 const suit = get.suit(card);
                 if (suit && !list.includes(suit)) {

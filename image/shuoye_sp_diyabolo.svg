@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 560">
+<defs><radialGradient id="a"><stop stop-color="#951039"/><stop offset="1" stop-color="#14071c"/></radialGradient><pattern id="d" width="48" height="80" patternUnits="userSpaceOnUse"><path d="M0 40 24 0 48 40 24 80Z" fill="none" stroke="#ff658a" stroke-opacity=".25"/></pattern></defs>
+<path fill="url(#a)" d="M0 0H400V560H0Z"/><path fill="url(#d)" d="M0 0H400V560H0Z"/>
+<g fill="none" stroke="#ffbbc4"><rect x="14" y="14" width="372" height="532"/><path d="M200 44 354 280 200 516 46 280Z"/></g>
+<g text-anchor="middle" fill="#ffe3ce" font-family="serif"><text x="200" y="163" font-size="21" letter-spacing="5">BOSS</text><text x="200" y="341" font-size="166">時</text><text x="200" y="403" font-size="27">SP 迪亚波罗</text></g></svg>
