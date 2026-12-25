@@ -18,6 +18,8 @@ const banCharacters = [
 
 // 【区模式】开启后仅保留这些武将
 const quModeAllow = [
+	"shuoye_taikongyishitaer", "shuoye_tianqixinghun", "shuoye_wujishengwu",
+	"shuoye_nutaocanglan", "shuoye_weiyue",
 	"shuoye_sp_diyabolo",
 	"shuoye_v",
 	"shuoye_longyan",

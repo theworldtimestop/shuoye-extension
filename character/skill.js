@@ -152,7 +152,13 @@ lib.shuoyeRestoreOrbits = function (list) {
     setTimeout(() => {
         for (const [id, count, back] of list) {
             const seat = lib.playerOL?.[id];
-            if (seat) lib.shuoyeStarLocal(seat, true, count, back);
+            if (seat) {
+                if (lib.shuoyeIf.qumoshi()) {
+                    seat.storage.shuoyezhouke = count;
+                    seat.storage.shuoyeZhoukeBack = back;
+                }
+                lib.shuoyeStarLocal(seat, true, count, back);
+            }
         }
     }, 0);
 };
@@ -180,7 +186,12 @@ lib.shuoyeOrbitLifecycle = function (seat, enabled) {
 // 接收端只执行本机显示逻辑。首次导入尚未完成时等待本地模块，不阻塞结算。
 lib.shuoyeReceiveHeroFx = function (targets, effect, count, from) {
     if (effect === "dial" || effect === "rewind") {
-        lib.shuoyeStarLocal(targets, true, count, count === 12 || (effect === "rewind" && count > 0));
+        const back = count === 12 || (effect === "rewind" && count > 0);
+        if (game.online && lib.shuoyeIf.qumoshi()) {
+            targets.storage.shuoyezhouke = count;
+            targets.storage.shuoyeZhoukeBack = back;
+        }
+        lib.shuoyeStarLocal(targets, true, count, back);
     }
     try {
         if (lib.shuoyePlayHeroFx) lib.shuoyePlayHeroFx(targets, effect, count, from);
@@ -3366,13 +3377,21 @@ if (!lib.shuoyeIf) {
             if (typeof value !== "undefined") return !!value;
             return !!(lib.config && lib.config["extension_朔夜_qumoshi"]);
         },
+        // 这些触发技在主机结算。按玩家的当回合历史计次，取消选择不占用，嵌套使用牌也不能重入。
+        spent(player, skill) {
+            return lib.shuoyeIf.qumoshi() && player.hasHistory("custom", entry => entry.shuoyeYang === skill);
+        },
+        spend(player, skill) {
+            if (lib.shuoyeIf.qumoshi()) player.getHistory("custom").push({ shuoyeYang: skill });
+        },
         // 广播并落全局值：主机/单机执行；客机直接返回，只在收到主机广播时落值
         // （函数体只引用 lib / game / _status 等全局，联机会被序列化到客机执行）。
         setQumoshi(value) {
             if (game.online) return;
-            game.broadcastAll(function (v) {
+            const applyMode = function (v) {
+                _status.shuoyeQumoshi = !!v;
+                lib.shuoyeIf?.refreshYangHeroes?.();
                 try {
-                    _status.shuoyeQumoshi = !!v;
                     if (lib.shuoyeIf && typeof lib.shuoyeIf.refreshWuliangInfo === "function") {
                         lib.shuoyeIf.refreshWuliangInfo();
                     }
@@ -3398,7 +3417,11 @@ if (!lib.shuoyeIf) {
                         lib.shuoyeMou.refreshLuozhuInfo();
                     }
                 } catch (e) {}
-            }, value);
+            };
+            if (_status.connectMode && _status.postReconnect) {
+                _status.postReconnect.shuoyeYangMode = [applyMode, !!value];
+            }
+            game.broadcastAll(applyMode, !!value);
         },
         // 按阳间模式刷新【无量空处】的技能描述（原描述存在 lib.shuoyeIfWuliangInfoBase）
         refreshWuliangInfo() {
@@ -6888,6 +6911,10 @@ const skills = {
     shuoye_canghai: {
         enable: "phaseUse",
         usable: 1,
+        bonusAmount(player) {
+            const y = player.maxHp - player.hp + 1;
+            return lib.shuoyeIf.qumoshi() ? Math.min(y, 2) : y;
+        },
         filterCard: () => false,
         selectCard: -1,
         group: ["shuoye_canghai_draw", "shuoye_canghai_bonus"],
@@ -6928,17 +6955,17 @@ const skills = {
                 },
                 async content(event, trigger, player) {
                     lib.shuoyeScene(player, "spring");
-                    trigger.num += player.maxHp - player.hp + 1;
+                    trigger.num += lib.skill.shuoye_canghai.bonusAmount(player);
                 },
             },
             bonus: {
                 charlotte: true,
                 mod: {
                     maxHandcard(player, num) {
-                        if (player.hujia > 0) return num + (player.maxHp - player.hp) + 1;
+                        if (player.hujia > 0) return num + lib.skill.shuoye_canghai.bonusAmount(player);
                     },
                     cardUsable(card, player, num) {
-                        if (card.name == "sha" && player.hujia > 0) return num + (player.maxHp - player.hp) + 1;
+                        if (card.name == "sha" && player.hujia > 0) return num + lib.skill.shuoye_canghai.bonusAmount(player);
                     },
                 },
             },
@@ -6971,6 +6998,7 @@ const skills = {
             player: "useCard",
         },
         filter(event, player) {
+            if (lib.shuoyeIf.spent(player, "shuoye_yongshi")) return false;
             if (player.hp <= 1) return false;
             return !!(event.targets && event.targets.some(target => target != player));
         },
@@ -6981,6 +7009,7 @@ const skills = {
             return get.tag(event.card, "damage") || ["shunshou", "guohe"].includes(event.card.name);
         },
         async content(event, trigger, player) {
+            lib.shuoyeIf.spend(player, "shuoye_yongshi");
             await player.loseHp(1);
             trigger.directHit.addArray(trigger.targets);
             trigger._shuoyeYongshi = true;
@@ -7009,12 +7038,14 @@ const skills = {
             source: "damageEnd",
         },
         filter(event, player) {
+            if (lib.shuoyeIf.spent(player, "shuoye_qingtian")) return false;
             return player.hujia > 0 && event.num > 0 && event.player.isIn();
         },
         check(event, player) {
             return get.attitude(player, event.player) < 0;
         },
         async content(event, trigger, player) {
+            lib.shuoyeIf.spend(player, "shuoye_qingtian");
             const target = trigger.player;
             player.line(target, "water");
             await player.changeHujia(-1);
@@ -7983,6 +8014,10 @@ const skills = {
             }
             // 其他人只算首次使用，卫岳自己改算前两次
             const limit = event.player === player ? 2 : 1;
+            if (lib.shuoyeIf.qumoshi()) {
+                const index = event.player.getHistory("useCard", evt => !evt.shuoyeYangReset?.includes(player.playerid)).indexOf(event);
+                return index >= 0 && index < limit;
+            }
             return event.player.getHistory("useCard", evt => !evt.shuoyexiaoxiang_check).indexOf(event) < limit;
         },
         async content(event, trigger, player) {
@@ -7999,6 +8034,10 @@ const skills = {
             }
             const num = player.hujia - 1;
             if (!(num > 0 && num < 5)) {
+                return;
+            }
+            if (lib.shuoyeIf.qumoshi()) {
+                await lib.skill.shuoyexiaoxiang.yangEffect(trigger, player, num);
                 return;
             }
             const list = [
@@ -8094,6 +8133,40 @@ const skills = {
                     trigger.effectCount += num2;
                     game.log(trigger.card, "额外结算", get.cnNumber(num2), "次");
                 }
+            }
+        },
+        async yangEffect(use, player, tier) {
+            const owner = use.player;
+            const choices = ["不计入次数", "调整护甲并重置潇湘", "额外结算一次"];
+            // 与诗仙的额外结算范围一致，不依赖联机房是否载入该武将包。
+            const repeatable = use.targets?.length && ["basic", "trick"].includes(get.type(use.card));
+            if (tier === 3 && !repeatable) return;
+            const prompt = tier === 4 ? "失去2点护甲并选择一项效果" : choices[tier - 1];
+            const result = await player.chooseBool("潇湘：" + get.translation(owner) + "使用了" + get.translation(use.card) + "，是否" + prompt + "？")
+                .set("goon", get.attitude(player, owner) > 0)
+                .set("ai", () => _status.event.goon).forResult();
+            if (!result.bool) return;
+            lib.shuoyeHeroFx(owner, "surge");
+            if (tier === 4) {
+                await player.changeHujia(-2);
+                const options = repeatable ? choices : choices.slice(0, 2);
+                const choice = await player.chooseControl(options).set("prompt", "潇湘：选择一项效果")
+                    .set("ai", () => get.event().controls.length - 1).forResult();
+                tier = choice.index + 1;
+            }
+            if (tier === 1 && use.addCount !== false) {
+                use.addCount = false;
+                const stat = owner.getStat().card, key = use.card.name;
+                if (stat[key] > 0) stat[key]--;
+                game.log(use.card, "不计入次数限制");
+            } else if (tier === 2) {
+                const answer = await player.chooseControl("增加", "减少").set("prompt", "潇湘：增加或减少1点护甲")
+                    .set("ai", () => get.player() === _status.currentPhase && get.player().hasSha() ? 1 : 0).forResult();
+                await player.changeHujia(answer.index === 0 ? 1 : -1, null, true);
+                for (const evt of owner.getHistory("useCard")) (evt.shuoyeYangReset ??= []).add(player.playerid);
+            } else if (tier === 3 && repeatable) {
+                use.effectCount++;
+                game.log(use.card, "额外结算一次");
             }
         },
         subSkill: {
@@ -8267,6 +8340,13 @@ const skills = {
         popup: false,
         locked: true,
         filter(event, player) {
+            if (lib.shuoyeIf.qumoshi()) {
+                if (lib.shuoyeIf.spent(player, "shuoyeweiqie")) return false;
+                if (event.all_excluded || event._cancelled || event._neutralized ||
+                    (event.targets?.length && event.targets.every(t => event.excluded?.includes(t)))) return true;
+                return game.hasGlobalHistory("everything", effect => effect.getParent() === event &&
+                    (effect._neutralized || (effect.name === "sha" && effect.result?.bool === false)));
+            }
             return player.hasHistory("useCard", evt => {
                 if (evt.card != event.card) {
                     return false;
@@ -8287,9 +8367,55 @@ const skills = {
                 });
             });
         },
+        // addTempSkill 只下发 tempSkills，不会在客机调用 init。同步公开的封印列表和阻断器。
+        syncSeal(target, names) {
+            if (!lib.shuoyeIf.qumoshi() || game.online || !_status.connectMode) return;
+            game.broadcast(function (seat, ids) {
+                lib.skill.shuoyeweiqie.applySeal(seat, ids);
+            }, target, names);
+            if (!_status.postReconnect || !target.playerid) return;
+            const entry = _status.postReconnect.shuoyeWeiSeal ??= [
+                function (rows) { lib.skill.shuoyeweiqie.restoreSeals(rows); }, {}
+            ];
+            if (names.length) entry[1][target.playerid] = names.slice();
+            else delete entry[1][target.playerid];
+            if (!Object.keys(entry[1]).length) delete _status.postReconnect.shuoyeWeiSeal;
+        },
+        applySeal(seat, ids) {
+            const key = "shuoyeweiqie_fengyin";
+            if (ids.length) {
+                seat.storage[key] = ids;
+                if (!seat.storage.skill_blocker?.includes(key)) seat.addSkillBlocker(key);
+            } else {
+                seat.removeSkillBlocker(key);
+                delete seat.storage[key];
+            }
+        },
+        restoreSeals(rows) {
+            setTimeout(() => {
+                for (const [id, ids] of Object.entries(rows)) {
+                    const seat = lib.playerOL?.[id];
+                    if (!seat) continue;
+                    seat.tempSkills.shuoyeweiqie_fengyin = { global: ["phaseAfter", "phaseBeforeStart"] };
+                    lib.skill.shuoyeweiqie.applySeal(seat, ids);
+                    seat.markSkill("shuoyeweiqie_fengyin", null, null, true);
+                }
+            }, 0);
+        },
+        sealable(target) {
+            return target.getSkills(null, false, false).filter(id => {
+                const info = get.info(id);
+                return info && !info.charlotte && !info.persevereSkill && lib.translate[id + "_info"]
+                    && !target.getStorage("shuoyeweiqie_fengyin").includes(id);
+            });
+        },
         async cost(event, trigger, player) {
             event.result = await player
-                .chooseTarget(get.prompt2(event.skill), lib.filter.notMe)
+                .chooseTarget(get.prompt2(event.skill), (card, player, target) => {
+                    if (target === player) return false;
+                    if (!lib.shuoyeIf.qumoshi()) return true;
+                    return lib.skill.shuoyeweiqie.sealable(target).length > 0;
+                })
                 .set("ai", target => {
                     const player = get.player();
                     const att = get.attitude(player, target);
@@ -8307,7 +8433,7 @@ const skills = {
         async content(event, trigger, player) {
             const target = event.targets[0];
             player.logSkill(event.name, target);
-            const skills = target.getSkills(null, false, false).filter(function (i) {
+            const skills = lib.shuoyeIf.qumoshi() ? lib.skill.shuoyeweiqie.sealable(target) : target.getSkills(null, false, false).filter(function (i) {
                 var info = get.info(i);
                 if (target.getStorage("shuoyeweiqie_fengyin").includes(i)) {
                     return false;
@@ -8324,9 +8450,11 @@ const skills = {
                     })
                     .forResult();
                 if (bool) {
+                    lib.shuoyeIf.spend(player, "shuoyeweiqie");
                     target.addTempSkill("shuoyeweiqie_fengyin");
                     lib.shuoyeHeroFx(target, "seal");
                     target.markAuto("shuoyeweiqie_fengyin", links);
+                    lib.skill.shuoyeweiqie.syncSeal(target, target.getStorage("shuoyeweiqie_fengyin"));
                 }
             }
         },
@@ -8338,17 +8466,18 @@ const skills = {
                 onremove(player, skill) {
                     player.removeSkillBlocker(skill);
                     delete player.storage[skill];
+                    lib.skill.shuoyeweiqie.syncSeal(player, []);
                 },
                 charlotte: true,
                 locked: true,
                 skillBlocker(skill, player) {
-                    return skill != "shuoyeweiqie_fengyin" && !lib.skill[skill].charlotte && !lib.skill[skill].persevereSkill && player.getStorage("shuoyeweiqie_fengyin").includes(skill);
+                    return skill != "shuoyeweiqie_fengyin" && !lib.skill[skill]?.charlotte && !lib.skill[skill]?.persevereSkill && player.getStorage("shuoyeweiqie_fengyin").includes(skill);
                 },
                 mark: true,
                 intro: {
                     markcount: () => 0,
                     content(storage, player, skill) {
-                        if (storage.length) {
+                        if (storage?.length) {
                             return "失效技能：" + get.translation(storage);
                         }
                         return "无失效技能";
@@ -8410,8 +8539,8 @@ const skills = {
                 charlotte: true,
                 mod: {
                     cardname(card, player, name) {
-                        return "sha";
-                      },
+                        if (!lib.shuoyeIf.qumoshi() || get.position(card) === "h") return "sha";
+                    },
                 },
             },
             buff: {
@@ -8440,7 +8569,7 @@ const skills = {
                         }
                         break;
                         case "damageBegin3": {
-                            trigger.num += player.countMark("shuoyeyingyao");
+                            trigger.num += lib.shuoyeIf.qumoshi() ? 1 : player.countMark("shuoyeyingyao");
                         }
                         break;
                         case "damageBegin4": {
@@ -9610,6 +9739,7 @@ const skills = {
         forced: true,
         locked: false,
         filter(event, player) {
+            if (lib.shuoyeIf.qumoshi()) return event.name === "phase" && player.countCards("j") < 2;
             if (event.name == "phaseJudge") {
                 return player.hasDiscardableCards(player, "j");
             }
@@ -9618,6 +9748,16 @@ const skills = {
         async content(event, trigger, player) {
             if (trigger.name == "phase") {
                 lib.shuoyeHeroFx(player, 'starRise');
+                // 阳间模式只置入判定牌，无合法牌名时不能取走牌堆顶。
+                if (lib.shuoyeIf.qumoshi()) {
+                    const names = ["lebu", "bingliang"].filter(name => player.canAddJudge(name));
+                    if (!names.length) return;
+                    const cards = get.cards();
+                    if (!cards.length) return;
+                    await game.cardsGotoOrdering(cards);
+                    await player.addJudge({ name: names.randomGet() }, cards);
+                    return;
+                }
                 const cards = get.cards();
                 await game.cardsGotoOrdering(cards);
                 await game.delay();
@@ -9743,7 +9883,7 @@ const skills = {
             player.addMark(event.name, 1, false);
             lib.shuoyeHeroFx(player, 'dial', player.countMark(event.name));
             await player.gainMaxHp();
-            await player.recover();
+            if (!lib.shuoyeIf.qumoshi()) await player.recover();
             if (player.countMark(event.name) >= 12) {
                 player.storage.shuoyeZhoukeBack = true;
                 player.changeSkin({ characterName: "shuoye_tianqixinghun" }, "shuoye_tianqixinghun_shadow");
@@ -9765,7 +9905,7 @@ const skills = {
                 forced: true,
                 trigger: { player: "gainAfter" },
                 filter(event, player) {
-                    return player.countCards("h") > player.maxHp;
+                    return !lib.shuoyeIf.qumoshi() && player.countCards("h") > player.maxHp;
                 },
                 async content(event, trigger, player) {
                     const excess = player.countCards("h") - player.maxHp;
@@ -9787,8 +9927,9 @@ const skills = {
                 async content(event, trigger, player) {
                     player.removeMark("shuoyezhouke", 1, false);
                     lib.shuoyeHeroFx(player, 'rewind', player.countMark('shuoyezhouke'));
-                    await player.draw();
+                    if (!lib.shuoyeIf.qumoshi()) await player.draw();
                     await player.loseMaxHp();
+                    if (lib.shuoyeIf.qumoshi() && player.isIn()) await player.recover();
                     if (player.countMark("shuoyezhouke") <= 0) {
                         player.storage.shuoyeZhoukeBack = false;
                         player.changeSkin({ characterName: "shuoye_tianqixinghun" }, "shuoye_tianqixinghun");
@@ -9829,6 +9970,7 @@ const skills = {
                 forced: true,
                 trigger: { source: "damageBegin1" },
                 filter(event, player) {
+                    if (lib.shuoyeIf.spent(player, "shuoyetaixu_deal")) return false;
                     return !player.storage.shuoyeZhoukeBack;
                 },
                 async content(event, trigger, player) {
@@ -9836,6 +9978,7 @@ const skills = {
                     if (trigger.card && !get.tag(trigger.card, "damage") && trigger.player !== player) {
                         lib.shuoyeHeroFx(trigger.player, 'starFlight', 0, player);
                     }
+                    lib.shuoyeIf.spend(player, "shuoyetaixu_deal");
                     trigger.num++;
                     trigger.shuoyeTaixuBoosted = true;
                 },
@@ -9860,10 +10003,12 @@ const skills = {
                 forced: true,
                 trigger: { player: "damageBegin4" },
                 filter(event, player) {
+                    if (lib.shuoyeIf.spent(player, "shuoyetaixu_take")) return false;
                     return !!player.storage.shuoyeZhoukeBack;
                 },
                 async content(event, trigger, player) {
                     lib.shuoyeHeroFx(player, 'voidWard', 0, trigger.source);
+                    lib.shuoyeIf.spend(player, "shuoyetaixu_take");
                     trigger.num--;
                     if (trigger.num <= 0) {
                         trigger.cancel();
@@ -11260,6 +11405,7 @@ shuoye_weituan: {
         locked: false,
         persevereSkill: true,
         filter(event, player) {
+            if (lib.shuoyeIf.spent(player, "shuoye_yuanchu")) return false;
             if (event.player === player) return false;
             const n = get.number(event.card);
             return Number.isInteger(n) && n >= 1 && n <= 13 && !player.getStorage('shuoye_yuanchu').includes(n);
@@ -11274,6 +11420,7 @@ shuoye_weituan: {
             if (last !== -1) rows.splice(last, 1);
             rows.push({
                 id: player.playerid, name: player.name1, second: player.name2,
+                yang: lib.shuoyeIf.qumoshi() ? !!player.storage.shuoye_shanyao : null,
                 ranks: player.getStorage('shuoye_yuanchu').slice(),
                 names: player.getStorage('shuoye_shenhe').slice(),
                 sealed: !!player.tempSkills.shuoye_shenhe_rest,
@@ -11288,6 +11435,7 @@ shuoye_weituan: {
                     const seat = lib.playerOL?.[row.id];
                     if (!seat || seat.name1 !== row.name || (seat.name2 || '') !== (row.second || '')) continue;
                     seat.storage.shuoye_yuanchu = row.ranks;
+                    if (typeof row.yang === 'boolean') seat.storage.shuoye_shanyao = row.yang;
                     seat.storage.shuoye_shenhe = row.names;
                     if (row.ranks.length) seat.markSkill('shuoye_yuanchu', null, null, true);
                     else seat.unmarkSkill('shuoye_yuanchu', true);
@@ -11321,6 +11469,7 @@ shuoye_weituan: {
         },
         async content(event, trigger, player) {
             const n = get.number(trigger.card);
+            lib.shuoyeIf.spend(player, "shuoye_yuanchu");
             lib.skill.shuoye_yuanchu.record(player, n, true);
             trigger.getParent().excluded.add(player);
             lib.shuoyeHeroFx(player, 'ishWard', n, trigger.player);
@@ -11334,6 +11483,7 @@ shuoye_weituan: {
                 popup: false,
                 persevereSkill: true,
                 filter(event, player) {
+                    if (lib.shuoyeIf.spent(player, "shuoye_yuanchu_damage")) return false;
                     return player.getStorage('shuoye_yuanchu').length > 0;
                 },
                 async cost(event, trigger, player) {
@@ -11346,6 +11496,7 @@ shuoye_weituan: {
                 async content(event, trigger, player) {
                     const n = event.cost_data;
                     if (!player.getStorage('shuoye_yuanchu').includes(n)) return;
+                    lib.shuoyeIf.spend(player, "shuoye_yuanchu_damage");
                     player.logSkill(event.name);
                     lib.skill.shuoye_yuanchu.record(player, n, false);
                     trigger.num++;
@@ -11384,6 +11535,7 @@ shuoye_weituan: {
         popup: false,
         locked: false,
         limit(player) {
+            if (lib.shuoyeIf.qumoshi()) return 1;
             return Math.max(0, Math.min(player.maxHp - 1, player.getStorage('shuoye_yuanchu').length));
         },
         filter(event, player) {
@@ -11399,7 +11551,8 @@ shuoye_weituan: {
                     if (['sha', 'shan', 'wuxie', 'caochuan'].includes(card.name)) return 2 + Math.random();
                     return 1 + Math.random();
                 }).forResult();
-            event.result = { bool, cards, cost_data: limit };
+            // 阳间模式的入环张数与神核牌名数独立。
+            event.result = { bool, cards, cost_data: lib.skill.shuoye_shenhe.nameCount(player) };
         },
         async content(event, trigger, player) {
             // logSkillBegin 先触发神核。两次选择共用发动前的 X，不受随后扣减体力上限影响。
@@ -11431,12 +11584,15 @@ shuoye_weituan: {
         trigger: { player: 'logSkillBegin' },
         forced: true,
         locked: false,
+        nameCount(player) {
+            return lib.shuoyeIf.qumoshi() ? Math.max(1, player.getStorage('shuoye_yuanchu').length) : lib.skill.shuoye_xinghuan.limit(player);
+        },
         filter(event, player) {
             return event.skill === 'shuoye_xinghuan' && !player.hasSkill('shuoye_shenhe_rest') && lib.skill.shuoye_xinghuan.limit(player) > 0;
         },
         async content(event, trigger, player) {
             const list = lib.inpile.filter(name => ['basic', 'trick'].includes(get.type(name)));
-            const x = Math.min(list.length, trigger.log_event?.cost_data ?? lib.skill.shuoye_xinghuan.limit(player));
+            const x = Math.min(list.length, trigger.log_event?.cost_data ?? lib.skill.shuoye_shenhe.nameCount(player));
             if (!x) {
                 player.setStorage('shuoye_shenhe', []);
                 player.markSkill('shuoye_shenhe', true);
@@ -11454,6 +11610,10 @@ shuoye_weituan: {
             player.markSkill('shuoye_shenhe', true);
             lib.skill.shuoye_yuanchu.remember(player);
             lib.shuoyeHeroFx(player, 'ishCore', x);
+            if (lib.shuoyeIf.qumoshi()) {
+                await player.changeHujia(1);
+                lib.shuoyeHeroFx(player, 'ishGuard');
+            }
         },
         ai: { combo: ['shuoye_yuanchu', 'shuoye_xinghuan'] },
         mark: true,
@@ -11582,14 +11742,36 @@ shuoye_weituan: {
 //#noname-kit-begin skill:shuoye_shanyao
     shuoye_shanyao: {
         derivation: 'shuoye_huangguan',
-        trigger: { player: 'phaseBegin' },
+        trigger: { player: 'phaseBegin', global: ['useCard', 'respond'] },
         forced: true,
         juexingji: true,
         // 专属星云演出在各端异步绘制，避开 $skill 的全屏遮挡与额外等待。
         filter(event, player) {
-            return player.maxHp >= 10;
+            if (!lib.shuoyeIf.qumoshi()) return event.name === 'phase' && player.maxHp >= 10;
+            if (event.name === 'phase' || lib.shuoyeIf.spent(player, 'shuoye_shanyao')) return false;
+            return player.getStorage('shuoye_yuanchu').includes(get.number(event.card));
         },
         async content(event, trigger, player) {
+            if (lib.shuoyeIf.qumoshi()) {
+                const yang = !!player.storage.shuoye_shanyao;
+                lib.shuoyeIf.spend(player, 'shuoye_shanyao');
+                player.changeZhuanhuanji('shuoye_shanyao');
+                // 引擎 changeZhuanhuanji 仅广播标记旋转，另同步当前阴阳值。
+                game.broadcast(function (seat, value) {
+                    seat.storage.shuoye_shanyao = value;
+                }, player, !!player.storage.shuoye_shanyao);
+                lib.skill.shuoye_yuanchu.remember(player);
+                lib.shuoyeHeroFx(player, 'nova');
+                if (!yang) {
+                    await player.draw();
+                    if (player.maxHp < 10) await player.gainMaxHp();
+                } else {
+                    const n = player.getStorage('shuoye_yuanchu').length;
+                    if (player.countCards('h') < n) await player.drawTo(n);
+                    if (player.isIn()) await player.chooseToUse('闪耀于原初宇宙的皇冠：你可以使用一张牌');
+                }
+                return;
+            }
             player.awakenSkill(event.name);
             lib.shuoyeHeroFx(player, 'nova');
             await player.changeSkills(['shuoye_huangguan'], ['shuoye_shanyao']);
@@ -11602,6 +11784,7 @@ shuoye_weituan: {
                 trigger: { global: ['useCard', 'respond'] },
                 forced: true,
                 filter(event, player) {
+                    if (lib.shuoyeIf.qumoshi()) return false;
                     const n = get.number(event.card);
                     return Number.isInteger(n) && player.getStorage('shuoye_yuanchu').includes(n);
                 },

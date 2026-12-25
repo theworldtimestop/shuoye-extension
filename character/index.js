@@ -85,6 +85,54 @@ game.import("character", function () {
 		translate: { ...translates, ...epicTranslates, ...wjTranslates, ...voices, ...characterSortTranslate, ...izTranslates, ...hyTranslates, ...syd.translates, ...lsj.translates },
 		pinyins: { ...pinyins },
 	};
+    // 原文从未覆盖的翻译表读取，房主/客机配置不一致时也能双向切换。
+    const yangInfo = {
+        shuoye_shanyao: "闪耀于原初宇宙的皇冠",
+        shuoye_yuanchu_info: "持恒技，每回合限一次，当其他角色使用一张未被〖原初〗记录点数的牌指定你为目标时，你记录之并令此牌对你无效。每回合限一次，当你造成伤害时，你可以移去一项〖原初〗记录，令此伤害+1。每轮开始时，你增加或移去一项〖原初〗记录。",
+        shuoye_xinghuan_info: "出牌阶段开始时，你可以将手牌中1张牌置于武将牌上，称为“环”，然后-1点体力上限。你使用“环区”内的牌无次数限制。",
+        shuoye_shenhe_info: "当你发动〖星环〗时，你需指定X（原初记录数）种基本牌或普通锦囊牌的牌名并获得一点护甲，然后直到你下次发动〖星环〗前，你“环区”的牌只能视为这些牌名之中的牌使用或打出。以此法使用指定目标数大于一的锦囊牌后，本回合内〖神核〗失效。",
+        shuoye_shanyao_info: "转换技，每回合限一次，一名角色使用或打出〖原初〗记录过点数的牌时，阴：你摸一张牌并增加1点体力上限（至多10）。阳：你将手牌摸至X张然后可以使用一张牌（X为你的〖原初〗记录数）。",
+        shuoyexingqi_info: "持恒技，每名角色的回合开始时，若你的判定区内牌数小于2，你将牌堆顶一张牌随机当做【乐不思蜀】或【兵粮寸断】置入你的判定区。",
+        shuoyemengjue_info: "一名角色的判定阶段开始时，你可以令一名角色获得你判定区内的一张牌。若如此做，本回合内你单次体力减少不超过1点。",
+        shuoyezhouke_info: "当你失去判定区内的牌时，星盘正转一刻，你增加1点体力上限。当星盘转至十二刻时，开始〖" + get.poptip("shuoye_huizhuan") + "〗。",
+        shuoye_huizhuan_info: "每名角色的回合开始时，星盘回转一刻，你减少1点体力上限恢复一点体力。回转期间星盘无法正转。当星盘回转至零刻时，结束回转，重新开始正转。",
+        shuoyetaixu_info: "正转/回转期间，你每回合首次造成/受到的伤害+/-1。你使用【杀】的次数上限+X（X为当前星盘刻数）。",
+        shuoyeyingyao_info: "锁定技，游戏开始时，你重新分配你的手牌数、体力上限和体力值。你的摸牌阶段摸牌数和出牌阶段使用【杀】的次数上限均+X（X为分配后三项数值的极差除以3，向下取整）。",
+        shuoyewuzhu_info: "每轮每名其他角色限一次，若其体力上限小于你，则其首次对你造成的伤害-1；若其体力值大于你，则你首次对其造成的伤害+1。",
+        shuoyeweiqie_info: "锁定技，每回合限一次，当你使用的牌未生效或被抵消后，你可以令一名其他角色的一个技能于本回合内失效。",
+        shuoyetuoshi_info: "持恒技，每轮限一次，出牌阶段或当你成为一张牌的目标后，你可以令一名角色受到一张无来源的【决斗】，防止你因此受到的伤害。其所有手牌于本回合内均视为【杀】。若其有因〖威怯〗失效的技能，则其无法响应此【决斗】，且此【决斗】造成的伤害+1。",
+        shuoye_canghai_info: "出牌阶段限一次，若你已受伤且手牌数不小于X，你可以弃置X张手牌，将体力回复至体力上限，然后获得X点护甲（X为你发动此技能时已损失的体力值）。<br><br>当你拥有护甲时，你的摸牌阶段摸牌数、出牌阶段使用【杀】的次数上限和手牌上限均+Y（Y为你已损失的体力值+1，至多为2）。",
+        shuoye_yongshi_info: "每回合限一次，当你使用牌指定其他角色为目标时，若你的体力值大于1，你可以失去1点体力，令此牌不可被响应。",
+        shuoye_qingtian_info: "每回合限一次，当你造成伤害后，你可以失去1点护甲，令受到此伤害的角色失去1点体力。",
+        shuoyexiaoxiang_info: "一名角色于其回合内首次使用牌时（若该角色为你，则改为前两次），若此牌为伤害类牌，你获得1点护甲（至多为5）；否则你摸一张牌。若该角色于其回合内未使用过牌，则其回合结束时，你获得1点护甲并摸一张牌。当你以前述方式因一名角色使用牌而发动此技能后，你可以根据你当前的护甲数执行对应效果：<br>① 不计入次数。<br>② 你增加或减少1点护甲，然后重置〖潇湘〗。<br>③令此牌额外结算一次。<br>④ 你可失去2点护甲，选择并执行上述①②③中的一项。",
+    };
+    lib.shuoyeIf.refreshYangHeroes = function (pack = lib) {
+        const yang = lib.shuoyeIf.qumoshi();
+        for (const key of Object.keys(yangInfo)) {
+            pack.translate[key] = yang ? yangInfo[key] : translates[key];
+        }
+        const crown = pack.skill.shuoye_shanyao;
+        if (!crown) return;
+        if (yang) {
+            delete crown.juexingji;
+            delete crown.derivation;
+            crown.zhuanhuanji = true;
+            pack.translate.shuoye_shanyao_ab = yangInfo.shuoye_shanyao;
+        } else {
+            delete crown.zhuanhuanji;
+            crown.juexingji = true;
+            crown.derivation = "shuoye_huangguan";
+            delete pack.translate.shuoye_shanyao_ab;
+        }
+    };
+    lib.shuoyeIf.refreshYangHeroes(shuoye);
+    // 只标亮下一次结算的一面，保留玩家提供的整段文案。
+    shuoye.dynamicTranslate.shuoye_shanyao = function (player) {
+        const text = lib.translate.shuoye_shanyao_info;
+        if (!lib.shuoyeIf.qumoshi()) return text;
+        const active = player.storage.shuoye_shanyao ? /阳：.*$/ : /阴：.*?(?=阳：)/;
+        return text.replace(active, '<span class="bluetext">$&</span>');
+    };
     // 【阳间模式】iF五条悟的【无量空处】在该模式下整技禁用（filter 见 skill.js）。
     // 联机是主机权威：这里只记下原描述、按本机配置给个初始值；
     // 真正生效的值由房主在 gameStart / roundStart 广播的 _status.shuoyeQumoshi 决定

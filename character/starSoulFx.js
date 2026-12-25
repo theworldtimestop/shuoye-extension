@@ -625,47 +625,93 @@ export function mountOrbit(seat,config={},demo=null){
  const cv=document.createElement('canvas'),c=cv.getContext('2d',{willReadFrequently:true});
  if(!c)return;
  cv.className='shuoye-orbit';cv.setAttribute('aria-hidden','true');
- cv.style.cssText='position:absolute;top:54%;left:50%;width:200%;height:auto;transform:translate(-50%,-50%);pointer-events:none;z-index:8;transition:none';
- const state={until:0,n:demo?.n??0,back:demo?.back??false};
+ cv.style.cssText='position:absolute;top:54%;left:50%;height:auto;transform:translate(-50%,-50%);pointer-events:none;z-index:8;transition:none';
+ const state={start:-1000,until:0,n:demo?.n??0,back:demo?.back??false};
  orbitStates.set(seat,state);
  const media=window.matchMedia?.('(prefers-reduced-motion: reduce)');
- let timer,seen=false,attempts=0,warmed=false;
- state.stop=()=>{clearTimeout(timer);cv.remove();orbitStates.delete(seat)};
- function draw(){
+ // 上下两格分别存后半环和前半环，光点仍画在各自的弧线和刻度上方。
+ const bands=document.createElement('canvas'),ink=bands.getContext('2d',{willReadFrequently:true});
+ let timer,frame,seen=false,attempts=0,warmed=false;
+ let due=0,refresh=0,slowUntil=0,avgCost=0,lastStart;
+ let size=0,px,aspect,lastN,lastBack,lastLow,previous,phase=0;
+ state.stop=()=>{clearTimeout(timer);cancelAnimationFrame(frame);cv.remove();orbitStates.delete(seat)};
+ function sleep(ms){
+  due=refresh=0;
+  timer=setTimeout(safeDraw,ms);
+ }
+ function nextTime(now,target,period){
+  // 用原定时间累加，避免 60 / 120 / 144 Hz 下取整误差逐帧累积。
+  return (target&&now>=target-.9&&now-target<period?target:now)+period;
+ }
+ function clipSeat(ctx){
+  ctx.beginPath();ctx.rect(-200,-200,400,400);ctx.rect(-100,-108*aspect,200,200*aspect);ctx.clip('evenodd');
+ }
+ function draw(now){
+  const started=performance.now();
   if(!seat.isConnected){
    if(seen||++attempts>24)return state.stop();
-   timer=setTimeout(safeDraw,250);return;
+   sleep(250);return;
   }
   seen=true;
   if(cv.parentNode!==seat)seat.appendChild(cv);
-  const now=performance.now(),w=seat.offsetWidth,h=seat.offsetHeight;
-  const motion=media?.matches;
-  const hidden=document.hidden||!w||config.animation===false||seat.classList.contains('dead')||(seat.classList.contains("unseen")&&seat.name2!=="shuoye_tianqixinghun")||!seat.getClientRects().length;
-  timer=setTimeout(safeDraw,hidden?500:motion?400:config.low_performance?120:66);
-  cv.style.visibility=hidden?'hidden':'visible';
-  if(hidden)return;
-  const rect=seat.getBoundingClientRect();
-  if(rect.bottom<0||rect.top>innerHeight||rect.right<0||rect.left>innerWidth)return;
-  if(!warmed){preheat();warmed=true}
-  const time=motion?0:now*.001,back=demo?state.back:!!seat.storage?.shuoyeZhoukeBack;
+  const reduced=media?.matches,low=!!config.low_performance;
+  const hidden=document.hidden||config.animation===false||seat.classList.contains('dead')||(seat.classList.contains('unseen')&&seat.name2!=="shuoye_tianqixinghun");
+  if(hidden){cv.style.visibility='hidden';sleep(500);return}
+  const time=reduced?0:now*.001,back=demo?state.back:!!seat.storage?.shuoyeZhoukeBack;
   const n=now-state.start<780?state.before:demo?state.n:(seat.countMark?.('shuoyezhouke')??state.n),dir=back?1:-1;
-  const col=back?'#dfacff':'#88eeff',r=Math.min(.737,Math.max(.574,(seat.parentElement.clientWidth-8)/(2*w)));
-  const size=Math.min(720,Math.round(w*(config.low_performance?2.1:3.4)));
-  if(cv.width!==size)cv.width=cv.height=size;
-  c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,size,size);
-  c.setTransform(size/400,0,0,size/400,size/2,size/2);
-  const tilt=-.32+.035*sin(time*.81);
-  const px=r*200;
+  const clock=now<state.until,covered=clock&&now>=state.start+155&&now<state.until-260;
+  const busy=!!live.get(seat)?.size,slow=now<slowUntil;
+  // 星盘叠加时常驻环只剩 5% 亮度，给前景演出让帧。慢设备不追补掉帧。
+  let hz=low?30:60;
+  if(slow||busy||!ink)hz/=2;
+  if(clock)hz=low?8:15;
+  if(covered)hz=low||slow?5:8;
+  // 缓慢摆动的环体只需 15 / 8 Hz。退档时直接绘制，避免集中拷贝纹理。
+  const cached=ink&&!slow&&!busy&&!clock&&!reduced;
+  const repaint=!cached||now+.9>=refresh||n!==lastN||back!==lastBack||low!==lastLow;
+  if(repaint){
+   const w=seat.offsetWidth,h=seat.offsetHeight,rect=seat.getBoundingClientRect();
+   if(!w||!h||!seat.getClientRects().length||rect.bottom<0||rect.top>innerHeight||rect.right<0||rect.left>innerWidth){
+    cv.style.visibility='hidden';sleep(500);return;
+   }
+   if(cv.style.visibility==='hidden')cv.style.visibility='visible';
+   if(!warmed){preheat();warmed=true}
+   aspect=h/w;
+   px=200*Math.min(.737,Math.max(.574,(seat.parentElement.clientWidth-8)/(2*w)));
+   const nextSize=Math.min(720,Math.round(w*(low?2.1:3.4)));
+   if(size!==nextSize){
+    // 仅裁去透明边缘，保留原来的像素密度与中心位置。
+    size=nextSize;
+    cv.width=size-2*Math.floor(size*.07);cv.height=size-2*Math.floor(size*.24);
+    cv.style.width=200*cv.width/size+'%';
+   }
+   lastN=n;lastBack=back;lastLow=low;
+   refresh=cached?nextTime(now,refresh,1000/(low?8:15)):0;
+  }
+  if(reduced)sleep(400);
+  else{
+   // 按屏幕时间排下一帧，淡出、换刻和复明的节点不随降频延后。
+   due=nextTime(now,due,1000/hz);
+   if(clock){
+    if(covered)due=Math.min(due,state.until-260);
+    if(now<state.start+780)due=Math.min(due,state.start+780);
+    due=Math.min(due,state.until);
+   }
+   lastStart=state.start;
+   frame=requestAnimationFrame(safeDraw);
+  }
+  // 换向时只改变后续位移，避免按整段游戏时间反算角度导致瞬移。
+  phase=reduced?0:(phase+dir*(time-(previous??0))*.67)%tau;
+  previous=time;
+  const col=back?'#dfacff':'#88eeff',tilt=-.32+.035*sin(time*.81);
+  const width=cv.width,height=cv.height,scale=size/400;
+  const alpha=(.83+.1*sin(time*1.91))*(1-.95*clamp((state.until-now)/260)*clamp((now-state.start)/155));
+  const ct=cos(tilt),st=sin(tilt);
   function point(a,k=1){
    const x=px*k*cos(a),y=px*.425*k*sin(a);
-   return [x*cos(tilt)-y*sin(tilt),x*sin(tilt)+y*cos(tilt)];
+   return [x*ct-y*st,x*st+y*ct];
   }
-  c.globalAlpha=(.83+.1*sin(time*1.91))*(1-.95*clamp((state.until-now)/260)*clamp((now-state.start)/155)||1);
-  for(const front of [false,true]){
-   c.save();
-   if(!front){
-    c.beginPath();c.rect(-200,-200,400,400);c.rect(-100,-108*h/w,200,200*h/w);c.clip('evenodd');
-   }
+  function paintBand(c,front){
    const start=front?0:Math.PI;
    for(const [k,line,width] of [[1,'#070d29aa',4.3],[1,col,1.8],[.958,gold,1.25],[1.046,col+'90',.8]]){
     c.beginPath();c.ellipse(0,0,px*k,px*.425*k,tilt,start,start+Math.PI);c.strokeStyle=line;c.lineWidth=width;c.stroke();
@@ -681,8 +727,28 @@ export function mountOrbit(seat,config={},demo=null){
     if(lit)diskLight(c,0,0,2,pearl);
     c.restore();
    }
+  }
+  c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,width,height);
+  if(cached&&repaint){
+   if(bands.width!==width||bands.height!==2*height){bands.width=width;bands.height=2*height}
+   ink.setTransform(1,0,0,1,0,0);ink.clearRect(0,0,width,2*height);
+   ink.globalAlpha=alpha;
+  }
+  for(const front of [false,true]){
+   const top=front?height:0;
+   if(cached){
+    if(repaint){
+     ink.save();ink.setTransform(scale,0,0,scale,width/2,top+height/2);
+     if(!front)clipSeat(ink);
+     paintBand(ink,front);ink.restore();
+    }
+    c.drawImage(bands,0,top,width,height,0,0,width,height);
+   }
+   c.save();c.setTransform(scale,0,0,scale,width/2,height/2);c.globalAlpha=alpha;
+   if(!front)clipSeat(c);
+   if(!cached)paintBand(c,front);
    for(let i=0;i<3;i++){
-    const a=dir*time*.67+i*tau/3;
+    const a=phase+i*tau/3;
     if((sin(a)>=0)!==front)continue;
     const [x,y]=point(a,1.03),rad=12+4*cos(3*time+i);
     c.drawImage(haze(col),x-rad,y-rad,2*rad,2*rad);
@@ -690,11 +756,16 @@ export function mountOrbit(seat,config={},demo=null){
    }
    c.restore();
   }
+  // 绘制持续占时过高再退档，单次预热不触发。
+  avgCost=.875*avgCost+.125*Math.min(6,performance.now()-started);
+  if(avgCost>1)slowUntil=now+3000;
  }
- function safeDraw(){
-  try{draw()}catch(err){state.stop();console.warn('[朔夜] 常驻星环绘制失败',err)}
+ function safeDraw(now=performance.now()){
+  if(now+.9<due&&state.start===lastStart){frame=requestAnimationFrame(safeDraw);return}
+  if(due&&now-due>28)slowUntil=Math.max(slowUntil,now+1000);
+  try{draw(now)}catch(err){state.stop();console.warn('[朔夜] 常驻星环绘制失败',err)}
  }
- state.start=-1000;safeDraw();
+ safeDraw();
 }
 function diskLight(c,x,y,r,color){c.beginPath();c.arc(x,y,r,0,tau);c.fillStyle=color;c.fill()}
 export function unmountOrbit(seat){
