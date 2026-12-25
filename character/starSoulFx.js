@@ -12,7 +12,7 @@ export function starDuration(key,n){return (key==='dial'&&n===12)||(key==='rewin
 function haze(color){
  if(sprites.has(color))return sprites.get(color);
  const a=document.createElement('canvas');a.width=a.height=160;
- const c=a.getContext('2d'),g=c.createRadialGradient(80,80,0,80,80,80);
+ const c=a.getContext('2d',{willReadFrequently:true}),g=c.createRadialGradient(80,80,0,80,80,80);
  for(const [x,o] of [[0,'ff'],[.09,'cd'],[.23,'80'],[.52,'32'],[1,'00']])g.addColorStop(x,color+o);
  c.fillStyle=g;c.fillRect(0,0,160,160);sprites.set(color,a);return a;
 }
@@ -30,7 +30,7 @@ function scheduleTexture(){
   try{
    do{
     if(job.rows.next().done){sprites.set(job.key,job.canvas);baking.shift();break}
-   }while(performance.now()-start<2.5&&(!deadline||deadline.timeRemaining()>1));
+   }while(performance.now()-start<1.5&&(!deadline||deadline.timeRemaining()>1));
   }catch(err){baking.shift();console.warn('[朔夜] 星云预热失败',err)}
   scheduleTexture();
  };
@@ -40,9 +40,9 @@ function scheduleTexture(){
 function tile(key,size,paint){
  if(sprites.has(key))return sprites.get(key);
  const canvas=document.createElement('canvas');canvas.width=canvas.height=size;
- const ctx=canvas.getContext('2d'),violet=key.endsWith('true');
+ const ctx=canvas.getContext('2d',{willReadFrequently:true}),violet=key.endsWith('true');
  const fallback=document.createElement('canvas');fallback.width=fallback.height=64;
- const q=fallback.getContext('2d');
+ const q=fallback.getContext('2d',{willReadFrequently:true});
  const g=colors(q.createRadialGradient(21,17,0,32,32,32),violet?['#f3dafa','#9345ff','#161035']:['#ddfaff','#4684de','#0b1243']);
  diskLight(q,32,32,31,g);
  const early=key.startsWith('mist')?haze(violet?'#8138d6':'#3268bf'):fallback;
@@ -208,14 +208,19 @@ export function drawStar(c,key,n,t,angle=-.7,light=false){
   for(let i=0;i<=N;i++)pts.push(fn(i/N));
   const a=pts[0],b=pts[N],g=colors(c.createLinearGradient(...a,...b),[col+'00',col+'5a',col+'ed','#fffbe1',col+'00']);
   c.save();c.globalAlpha*=clamp(opacity);
+  // 同一束光丝共享切线。先算出每个点的法线，再沿法线展开各根丝。
+  for(let i=0;i<=N;i++){
+   const pt=pts[i],prev=pts[Math.max(0,i-1)],next=pts[Math.min(N,i+1)];
+   const dx=next[0]-prev[0],dy=next[1]-prev[1],len=Math.sqrt(dx*dx+dy*dy)||1;
+   const k=w*sin(i/N*Math.PI)/len;
+   pt[2]=dy*k;pt[3]=dx*k;
+  }
   const count=light?3:8;
   for(let j=0;j<count;j++){
    c.beginPath();
    for(let i=0;i<=N;i++){
-    const f=i/N,[x,y]=pts[i],prev=pts[Math.max(0,i-1)],next=pts[Math.min(N,i+1)];
-    const r=Math.atan2(next[1]-prev[1],next[0]-prev[0]);
-    const d=w*sin(f*Math.PI)*(j/count-.5)*(.85+.28*sin(f*9+j*.17+time*4));
-    c.lineTo(x+d*sin(r),y-d*cos(r));
+    const pt=pts[i],d=(j/count-.5)*(.85+.28*sin(i/N*9+j*.17+time*4));
+    c.lineTo(pt[0]+d*pt[2],pt[1]-d*pt[3]);
    }
    stroke(g,j===0?1.65:.65);
   }
@@ -277,9 +282,8 @@ export function drawStar(c,key,n,t,angle=-.7,light=false){
    // Gold, ice and lilac traces curve behind the world before crossing its face.
    for(const [scale,col,w] of [[.923,'#d0eaff84',1],[.99,'#07112bda',11],[.968,metal,4.1],[1,fire,3.1],[1.06,'#b6cfffcb',1.6]]){
     c.beginPath();
-    for(let i=0;i<=64;i++){
-     const [x,y]=point(start+Math.PI*i/64,scale);c.lineTo(x,y);
-    }
+    // 前后两段分别是半椭圆，原来的逐点三角函数与这里的半轴完全等价。
+    c.ellipse(0,0,span*scale,span*scale*(front?incline:incline-.219),tilt,start,start+Math.PI);
     stroke(col,w);
    }
    for(let i=0;i<(light?44:116);i++){
@@ -549,35 +553,64 @@ export function drawStar(c,key,n,t,angle=-.7,light=false){
  c.restore();
 }
 
-// Keep clock advancement independent of card transfers and damage events.
-let audioCtx,idleTimer;
-const sounds=new Map();
+// 局内播放现有钟声。每种音色只合成一次短采样，避免在星回命中帧同步打开音频设备。
+const sounds=new Map(),chimeBatches=new Map();
 let lastChime=-Infinity;
-function triggerSample(ac,b){
- const node=ac.createBufferSource();node.buffer=b;node.connect(ac.destination);node.start();
+function chimeSample(back,final,step=Infinity){
+ const key=Number(back)*2+Number(final);
+ if(sounds.has(key))return sounds.get(key);
+ if(!chimeBatches.has(key))chimeBatches.set(key,chimeWriter(back,final,key));
+ const blob=chimeBatches.get(key)(step);
+ if(blob){chimeBatches.delete(key);sounds.set(key,blob)}
+ return blob;
 }
-function starChime(level,back,final){
- if(!level||!window.AudioContext||performance.now()-lastChime<90)return;
- lastChime=performance.now();
- try{
-  const ac=audioCtx??=new AudioContext();
-  clearTimeout(idleTimer);
-  idleTimer=setTimeout(()=>{audioCtx=null;ac.close().catch(()=>{})},3500);
-  if(ac.state==='suspended')ac.resume().catch(()=>{});
-  const soundKey=[ac.sampleRate,level,back,final].join("/");
-  if(sounds.has(soundKey))return triggerSample(ac,sounds.get(soundKey));
-  if(sounds.size>=4)sounds.clear();
-  const fs=ac.sampleRate,b=ac.createBuffer(1,Math.ceil(fs*(final?1.05:.64)),fs),v=b.getChannelData(0);
-  let wind=0;
-  for(let i=0;i<v.length;i++){
+function chimeWriter(back,final,key){
+ const fs=48000,count=Math.ceil(fs*(final?1.05:.64));
+ const pcm=new DataView(new ArrayBuffer(44+count*2));
+ const tag=(at,str)=>{for(let i=0;i<str.length;i++)pcm.setUint8(at+i,str.charCodeAt(i))};
+ const word=(at,v)=>pcm.setUint16(at,v,true),size=(at,v)=>pcm.setUint32(at,v,true);
+ tag(0,'RIFF');size(4,36+count*2);tag(8,'WAVEfmt ');size(16,16);
+ word(20,1);word(22,1);size(24,fs);size(28,2*fs);word(32,2);word(34,16);
+ tag(36,'data');size(40,count*2);
+ let wind=0,noise=7219+key,i=0;
+ return step=>{
+  const to=Math.min(count,i+step);
+  for(;i<to;i++){
    const t=i/fs,f=t*(back?.78:1.12)*(final?.67:1),phase=f*(1+.041*exp(-t*15));
-   wind=.925*wind+.075*(Math.random()*2-1);
+   noise=(Math.imul(noise,1664525)+1013904223)>>>0;
+   wind=.925*wind+.075*(noise/2147483648-1);
    const glass=.2*sin(6117*phase)+.074*sin(9183*phase)+.046*sin(13842*phase);
-   v[i]=level*(glass+wind*.37+(final?.45*sin(280*t+11*(1-exp(-t*31)))+.26*wind:0))*Math.min(1,t*65)*exp(-t*(final?4.8:8.4));
+   const sample=(glass+wind*.37+(final?.45*sin(280*t+11*(1-exp(-t*31)))+.26*wind:0))*Math.min(1,t*65)*exp(-t*(final?4.8:8.4));
+   pcm.setInt16(44+i*2,Math.round(32767*Math.max(-1,Math.min(1,sample))),true);
   }
-  sounds.set(soundKey,b);
-  triggerSample(ac,b);
- }catch{/* Muted or unavailable audio must not interrupt the clock. */}
+  if(i===count)return new Blob([pcm.buffer],{type:'audio/wav'});
+ };
+}
+function prepareChime(back,final){
+ if(typeof Audio!=='function')return;
+ let uri,timer,audio;
+ function release(){
+  if(!uri)return;
+  clearTimeout(timer);audio.onended=audio.onerror=null;
+  URL.revokeObjectURL(uri);uri=null;
+ }
+ try{
+  audio=new Audio();
+  uri=URL.createObjectURL(chimeSample(back,final));
+  audio.preload='auto';
+  audio.onended=audio.onerror=release;
+  timer=setTimeout(release,5000);
+  audio.src=uri;
+  return {release,play(level){
+   if(!uri)return;
+   try{audio.volume=clamp(level);audio.play()?.catch(release)}catch{release()}
+  }};
+ }catch{release()}
+}
+function starChime(level,back,final,prepared){
+ if(!level||performance.now()-lastChime<90){prepared?.release();return}
+ lastChime=performance.now();
+ (prepared||prepareChime(back,final))?.play(level);
 }
 
 // The rear orbit is clipped against the seat. The near arc crosses the portrait.
@@ -589,12 +622,13 @@ export function mountOrbit(seat,config={},demo=null){
   if(demo){current.n=demo.n;current.back=demo.back}
   return;
  }
- const cv=document.createElement('canvas'),c=cv.getContext('2d');
+ const cv=document.createElement('canvas'),c=cv.getContext('2d',{willReadFrequently:true});
  if(!c)return;
  cv.className='shuoye-orbit';cv.setAttribute('aria-hidden','true');
  cv.style.cssText='position:absolute;top:54%;left:50%;width:200%;height:auto;transform:translate(-50%,-50%);pointer-events:none;z-index:8;transition:none';
  const state={until:0,n:demo?.n??0,back:demo?.back??false};
  orbitStates.set(seat,state);
+ const media=window.matchMedia?.('(prefers-reduced-motion: reduce)');
  let timer,seen=false,attempts=0,warmed=false;
  state.stop=()=>{clearTimeout(timer);cv.remove();orbitStates.delete(seat)};
  function draw(){
@@ -605,13 +639,13 @@ export function mountOrbit(seat,config={},demo=null){
   seen=true;
   if(cv.parentNode!==seat)seat.appendChild(cv);
   const now=performance.now(),w=seat.offsetWidth,h=seat.offsetHeight;
-  const motion=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const motion=media?.matches;
   const hidden=document.hidden||!w||config.animation===false||seat.classList.contains('dead')||(seat.classList.contains("unseen")&&seat.name2!=="shuoye_tianqixinghun")||!seat.getClientRects().length;
   timer=setTimeout(safeDraw,hidden?500:motion?400:config.low_performance?120:66);
   cv.style.visibility=hidden?'hidden':'visible';
   if(hidden)return;
   const rect=seat.getBoundingClientRect();
-  if(rect.bottom<0||rect.top>innerHeight)return;
+  if(rect.bottom<0||rect.top>innerHeight||rect.right<0||rect.left>innerWidth)return;
   if(!warmed){preheat();warmed=true}
   const time=motion?0:now*.001,back=demo?state.back:!!seat.storage?.shuoyeZhoukeBack;
   const n=now-state.start<780?state.before:demo?state.n:(seat.countMark?.('shuoyezhouke')??state.n),dir=back?1:-1;
@@ -731,7 +765,7 @@ function flightTick(now){
   c.setTransform(k,0,0,k,-box.left*k,-box.top*k);c.clearRect(box.left,box.top,box.width,box.height);
   for(const [seat,f] of flights){
    const t=clamp((now-f.start)/starTimes.starFlight);
-   if(t>=1||!seat.isConnected||!f.source.isConnected){flights.delete(seat);continue}
+   if(t>=1||!seat.isConnected||!f.source.isConnected||f.config?.animation===false){flights.delete(seat);continue}
    const a=rect(f.source),b=rect(seat);
    drawFlight(c,a.left+a.width/2,a.top+a.height/2,b.left+b.width/2,b.top+b.height/2,Math.min(180,a.width,b.width),t);
    if(t>=flightContact)f.arrived=true;
@@ -740,7 +774,7 @@ function flightTick(now){
   flightFrame=requestAnimationFrame(flightTick);
  }catch(err){closeFlights();console.warn('[朔夜] 星轨绘制失败',err)}
 }
-function launch(source,seat,light){
+function launch(source,seat,light,config){
  if(!source?.isConnected||source===seat||!seat?.isConnected)return;
  if(!sheet){
   const cv=document.createElement('canvas'),c=cv.getContext('2d');
@@ -749,13 +783,15 @@ function launch(source,seat,light){
   cv.setAttribute('aria-hidden','true');cv.className='shuoye-flight';document.body.appendChild(cv);
   sheet={cv,c};flightFrame=requestAnimationFrame(flightTick);
  }
- flights.set(seat,{source,light,start:performance.now()});
+ flights.set(seat,{source,light,config,start:performance.now()});
  clearTimeout(flightTimeout);flightTimeout=setTimeout(closeFlights,1360);
 }
 
 const activeImpacts=new Set();
-export function playStar({seat,side,angle,source},key,n,light,config={}){
- if(key==='starFlight')return launch(source,seat,light);
+export function playStar({seat,side,angle,source},key,n,light,config={},art){
+ if(!seat?.isConnected||document.hidden||config.animation===false)return;
+ light ||= !!art?.crowded?.();
+ if(key==='starFlight')return launch(source,seat,light,config);
  const orbit=orbitStates.get(seat);
  if(orbit&&(key==='dial'||key==='rewind')){
   orbit.before=key==='rewind'?n+1:n-1;
@@ -765,11 +801,15 @@ export function playStar({seat,side,angle,source},key,n,light,config={}){
  const lane=key==='dial'||key==='rewind'?'clock':key.startsWith('dream')?'dream':key.startsWith('void')?'void':'stars';
  const layers=live.get(seat)||new Map();
  layers.get(lane)?.();
- const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+ // 星盘和星体贴图使用一致的绘制路径，避免密集光弧在跨画布合成时丢失。
+ const canvas=document.createElement('canvas');
+ const ctx=canvas.getContext('2d',{willReadFrequently:true});
  if(!ctx)return;
  if(key==='voidSpear'&&activeImpacts.size>=2)light=true;
  const width=side*(lane==='clock'?(n===0||n===12?3.66:2.85):2.23);
- const px=Math.min(light?360:860,Math.ceil(width*(light?1.15:Math.max(1.6,devicePixelRatio||1))));
+ const compactSize=Math.min(328,Math.ceil(width));
+ const fullSize=lane==='clock'?Math.min(512,Math.ceil(width*1.4)):Math.min(720,Math.ceil(width*Math.max(1.55,devicePixelRatio||1)));
+ let px=light?compactSize:fullSize;
  canvas.width=canvas.height=px;canvas.setAttribute('aria-hidden','true');
  canvas.style.cssText='position:absolute;left:50%;top:50%;pointer-events:none;transition:none;transform:translate(-50%,-50%);width:'+width+'px;height:'+width+'px;z-index:'+(lane==='clock'?103:102);
  seat.appendChild(canvas);live.set(seat,layers);layers.set(lane,stop);
@@ -779,25 +819,53 @@ export function playStar({seat,side,angle,source},key,n,light,config={}){
  const pending=flight&&flight.source===source?flight:null;
  const start=pending?Math.max(nowMs,pending.start+contactMs):nowMs;
  const timer=setTimeout(stop,start-nowMs+duration+300);
- let id,last=-Infinity,heard=0;
+ let id,cancel,last=-Infinity,heard=0,drawCost=0,slowFrames=0;
+ const cues=[];
+ // 在转盘开始时预解码，音效仍由原有的刻度阈值触发。
+ const prepare=[];
+ if(lane==='clock'&&config.background_audio!==false){
+  // 将两次音效准备分散在不同的节拍前，避免与第一帧同时生成。
+  for(let k=1;k<=(duration>2000?2:1);k++){
+   const run=()=>{
+    if(!canvas.isConnected||document.hidden||config.background_audio===false||heard>=k)return;
+    if(!chimeSample(key==='rewind',k===2,3072)){
+     prepare[k-1]=setTimeout(run,0);
+     return;
+    }
+    cues[k]=prepareChime(key==='rewind',k===2);
+   };
+   prepare[k-1]=setTimeout(run,k===1?180:965);
+  }
+ }
  function stop(){
+  for(const timer of prepare)clearTimeout(timer);
+  for(const sound of cues)sound?.release();
   activeImpacts.delete(stop);
-  clearTimeout(timer);cancelAnimationFrame(id);canvas.remove();
+  clearTimeout(timer);if(cancel)cancel();else cancelAnimationFrame(id);canvas.remove();
   if(layers.get(lane)===stop)layers.delete(lane);
  }
- function frame(now){
+ function advance(){if(!cancel)id=requestAnimationFrame(frame)}
+ function frame(now,busy,compact){
+  // 只在实际绘制较慢且帧间隔已经拉长时收起外围细节，刻度、方向和音效时机不变。
+  if(!light&&(compact||(now-last>30&&last>0&&(drawCost>11||slowFrames>=2)))){
+   light=true;px=compactSize;
+   if(canvas.width!==px)canvas.width=canvas.height=px;
+  }
   const t=Math.max(0,(now-start)/duration);
-  if(t>=1||!seat.isConnected||!canvas.isConnected||document.hidden)return stop();
+  if(t>=1||!seat.isConnected||!canvas.isConnected||document.hidden||config.animation===false)return stop();
   if(now<start||(pending&&!pending.arrived&&flights.get(seat)===pending)){
-   id=requestAnimationFrame(frame);return;
+   advance();return;
   }
   const reduced=light||(key==='voidSpear'&&activeImpacts.size>2);
-  if(now-last>=(reduced?32:15)){
+  if((cancel&&(compact||!reduced))||now-last>=(reduced?30:15)){
+   slowFrames=last>0&&now-last>30?slowFrames+1:0;
    last=now;
    try{
     ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,px,px);
     ctx.setTransform(px/600,0,0,px/600,px/2,px/2);
+    const started=performance.now();
     drawStar(ctx,key,n,t,angle,reduced);
+    drawCost=performance.now()-started;
     if(key==='voidSpear'&&!heard&&t*duration>=45&&config.background_audio!==false){
      heard=1;starChime(.46*clamp((config.volumn_audio??8)/8),false,true);
     }
@@ -805,12 +873,14 @@ export function playStar({seat,side,angle,source},key,n,light,config={}){
      const end=duration>2000,beat=pulseIndex(t*duration/1000,end);
      if(beat>heard){
       heard=beat;
-      starChime(.62*clamp((config.volumn_audio??8)/8),key==='rewind',end&&beat===2);
+      starChime(.62*clamp((config.volumn_audio??8)/8),key==='rewind',end&&beat===2,cues[beat]);
+      cues[beat]=null;
      }
     }
    }catch(err){stop();console.warn('[朔夜] 星盘绘制失败',err);return}
   }
-  id=requestAnimationFrame(frame);
+  advance();
  }
- id=requestAnimationFrame(frame);
+ if(art?.schedule)cancel=art.schedule(frame,stop,light);
+ else advance();
 }

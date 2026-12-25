@@ -451,437 +451,395 @@ function timeStopEnd() {
 }
 
 // ---------------------------------------------------------------- 飞刀投掷特效
-// 用【飞刀】指定目标时：从咲夜武将牌飞出一把小飞刀，落在目标武将牌旁边停住（悬停）；
-// 伤害结算（命中）时再扎一下并消失。全程 pointer-events:none，不影响点击、不影响结算。
-const KNIFE_SVG =
-	'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
-	'<rect x="1" y="9.6" width="7.4" height="4.8" rx="1.6" fill="#3a4653" stroke="#151c25" stroke-width="1.3"></rect>' +
-	'<path d="M8.4 9.6H18.6L22.4 12l-3.8 2.4H8.4z" fill="#f8fbff" stroke="#151c25" stroke-width="1.3" stroke-linejoin="round"></path>' +
-	'<path d="M10.2 10.9H17.6" stroke="#9fb4c9" stroke-width="0.9" stroke-linecap="round"></path>' +
-	"</svg>";
+// 飞刀沿切线飞到牌边。命中时刺入、停留再淡出，未命中只淡出。
+// 刀身以原点为中心、尖端指向 +x。用分面画出金属反光，避免同时出刀时各 SVG 争用渐变 id。
+const KNIFE_SVG = `<svg viewBox="-64 -64 128 128" aria-hidden="true" focusable="false">
+ <g class="shj-knife-dial" transform="translate(-13 0)">
+  <circle r="29" fill="#0b275b4f" stroke="#89dcff" stroke-width="1.8"/>
+  <circle r="25" fill="none" stroke="#ffffed" stroke-width="3.5" stroke-dasharray="1.85 11.24"/>
+  <path d="M0 -33 V-19 M0 19 V33 M-33 0 H-21 M21 0 H33 M-13 -12 L0 0 9 -16" fill="none" stroke="#ffdf8e" stroke-width="2.2"/>
+ </g>
+ <g stroke-linejoin="round" stroke-linecap="round" stroke="#111d3b">
+  <path d="M-17 -8 L7 -11 42 -8 62 0 40 8 1 11 -18 7Z" fill="#d8effc" stroke-width="4.8"/>
+  <path d="M-13 0 L9 -9 42 -7 59 0Z" fill="#7c98c1" stroke="none"/>
+  <path d="M-13 0 H58 L35 5 0 9Z" fill="#ffffff" stroke="none"/>
+  <path d="M-12 1 L17 -3 43 0 7 4Z" fill="#274473" stroke="none"/>
+  <path d="M-3 1 L15 0 4 2Z" fill="#9dffff" stroke="none"/>
+  <path d="M-55 -4 L-46 -7 -13 -5 -13 5 -46 7 -55 4Z" fill="#264076" stroke-width="4"/>
+  <path d="M-47 -5 L-41 5 -35 -5 -29 5 -23 -5" stroke="#76d5ee" stroke-width="3" fill="none"/>
+  <circle cx="-54" cy="0" r="7" fill="#efd079" stroke-width="3.8"/>
+  <circle cx="-54" cy="0" r="3.2" fill="#2d5088" stroke-width="1"/>
+  <path d="M-25 0 L-19 -7 -22 -19 -10 -13 -8 -7 -1 0 -8 7 -10 13 -22 19 -19 7Z" fill="#efbc58" stroke-width="3.7"/>
+  <path d="M-19 -16 L-11 -11 -14 -3Z M-19 16 L-17 5 -11 11Z" fill="#fff6c3" stroke="none"/>
+  <path d="M-14 -8 L-7 0 -14 8 -21 0Z" fill="#54dcff" stroke-width="2.6"/>
+  <path d="M27 -21 L29 -10 40 -8 29 -6 27 5 25 -6 14 -8 25 -10Z" stroke="none" fill="#fff"/>
+ </g>
+</svg>`;
 const KNIFE_CLASS = "shj-izayoi-flying-knife";
 const KNIFE_TRAIL_CLASS = "shj-izayoi-knife-trail";
 const HITFX_CLASS = "shj-izayoi-hit-fx";
-const KNIFE_SIZE = 34;
-// 悬停兵底：时停可能拖很久，伤害迟迟不来时自己收掉，不留残留节点（最长 20 秒）
-const KNIFE_HOLD_MS = 20000;
-const flyingKnives = [];
-// 刚命中过的（目标 + token），1.5s 内不重复：时停回放里 damageEnd 也会调一次命中，
-// 不要因此多扎一刀（第二次因为已经命中而改走「就地补一下」，会多出一个小动画）
-const recentKnifeHits = [];
-let knifeStyleReady = false;
-function wasRecentlyHit(targetPid, key) {
-	const now = Date.now();
-	for (let i = recentKnifeHits.length - 1; i >= 0; i--) {
-		const item = recentKnifeHits[i];
-		if (now - item.time > 1500) {
-			recentKnifeHits.splice(i, 1);
+const KNIFE_WAIT = 7500, KNIFE_FROZEN_WAIT = 20000;
+const KNIFE_THRUST = 110, KNIFE_PIN = 480, KNIFE_DISSOLVE = 240;
+const KNIFE_HIT_MS = KNIFE_THRUST + KNIFE_PIN + KNIFE_DISSOLVE;
+const KNIFE_MISS_MS = 210;
+const flyingKnives = new Set(), knifeResults = new Map();
+let knifeFrame = 0, knifeIdle = 0, lastKnifeFrame = -Infinity;
+
+function ensureKnifeStyle() {
+	if (document.getElementById(STYLE_ID + "-knife")) return;
+	const style = document.createElement("style");
+	style.id = STYLE_ID + "-knife";
+	style.textContent = `
+/* 刀体、彗尾和命中闪光都相对视口定位。所有运动由同一条时间线控制。 */
+.shj-izayoi-flying-knife,.shj-izayoi-knife-trail,.shj-izayoi-hit-fx{
+ position:fixed;left:0;top:0;margin:0;pointer-events:none;transition:none;box-sizing:border-box}
+.shj-izayoi-flying-knife{z-index:2147483200;transform-origin:50% 50%;
+ filter:drop-shadow(0 1px 1px #051535db) drop-shadow(0 0 3px #8bdbffb0)}
+.shj-izayoi-flying-knife .shj-knife-inner,.shj-izayoi-flying-knife svg{
+ display:block;width:100%;height:100%;position:static;transform:none;transition:none;overflow:visible}
+.shj-izayoi-flying-knife .shj-knife-dial{opacity:0}
+.shj-izayoi-flying-knife .shj-knife-wait .shj-knife-dial{opacity:.95}
+.shj-izayoi-flying-knife.shj-knife-simple{filter:none}
+.shj-izayoi-knife-trail{z-index:2147483190;transform-origin:0 50%;width:100px;
+ clip-path:polygon(0 50%,85% 15%,100% 50%,85% 85%);
+ background:linear-gradient(90deg,#b4cfff00 0%,#659fff6e 28%,#52ceff 64%,#fff 91%,#beefff 100%)}
+/* 表盘和碎光在刀刃下方，落点不会被白光吞掉。 */
+.shj-izayoi-hit-fx{z-index:2147483198;transform-origin:50% 50%}
+/* 同一张矢量表盘由浏览器复用，命中时只移动一个图层。 */
+.shj-izayoi-hit-fx{background:center/contain no-repeat url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-72%20-72%20144%20144%22%3E%3Cdefs%3E%3CradialGradient%20id%3D%22halo%22%3E%3Cstop%20stop-color%3D%22%23fffde6%22%2F%3E%3Cstop%20offset%3D%22.24%22%20stop-color%3D%22%23beffff%22%20stop-opacity%3D%22.92%22%2F%3E%3Cstop%20offset%3D%22.46%22%20stop-color%3D%22%2391eaff%22%20stop-opacity%3D%22.44%22%2F%3E%3Cstop%20offset%3D%22.81%22%20stop-color%3D%22%234eb5ff%22%20stop-opacity%3D%22.14%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%2362caff%22%20stop-opacity%3D%220%22%2F%3E%3C%2FradialGradient%3E%3ClinearGradient%20id%3D%22edge%22%3E%3Cstop%20stop-color%3D%22%23c7f7ff%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%22.3%22%20stop-color%3D%22%23d4faff%22%2F%3E%3Cstop%20offset%3D%22.52%22%20stop-color%3D%22%23fffde8%22%2F%3E%3Cstop%20offset%3D%22.72%22%20stop-color%3D%22%23b5ecff%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%2354c5ff%22%20stop-opacity%3D%220%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Ccircle%20r%3D%2270%22%20fill%3D%22url(%23halo)%22%2F%3E%3Cg%20fill%3D%22none%22%3E%3Ccircle%20r%3D%2250%22%20stroke%3D%22%234bbaff%22%20stroke-opacity%3D%22.23%22%20stroke-width%3D%225%22%2F%3E%3Ccircle%20r%3D%2250%22%20stroke%3D%22%23affbff%22%20stroke-width%3D%221.35%22%2F%3E%3Ccircle%20r%3D%2244%22%20pathLength%3D%22360%22%20stroke%3D%22%23ffe2a4%22%20stroke-width%3D%228%22%20stroke-dasharray%3D%222.8%2027.2%22%2F%3E%3Ccircle%20r%3D%2234%22%20stroke%3D%22%23b9f4ff%22%20stroke-width%3D%221%22%20stroke-opacity%3D%22.76%22%2F%3E%3Ccircle%20r%3D%2229%22%20stroke%3D%22%238eddff%22%20stroke-width%3D%226%22%20stroke-opacity%3D%22.24%22%2F%3E%3C%2Fg%3E%3Cpath%20d%3D%22M0%20-51%203%20-10%2034%20-38%208%20-6%2049%200%208%204%2032%2030%204%2010%200%2051%20-3%2010%20-37%2038%20-9%204%20-51%200%20-8%20-4%20-30%20-27%20-3%20-10Z%22%20fill%3D%22%23fffbe2%22%2F%3E%3Cpath%20d%3D%22M-84%200%200%20-2%2084%200%200%202Z%22%20transform%3D%22rotate(34)%22%20fill%3D%22url(%23edge)%22%2F%3E%3Cpath%20d%3D%22M-70%200%200%20-2%2070%200%200%202Z%22%20transform%3D%22rotate(-42)%22%20fill%3D%22url(%23edge)%22%2F%3E%3C%2Fsvg%3E%0A")}
+`;
+	(document.head || document.body).appendChild(style);
+}
+
+function knifeSeatOf(pid) {
+	const local = typeof pid === "string" && pid.startsWith("@izayoi-seat:");
+	for (const group of [game.players, game.dead]) {
+		const seat = group?.find(p => p && (local ? "@izayoi-seat:" + p.dataset?.position === pid : p.playerid == pid));
+		if (seat) return seat;
+	}
+	return lib.playerOL?.[pid];
+}
+
+function knifeRectOf(pid, seat = knifeSeatOf(pid)) {
+	return rectOf(seat?.node?.avatar) || rectOf(seat);
+}
+
+function knifePart(t) {
+	return Math.min(1, Math.max(0, t));
+}
+
+// 轨迹统一用视口像素，最后一次性换算到 body 坐标。
+function knifePath(from, end, slot) {
+	const tx = end.left + end.width / 2, ty = end.top + end.height / 2;
+	let sx = from ? from.left + from.width / 2 : tx;
+	let sy = from ? from.top + from.height / 2 : ty;
+	if (Math.hypot(tx - sx, ty - sy) < 1) {
+		sx = tx - end.width;
+		sy = ty - end.height * .42;
+	}
+	const distance = Math.hypot(tx - sx, ty - sy);
+	const side = Math.min(end.width, end.height);
+	const heading = Math.atan2(ty - sy, tx - sx);
+	// 近身时收拢扇面。越远，越有余地错开各把刀的入射角。
+	const room = knifePart((distance / Math.hypot(end.width, end.height) - .68) / .95);
+	const size = Math.min(68, Math.max(30, side * .47), distance * (.34 + .21 * room));
+	const spread = slot * (.139 + .096 * room);
+	const angle = heading + spread;
+	const ux = Math.cos(angle), uy = Math.sin(angle);
+	// 刃尖在 SVG 的 +62 处。用矩形牌边与射线的交点算悬停位。
+	const rim = Math.min(end.width / Math.abs(ux), end.height / Math.abs(uy)) / 2;
+	const tip = size * 62 / 128;
+	const wait = Math.min(distance * Math.min(.81, Math.exp(-Math.abs(spread) / 1.12)),
+		rim * .95 + tip + Math.abs(slot) * size * .045);
+	const strike = Math.min(wait * .78, rim * (.24 + .037 * Math.abs(slot)) + tip);
+	const ex = tx - ux * wait, ey = ty - uy * wait;
+	const span = Math.hypot(ex - sx, ey - sy), turn = Math.log(distance / wait);
+	const bend = slot ? 0 : (tx < sx ? -1 : 1) * Math.min(.05, turn * .028);
+	return {tx, ty, distance, wait, heading, spread, turn, bend, ex, ey, span, size, side, angle, ux, uy, tip, reach: wait - strike};
+}
+
+function knifePose(path, flight, thrust) {
+	const {tx, ty, distance, wait, heading, spread, turn, bend, ex, ey, angle, ux, uy, reach} = path;
+	if (flight >= 1) return {x: ex + ux * reach * thrust, y: ey + uy * reach * thrust, angle, scale: 1};
+	// 半径只减不增。以对数半径安排转向，始终沿轨迹切线飞，临近悬停点时平顺对准牌心。
+	const u = 1 - (1 - flight) ** 1.72;
+	const r = distance + (wait - distance) * u;
+	const q = Math.log(distance / r) / turn, v = 1 - q;
+	const a = heading + spread * q * (1 + q * v) + bend * q * v * v * 6.75;
+	const da = spread * v * (1 + 3 * q) + bend * v * (1 - 3 * q) * 6.75;
+	return {x: tx - r * Math.cos(a), y: ty - r * Math.sin(a), angle: a - Math.atan2(da, turn), scale: .76 + .24 * u};
+}
+
+function knifeLayer(className) {
+	const el = document.createElement("div");
+	el.className = className;
+	el.setAttribute("aria-hidden", "true");
+	hostRoot().appendChild(el);
+	return el;
+}
+
+let knifeTemplate;
+function makeKnife(fromPid, targetPid, key, slot, from, end, light) {
+	ensureKnifeStyle();
+	const path = knifePath(from, end, slot);
+	const node = knifeLayer(KNIFE_CLASS + (light ? " shj-knife-simple" : ""));
+	if (!knifeTemplate) {
+		knifeTemplate = document.createElement("div");
+		knifeTemplate.className = "shj-knife-inner";
+		knifeTemplate.innerHTML = KNIFE_SVG;
+	}
+	const inner = knifeTemplate.cloneNode(true);
+	node.appendChild(inner);
+	const flightMs = Math.round(Math.max(210, Math.min(345, 175 + path.span * .32)));
+	return {fromPid, targetPid, key, slot, node, inner, path, from, end, light, flightMs,
+		born: performance.now(), at: Infinity, outcome: "", trail: null, flash: null, timer: 0};
+}
+
+function removeKnifeLayer(item, key) {
+	if (item[key]) {
+		item[key].remove();
+		item[key] = null;
+	}
+}
+
+// 同一套几何和时序用于实战与拖动回放。命中、闪避和延迟兜底不争用 CSS 动画。
+function paintKnife(item, now, end, z) {
+	const old = item.end;
+	if (old.left !== end.left || old.top !== end.top || old.width !== end.width || old.height !== end.height) {
+		item.end = end;
+		item.path = knifePath(item.from, end, item.slot);
+	}
+	const {node, inner, path, light} = item;
+	const flight = knifePart((now - item.born) / item.flightMs);
+	const elapsed = now - item.at;
+	const hit = item.outcome === "hit" && elapsed >= 0;
+	const miss = item.outcome === "miss" && elapsed >= 0;
+	const fade = hit ? knifePart((elapsed - KNIFE_THRUST - KNIFE_PIN) / KNIFE_DISSOLVE) :
+		miss ? knifePart(elapsed / KNIFE_MISS_MS) : 0;
+	if (fade >= 1) {
+		node.style.visibility = "hidden";
+		removeKnifeLayer(item, "trail");
+		removeKnifeLayer(item, "flash");
+		return false;
+	}
+	node.style.visibility = "";
+	// 先加速刺入，在刀尖处止住，有很轻的回弹；完整刀身停留后才淡出。
+	const u = knifePart(elapsed / KNIFE_THRUST);
+	const thrust = hit ? u * u * (1.91 - .91 * u) + .042 * Math.sin(Math.PI * knifePart((elapsed - KNIFE_THRUST) / 85)) : 0;
+	const pose = knifePose(path, flight, thrust);
+	const size = path.size / z, x = pose.x / z, y = pose.y / z;
+	const phase = hit ? "hit" : miss ? "fade" : flight === 1 ? "wait" : "fly";
+	if (phase !== item.phase) {
+		item.phase = phase;
+		node.dataset.phase = phase;
+		inner.className = "shj-knife-inner shj-knife-" + phase;
+	}
+	if (item.size !== size) {
+		item.size = size;
+		node.style.width = node.style.height = size + "px";
+	}
+	node.style.transform = "translate3d(" + (x - size / 2) + "px," + (y - size / 2) + "px,0) rotate(" + pose.angle + "rad) scale(" + pose.scale + ")";
+	inner.style.opacity = String(1 - fade * fade * (3 - 2 * fade));
+
+	// 短光尾跟随刀柄和当前切线。多刀错开的角度与光尾一致。
+	const streak = flight < 1 && !miss ? Math.min(path.size * 2.6, path.span * .51) * Math.sin(Math.PI * flight) :
+		hit && u < 1 ? path.reach * Math.sin(Math.PI * u) * .87 : 0;
+	if (!light && streak > 2) {
+		const trail = item.trail || (item.trail = knifeLayer(KNIFE_TRAIL_CLASS));
+		const h = Math.max(3, path.size * .125) / z, length = streak / z;
+		const d = length + size * pose.scale * .32;
+		trail.style.height = h + "px";
+		trail.style.transform = "translate3d(" + (x - Math.cos(pose.angle) * d) + "px," +
+			(y - Math.sin(pose.angle) * d - h / 2) + "px,0) rotate(" + pose.angle + "rad) scaleX(" + length / 100 + ")";
+	} else removeKnifeLayer(item, "trail");
+
+	const pulse = (elapsed - KNIFE_THRUST + 32) / 324;
+	if (hit && pulse >= 0 && pulse < 1) {
+		if (!item.flash) item.flash = knifeLayer(HITFX_CLASS);
+		const flash = item.flash, r = Math.min(144, path.side * .89) / z;
+		const px = (path.ex + path.ux * (path.reach + path.tip)) / z;
+		const py = (path.ey + path.uy * (path.reach + path.tip)) / z;
+		flash.style.width = flash.style.height = r + "px";
+		flash.style.transform = "translate3d(" + (px - r / 2) + "px," + (py - r / 2) + "px,0) rotate(" +
+			(path.angle + pulse * .19) + "rad) scale(" + (1.18 - .89 * (1 - pulse) ** 3) + ")";
+		flash.style.opacity = String(Math.min(1, pulse * 5, (1 - pulse) * 1.55));
+	} else removeKnifeLayer(item, "flash");
+	return true;
+}
+
+function knifeEnabled() {
+	return typeof document !== "undefined" && !document.hidden && !_status.over && lib.config?.animation !== false &&
+		!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+}
+
+function disposeKnife(item) {
+	clearTimeout(item.timer);
+	removeKnifeLayer(item, "trail");
+	removeKnifeLayer(item, "flash");
+	item.node.remove();
+	if (flyingKnives.delete(item) && !flyingKnives.size) {
+		cancelAnimationFrame(knifeFrame);
+		clearTimeout(knifeIdle);
+		knifeFrame = knifeIdle = 0;
+		lastKnifeFrame = -Infinity;
+		window.removeEventListener("pagehide", resetKnives);
+		document.removeEventListener("visibilitychange", checkKnifeVisibility);
+	}
+}
+
+function resetKnives() {
+	for (const item of flyingKnives) disposeKnife(item);
+	knifeResults.clear();
+}
+function checkKnifeVisibility() {
+	if (document.hidden) resetKnives();
+}
+
+function wakeKnives() {
+	clearTimeout(knifeIdle);
+	knifeIdle = 0;
+	if (!knifeFrame && flyingKnives.size) knifeFrame = requestAnimationFrame(stepKnives);
+}
+
+// 只用一个帧循环，先读完本帧目标位置再写样式。时停静止时每 160ms 检查一次移动和离场。
+function stepKnives(now) {
+	knifeFrame = 0;
+	if (!knifeEnabled()) return resetKnives();
+	if (now - lastKnifeFrame < (lib.config?.low_performance || flyingKnives.size > 12 ? 31 : 15)) return wakeKnives();
+	lastKnifeFrame = now;
+	const rects = new Map(), z = bodyScale();
+	for (const item of flyingKnives) {
+		if (!rects.has(item.seat)) rects.set(item.seat, knifeRectOf(item.targetPid, item.seat));
+	}
+	let idle = 160;
+	for (const item of flyingKnives) {
+		const end = rects.get(item.seat);
+		if (!end || !item.node.isConnected) {
+			disposeKnife(item);
 			continue;
 		}
-		if (item.targetPid === targetPid && (!key || !item.key || item.key === key)) {
-			return true;
-		}
-	}
-	return false;
-}
-function ensureKnifeStyle() {
-	if (knifeStyleReady) {
-		return;
-	}
-	knifeStyleReady = true;
-	try {
-		if (document.getElementById(STYLE_ID + "-knife")) {
-			return;
-		}
-		const style = document.createElement("style");
-		style.id = STYLE_ID + "-knife";
-		style.innerHTML = `
-/* ！飞行由 JS 逐帧推进（不用 CSS transition）：手机上 transition 可能被吞掉，
-   表现就是刀直接出现在终点。 */
-.${KNIFE_CLASS}{position:fixed;pointer-events:none;z-index:2147483200;
-  filter:drop-shadow(0 0 6px rgba(140,210,255,.7));
-  will-change:transform;}
-.${KNIFE_TRAIL_CLASS}{position:fixed;pointer-events:none;z-index:2147483190;
-  transform-origin:0 50%;border-radius:999px;will-change:transform,opacity;
-  background:linear-gradient(90deg,rgba(160,215,255,0) 0%,rgba(190,230,255,.8) 55%,rgba(255,255,255,.95) 100%);}
-.${KNIFE_CLASS} .shj-knife-inner{width:100%;height:100%;}
-.${KNIFE_CLASS} svg{width:100%;height:100%;display:block;transform:none;}
-.${KNIFE_CLASS} .shj-knife-wait{animation:shjKnifeFloat 1s ease-in-out infinite;}
-@keyframes shjKnifeFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
-.${KNIFE_CLASS} .shj-knife-hit{transition:transform .18s ease-in,opacity .18s ease-in;
-  transform:scale(.4) rotate(35deg);opacity:0;}
-.${KNIFE_CLASS} .shj-knife-fade{transition:opacity .2s ease-out;opacity:0;}
-/* 命中时在目标武将牌上弹一下的小特效（交叉斩击光 + 小型光环，260ms 内消失） */
-.${HITFX_CLASS}{position:fixed;pointer-events:none;z-index:2147483210;
-  transform:translate(-50%,-50%);animation:shjHitPop .26s ease-out both;}
-.${HITFX_CLASS} i{position:absolute;left:50%;top:50%;display:block;border-radius:999px;}
-.${HITFX_CLASS} .shj-hit-a,.${HITFX_CLASS} .shj-hit-b{width:82%;height:3px;
-  background:linear-gradient(90deg,rgba(255,255,255,0) 0%,#ffffff 50%,rgba(190,230,255,0) 100%);
-  box-shadow:0 0 6px rgba(210,240,255,.9);}
-.${HITFX_CLASS} .shj-hit-a{transform:translate(-50%,-50%) rotate(34deg);}
-.${HITFX_CLASS} .shj-hit-b{transform:translate(-50%,-50%) rotate(-34deg);}
-.${HITFX_CLASS} .shj-hit-core{width:46%;height:46%;transform:translate(-50%,-50%);
-  box-shadow:0 0 12px 3px rgba(190,230,255,.8) inset,0 0 10px 2px rgba(120,190,255,.6);}
-@keyframes shjHitPop{0%{opacity:0;transform:translate(-50%,-50%) scale(.35)}
-  35%{opacity:1;transform:translate(-50%,-50%) scale(1.02)}
-  100%{opacity:0;transform:translate(-50%,-50%) scale(1.18)}}
-`;
-		document.head.appendChild(style);
-	} catch (e) {}
-}
-// 命中特效：在目标武将牌中心弹一下（斩击叉光 + 小光环），不挡点击，自动移除
-function spawnHitFx(targetPid) {
-	try {
-		ensureKnifeStyle();
-		const host = hostRoot();
-		const rect = knifeRectOf(targetPid);
-		if (!host || !rect) {
-			return;
-		}
-		const z = bodyScale() || 1;
-		const size = Math.max(30, Math.min(rect.width, rect.height) * 1.05);
-		const node = document.createElement("div");
-		node.className = HITFX_CLASS;
-		node.style.left = (rect.left + rect.width / 2) / z + "px";
-		node.style.top = (rect.top + rect.height / 2) / z + "px";
-		node.style.width = Math.round(size / z) + "px";
-		node.style.height = Math.round(size / z) + "px";
-		node.innerHTML = '<i class="shj-hit-a"></i><i class="shj-hit-b"></i><i class="shj-hit-core"></i>';
-		host.appendChild(node);
-		setTimeout(function () {
-			try {
-				node.remove();
-			} catch (e) {}
-		}, 320);
-	} catch (e) {}
-}
-function knifeRectOf(pid) {
-	try {
-		const node = findNode(pid);
-		if (!node) {
-			return null;
-		}
-		return rectOf(node.avatar) || rectOf(node) || null;
-	} catch (e) {
-		return null;
-	}
-}
-// 清掉这把刀可能还在的「飞行轨迹」节点
-function removeTrailOf(item) {
-	try {
-		if (item && item.trail) {
-			item.trail.remove();
-			item.trail = null;
-		}
-	} catch (e) {}
-}
-function removeKnifeAt(index) {
-	try {
-		const item = flyingKnives.splice(index, 1)[0];
-		if (item && item.timer) {
-			clearTimeout(item.timer);
-		}
-		removeTrailOf(item);
 		try {
-			item.node.remove();
-		} catch (e) {}
-	} catch (e) {}
-}
-function spawnKnife(fromPid, targetPid, token) {
-	ensureKnifeStyle();
-	const host = hostRoot();
-	const end = knifeRectOf(targetPid);
-	if (!host || !end) {
-		return null;
-	}
-	const start = knifeRectOf(fromPid) || end;
-	const z = bodyScale() || 1;
-	const sx = start.left + start.width / 2;
-	const sy = start.top + start.height / 2;
-	// ！顺着「指向线」飞：从咲夜牌中心出发，沿两点连线飞向目标，
-	//   停在目标牌边缘略内侧（不停在牌中心，免得遮住牌面），刀身方向也对齐这条线。
-	const tx = end.left + end.width / 2;
-	const ty = end.top + end.height / 2;
-	const dx = tx - sx;
-	const dy = ty - sy;
-	const len = Math.sqrt(dx * dx + dy * dy) || 1;
-	const ux = dx / len;
-	const uy = dy / len;
-	// ！同一目标上已经悬停几把刀了 → 沿「垂直于指向线」的方向错开，
-	//   后面的刀停得稍远一点、角度略偏，形成扇形，不互相重叠；整体方向仍顺着指示线。
-	const slotIndex = flyingKnives.filter(function (item) {
-		return item && item.targetPid === targetPid;
-	}).length;
-	const slot = slotIndex === 0 ? 0 : Math.ceil(slotIndex / 2) * (slotIndex % 2 === 1 ? 1 : -1);
-	const px = -uy;
-	const py = ux;
-	const slide = (slot * 18) / z;
-	const stopDist = Math.max(16, (Math.min(end.width, end.height) / 2) * 0.8) + Math.abs(slot) * 6;
-	const ex = tx - ux * stopDist + px * slide;
-	const ey = ty - uy * stopDist + py * slide;
-	// 飞行方向的倾角（位移与轨迹都沿这条线）
-	const flyAngle = (Math.atan2(dy, dx) * 180) / Math.PI;
-	// ！刀尖朝向：从「停下的位置」指向目标牌中心，而不是只顺着飞行方向 ——
-	//   扇形错开的刀如果只按飞行方向转，刀尖会歪；这样不管错开多少，刀尖都指着被指定的目标。
-	//   （KNIFE_SVG 的刀尖画在 +x 方向：rotate(0) = 刀尖朝右，所以 rotate(aimAngle) 就是指向目标。）
-	const aimAngle = (Math.atan2(ty - ey, tx - ex) * 180) / Math.PI;
-	const travelX = (ex - sx) / z;
-	const travelY = (ey - sy) / z;
-	const travel = Math.sqrt(travelX * travelX + travelY * travelY);
-	const wrap = document.createElement("div");
-	wrap.className = KNIFE_CLASS;
-	const inner = document.createElement("div");
-	inner.className = "shj-knife-inner";
-	inner.innerHTML = KNIFE_SVG;
-	wrap.appendChild(inner);
-	wrap.style.left = sx / z + "px";
-	wrap.style.top = sy / z + "px";
-	wrap.style.width = Math.round(KNIFE_SIZE / z) + "px";
-	wrap.style.height = Math.round(KNIFE_SIZE / z) + "px";
-	wrap.style.transform = `translate(0px, 0px) rotate(${aimAngle}deg) scale(.7)`;
-	host.appendChild(wrap);
-	// 飞行轨迹：一条从起点沿指示线伸长的细光带，刀头到哪它长到哪，到位后淡出
-	let trail = null;
-	try {
-		trail = document.createElement("div");
-		trail.className = KNIFE_TRAIL_CLASS;
-		const barHeight = Math.max(2, 2 / z);
-		trail.style.left = sx / z + "px";
-		trail.style.top = sy / z - barHeight / 2 + "px";
-		trail.style.width = Math.max(1, travel) + "px";
-		trail.style.height = barHeight + "px";
-		trail.style.transform = `rotate(${flyAngle}deg) scaleX(0)`;
-		host.appendChild(trail);
-	} catch (e) {
-		trail = null;
-	}
-	const item = { token: String(token == null ? "" : token), targetPid, node: wrap, inner, trail };
-	// ！飞行用 JS 逐帧推进，不用 CSS transition：
-	//   安卓 WebView / 关了全局动画时 transition 会被吞掉，表现就是「刀直接出现在终点」。
-	let duration = 320;
-	try {
-		if (lib.config && lib.config.animation === false) {
-			duration = 90;
-		}
-	} catch (e) {}
-	const now = function () {
-		try {
-			if (typeof performance !== "undefined" && performance.now) {
-				return performance.now();
+			if (item.phase === "wait" && now < item.at && item.zoom === z && end.left === item.end.left &&
+				end.top === item.end.top && end.width === item.end.width && end.height === item.end.height) {
+				idle = Math.min(idle, item.at - now);
+				continue;
 			}
-		} catch (e) {}
-		return Date.now();
-	};
-	const raf = function (fn) {
-		try {
-			if (typeof requestAnimationFrame === "function") {
-				requestAnimationFrame(fn);
-				return;
-			}
-		} catch (e) {}
-		setTimeout(fn, 16);
-	};
-	const begin = now();
-	let finished = false;
-	const step = function () {
-		let t = 0;
-		try {
-			t = (now() - begin) / duration;
-		} catch (e) {}
-		if (!(t > 0)) {
-			t = 0;
+			item.zoom = z;
+			if (!paintKnife(item, Math.max(now, item.born), end, z)) disposeKnife(item);
+			else if (item.phase !== "wait") idle = 0;
+			else idle = Math.min(idle, item.at - now);
+		} catch (error) {
+			disposeKnife(item);
+			console.warn("[朔夜] 飞刀绘制中断", error);
 		}
-		if (t > 1) {
-			t = 1;
-		}
-		// easeOutCubic
-		const ease = 1 - Math.pow(1 - t, 3);
-		try {
-			wrap.style.transform = `translate(${travelX * ease}px, ${travelY * ease}px) rotate(${aimAngle}deg) scale(${(0.7 + 0.3 * ease).toFixed(3)})`;
-		} catch (e) {}
-		if (trail) {
-			try {
-				trail.style.transform = `rotate(${flyAngle}deg) scaleX(${(ease * 0.98 + 0.02).toFixed(3)})`;
-				trail.style.opacity = String(Math.max(0, 0.9 - Math.max(0, ease - 0.5) * 1.8));
-			} catch (e) {}
-		}
-		if (t < 1) {
-			raf(step);
-			return;
-		}
-		if (finished) {
-			return;
-		}
-		finished = true;
-		try {
-			inner.classList.add("shj-knife-wait");
-		} catch (e) {}
-		if (trail) {
-			try {
-				trail.style.opacity = "0";
-			} catch (e) {}
-			(function (node) {
-				setTimeout(function () {
-					try {
-						node.remove();
-					} catch (e) {}
-				}, 220);
-			})(trail);
-			item.trail = null;
-		}
-	};
-	raf(step);
+	}
+	if (!flyingKnives.size) return;
+	if (idle > 18) knifeIdle = setTimeout(wakeKnives, idle);
+	else wakeKnives();
+}
+
+function scheduleKnife(item, outcome, at) {
+	item.outcome = outcome;
+	item.at = at;
+	clearTimeout(item.timer);
+	// 定时器只兜底，正常逐帧淡出后直接回收，即使网页停止刷新也不留残影。
+	const due = at + (outcome === "hit" ? KNIFE_HIT_MS : KNIFE_MISS_MS) + 200;
+	item.timer = setTimeout(() => disposeKnife(item), Math.max(0, due - performance.now()));
+	wakeKnives();
+}
+
+function launchKnife(fromPid, targetPid, key, frozen, arrived) {
+	if (!knifeEnabled() || targetPid == null || !hostRoot()) return;
+	const seat = knifeSeatOf(targetPid);
+	const end = knifeRectOf(targetPid, seat);
+	if (!end) return;
+	const from = fromPid == null ? null : knifeRectOf(fromPid);
+	const siblings = [...flyingKnives].filter(k => k.targetPid === targetPid);
+	const light = !!lib.config?.low_performance;
+	const cap = light ? 5 : 9;
+	// 极端连发优先复用已淡出或最早落定的位置。保留各刀序号，不随其他刀退出而换位。
+	if (siblings.length >= cap || flyingKnives.size >= (light ? 24 : 42)) {
+		const list = siblings.length >= cap ? siblings : [...flyingKnives];
+		const stale = list.find(k => k.phase === "fade") || list.find(k => k.phase === "hit") || list[0];
+		disposeKnife(stale);
+	}
+	const slot = [0, 1, -1, 2, -2, 3, -3, 4, -4].find(n =>
+		!siblings.some(k => flyingKnives.has(k) && k.slot === n)) ?? 0;
+	const item = makeKnife(fromPid, targetPid, key, slot, from, end, light || siblings.length >= 5 || flyingKnives.size >= 10);
+	item.seat = seat;
+	if (arrived) item.born -= item.flightMs;
+	if (!flyingKnives.size) {
+		window.addEventListener("pagehide", resetKnives);
+		document.addEventListener("visibilitychange", checkKnifeVisibility);
+	}
+	flyingKnives.add(item);
+	item.node.style.visibility = "hidden";
+	scheduleKnife(item, "miss", performance.now() + (frozen ? KNIFE_FROZEN_WAIT : KNIFE_WAIT));
 	return item;
 }
-// 抛出：fromPid → targetPid，token 用来在命中时配对（一般是牌的 cardid）
-export function throwKnife(fromPid, targetPid, token) {
-	try {
-		if (fromPid == null || targetPid == null || fromPid === targetPid) {
-			return;
-		}
-		const item = spawnKnife(fromPid, targetPid, token);
-		if (!item) {
-			return;
-		}
-		flyingKnives.push(item);
-		item.timer = setTimeout(function () {
-			const index = flyingKnives.indexOf(item);
-			if (index >= 0) {
-				removeKnifeAt(index);
-			}
-		}, KNIFE_HOLD_MS);
-	} catch (e) {}
+
+function pendingKnife(targetPid, key, recoverMiss = false) {
+	for (const item of flyingKnives) {
+		if (item.targetPid !== targetPid || (key && item.key !== key)) continue;
+		if (!item.settled || (recoverMiss && key && item.outcome === "miss")) return item;
+	}
 }
-// 命中：找到悬停在目标旁边的那把刀扎一下；已经超时收掉的就就地补一下
-export function hitKnife(targetPid, token) {
-	try {
-		if (targetPid == null) {
-			return;
-		}
-		const key = String(token == null ? "" : token);
-		let index = -1;
-		for (let i = 0; i < flyingKnives.length; i++) {
-			const item = flyingKnives[i];
-			if (item.targetPid !== targetPid) {
-				continue;
-			}
-			if (key && item.token && item.token !== key) {
-				continue;
-			}
-			index = i;
-			break;
-		}
-		let item = null;
-		if (index >= 0) {
-			item = flyingKnives.splice(index, 1)[0];
-			try {
-				clearTimeout(item.timer);
-			} catch (e) {}
-		} else {
-			// ！只有「找不到悬停的刀」（已超时 / 这刀已经命中过）的兜底路径才做短时间去重：
-			//   以前把去重放在函数最前面，导致同一个目标连甩几刀时只有第一把刀有命中/特效。
-			if (wasRecentlyHit(targetPid, key)) {
-				return;
-			}
-			item = spawnKnife(targetPid, targetPid, key);
-		}
-		if (!item) {
-			return;
-		}
-		removeTrailOf(item);
-		// 记录一下，避免同一刀在 1.5s 内被两次命中（时停回放）
-		try {
-			recentKnifeHits.push({ targetPid, key, time: Date.now() });
-		} catch (e) {}
-		// 造成伤害的那一刻：目标武将牌上弹一下小命中特效
-		try {
-			spawnHitFx(targetPid);
-		} catch (e) {}
-		const inner = item.inner;
-		if (!inner) {
-			try {
-				item.node.remove();
-			} catch (e) {}
-			return;
-		}
-		try {
-			inner.classList.remove("shj-knife-wait");
-			inner.classList.add("shj-knife-hit");
-		} catch (e) {}
-		setTimeout(function () {
-			try {
-				item.node.remove();
-			} catch (e) {}
-		}, 240);
-	} catch (e) {}
+
+// 双路送达时，晚到的投掷不能再生成一把悬刀。只记录短期序号，不保留牌或节点。
+function knifeResult(targetPid, key, hit) {
+	const id = JSON.stringify([targetPid, key]), now = performance.now();
+	const old = knifeResults.get(id);
+	const valid = old && now < old.until;
+	if (hit == null) return valid ? old : null;
+	if (!hit && valid) return;
+	if (knifeResults.size >= 64) knifeResults.delete(knifeResults.keys().next().value);
+	knifeResults.set(id, {hit, until: now + (key.startsWith("izayoi:") ? 4000 : 1600)});
 }
-// 没造成伤害（被闪 / 伤害被减免成 0 / 牌被取消）：不做命中动画，直接淡出
+
+// 正常用牌与时停声明共用一条发射路径。相同目标、不同用牌有各自的序号。
+export function throwKnife(fromPid, targetPid, token, frozen = false) {
+	if (fromPid == null || targetPid == null || String(fromPid) === String(targetPid)) return;
+	const key = String(token ?? "");
+	if (key && pendingKnife(targetPid, key)) return;
+	if (key.startsWith("izayoi:") && knifeResult(targetPid, key)) return;
+	launchKnife(fromPid, targetPid, key, frozen, false);
+}
+
+export function hitKnife(targetPid, token, fromPid) {
+	if (!knifeEnabled() || targetPid == null) return;
+	const now = performance.now(), key = String(token ?? "");
+	// 过期、晚加入或目标被追加时，从原来向补一次刺入。重复的伤害通知不再补刀。
+	let item = pendingKnife(targetPid, key, true);
+	if (!item) {
+		if (knifeResult(targetPid, key)?.hit) return;
+		item = launchKnife(fromPid, targetPid, key, false, true);
+	}
+	if (!item) return;
+	knifeResult(targetPid, key, true);
+	item.settled = true;
+	// 伤害可能与出刀同帧，先让飞刀抵达牌边。后续 useCardAfter 和时停收尾都不能截断命中。
+	scheduleKnife(item, "hit", Math.max(item.born + item.flightMs, now));
+}
+
+function missKnife(item) {
+	if (!item || item.settled) return;
+	if (item.key.startsWith("izayoi:")) knifeResult(item.targetPid, item.key, false);
+	item.settled = true;
+	scheduleKnife(item, "miss", Math.max(performance.now(), item.born + item.flightMs * .68));
+}
+
 export function fadeKnife(targetPid, token) {
-	try {
-		if (targetPid == null) {
-			return;
-		}
-		const key = String(token == null ? "" : token);
-		for (let i = flyingKnives.length - 1; i >= 0; i--) {
-			const item = flyingKnives[i];
-			if (item.targetPid !== targetPid) {
-				continue;
-			}
-			if (key && item.token && item.token !== key) {
-				continue;
-			}
-			flyingKnives.splice(i, 1);
-			try {
-				clearTimeout(item.timer);
-			} catch (e) {}
-			removeTrailOf(item);
-			const inner = item.inner;
-			if (inner) {
-				try {
-					inner.classList.remove("shj-knife-wait");
-					inner.classList.add("shj-knife-fade");
-				} catch (e) {}
-			}
-			(function (node) {
-				setTimeout(function () {
-					try {
-						node.remove();
-					} catch (e) {}
-				}, 220);
-			})(item.node);
-		}
-	} catch (e) {}
+	const key = String(token ?? ""), item = pendingKnife(targetPid, key);
+	if (item) missKnife(item);
+	else if (key.startsWith("izayoi:")) knifeResult(targetPid, key, false);
 }
-// 收尾：场上剩余未命中的飞刀全部淡出（不扎、不停留）
-export function clearKnives() {
-	while (flyingKnives.length) {
-		const item = flyingKnives.pop();
-		try {
-			clearTimeout(item.timer);
-		} catch (e) {}
-		removeTrailOf(item);
-		const inner = item.inner;
-		if (inner) {
-			try {
-				inner.classList.remove("shj-knife-wait");
-				inner.classList.add("shj-knife-fade");
-			} catch (e) {}
-		}
-		(function (node) {
-			setTimeout(function () {
-				try {
-					node.remove();
-				} catch (e) {}
-			}, 220);
-		})(item.node);
+
+export function clearKnives(tokens) {
+	for (const item of flyingKnives) {
+		if (!Array.isArray(tokens) || tokens.includes(item.key)) missKnife(item);
 	}
 }
-try {
-	if (Array.isArray(lib.onfree) && !lib._shjIzayoiKnifeOnfree) {
-		lib._shjIzayoiKnifeOnfree = true;
-		lib.onfree.push(clearKnives);
-	}
-} catch (e) {}
+if (Array.isArray(lib.onover)) lib.onover.push(resetKnives);
 
 // ---------------------------------------------------------------- 资源预热
 // 「刚进对局那几下卡、后面就顺」= 第一次取用时的下载 + 解码全压在主线程上。

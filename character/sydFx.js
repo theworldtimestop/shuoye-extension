@@ -13,11 +13,12 @@ function sequence(names){
     let done=false;
     a.onended=a.onerror=()=>{if(!done){done=true;sequence(names)}};
 }
-function layer(z){
+function layer(z, sky = false){
     const el=document.createElement("canvas");
     el.style.cssText="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:"+z;
     (ui.window || document.body).appendChild(el);
     const ctx=el.getContext("2d");
+    if(!ctx){el.remove();return {run(){},stop(){}}}
     let frame=0,stopped=false,dirty=true,w=0,h=0;
     const start=performance.now();
     const resize=()=>{dirty=true};
@@ -44,7 +45,8 @@ function layer(z){
                 if(measure){
                     dirty=false;nextMeasure=now+500;
                     const bounds=el.getBoundingClientRect();
-                    const scale=Math.min(1.4,devicePixelRatio,1650/Math.max(1,bounds.width));
+                    const cap=lib.config.low_performance?(sky?850:1120):1650;
+                    const scale=Math.min(1.4,devicePixelRatio||1,cap/Math.max(1,bounds.width,bounds.height));
                     w=Math.max(1,Math.round(bounds.width*scale));
                     h=Math.max(1,Math.round(bounds.height*scale));
                     if(el.width!==w||el.height!==h){el.width=w;el.height=h;lastKey=undefined}
@@ -53,7 +55,7 @@ function layer(z){
                     frame=requestAnimationFrame(paint);
                     return;
                 }
-                nextDraw=Math.max(now,nextDraw)+1000/(lib.config.low_performance?30:60);
+                nextDraw=Math.max(now,nextDraw)+1000/(lib.config.low_performance?(sky?24:30):sky?30:60);
                 if(key!==undefined)lastKey=key;
                 ctx.clearRect(0,0,w,h);
                 ctx.save();
@@ -79,17 +81,18 @@ function preloadCuts(){
 }
 // 在首次时删前低优先级加载并解码图集，保留同一批 Image 供 frameAt 使用。
 function warmSydImages() {
-    if (lib.config.animation === false || typeof Image === "undefined") return;
+    if (warmSydImages.star || lib.config.animation === false || typeof Image === "undefined") return;
     preloadCuts();
     const star = new Image();
     star.src = (lib.assetURL || "") + "extension/朔夜/image/syd_starfield.gif";
     warmSydImages.star = star;
     for (const img of [star, ...sheets.flat()]) img.decode?.().catch(() => {});
 }
-if (typeof window !== "undefined") {
-    if (window.requestIdleCallback) window.requestIdleCallback(warmSydImages,{timeout:4000});
-    else setTimeout(warmSydImages, 650);
-}
+// 在本机收到亮将或觉醒提示时预解码。无此武将的对局不加载五张时删图集。
+lib.onover.push(()=>{
+    sheets=undefined;
+    warmSydImages.star=null;
+});
 function frameAt(g,type,index,x,y,w,h){
     const img=sheets[type][Math.floor(index/12)];
     if(!img?.naturalWidth)return;
@@ -129,10 +132,14 @@ function cosmos(p,delay=.37){
         if(index<0)return -1;
         return sheets[0][Math.floor(index/12)]?.naturalWidth?index:undefined;
     });
-    const sky=layer(2),nodes=game.players.filter(a=>a!==p).map(a=>a.node.avatar).filter(Boolean);
+    const sky=layer(2,true),nodes=game.players.filter(a=>a!==p).map(a=>a.node.avatar).filter(Boolean);
     const filters=nodes.map(n=>n.style.filter);
-    nodes.forEach(n=>n.style.filter="grayscale(.78) contrast(1.32) opacity(.65) drop-shadow(-7px 0 2px #ee166e)");
-    const stars=Array.from({length:540},()=>{
+    const light=!!lib.config.low_performance;
+    const muted=nodes.map(n=>{
+        n.style.filter="grayscale(.78) contrast(1.32) opacity(.65)"+(light?"":" drop-shadow(-7px 0 2px #ee166e)");
+        return n.style.filter;
+    });
+    const stars=Array.from({length:light?255:540},()=>{
         const a=Math.random()*6.283;
         return [Math.cos(a),Math.sin(a),Math.random(),.3+Math.random()*1.6];
     });
@@ -156,7 +163,7 @@ function cosmos(p,delay=.37){
         }
         return true;
     });
-    return ()=>{starscape.remove();stoneLayer.stop();sky.stop();nodes.forEach((n,i)=>n.style.filter=filters[i])};
+    return ()=>{starscape.remove();stoneLayer.stop();sky.stop();nodes.forEach((n,i)=>{if(n.style.filter===muted[i])n.style.filter=filters[i]})};
 }
 function flash(mode){
     burst?.();
@@ -168,7 +175,7 @@ function flash(mode){
     const len=mode==="short"?.57:mode==="exit"?.43:.48;
     timer=setTimeout(stop,len*1000+80);
     const bands=mode!=='short';
-    const bits=Array.from({length:115},()=>[Math.random(),Math.random(),Math.random(),Math.random()]);
+    const bits=Array.from({length:bands?0:lib.config.low_performance?58:115},()=>[Math.random(),Math.random(),Math.random(),Math.random()]);
     sheet.run((g,w,h,t)=>{
         const u=t/len;
         if(u>=1){stop();return false}
@@ -237,14 +244,14 @@ function end(){
 const portraits=new Map();
 function cutIn(action,player){
     const host=player?.node?.avatar;
-    if(!host?.isConnected) return;
+    if(!host?.isConnected||document.hidden||lib.config.animation===false) return;
     portraits.get(host)?.stop();
     const canvas=document.createElement("canvas");
     canvas.className="syd-portrait-fx";
     canvas.style.cssText="position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;pointer-events:none;z-index:99";
     const ctx=canvas.getContext("2d");
     if(!ctx) return;
-    const scale=Math.min(2,devicePixelRatio||1);
+    const scale=Math.min(lib.config.low_performance?1:2,devicePixelRatio||1);
     canvas.width=Math.max(1,Math.round(host.clientWidth*scale));
     canvas.height=Math.max(1,Math.round(host.clientHeight*scale));
     host.appendChild(canvas);
@@ -253,8 +260,12 @@ function cutIn(action,player){
         stop(){cancelAnimationFrame(frame);canvas.remove();portraits.delete(host)},
         run(draw){
             const start=performance.now();
+            let nextDraw=0;
             function tick(now){
-                if(!canvas.isConnected){film.stop();return}
+                if(!canvas.isConnected||document.hidden||lib.config.animation===false){film.stop();return}
+                if(now+1<nextDraw){frame=requestAnimationFrame(tick);return}
+                const interval=1000/(lib.config.low_performance?30:60);
+                nextDraw=(now-nextDraw<interval*.6?nextDraw:now)+interval;
                 ctx.clearRect(0,0,canvas.width,canvas.height);
                 ctx.save();
                 const next=draw(ctx,canvas.width,canvas.height,(now-start)/1000);
@@ -453,20 +464,20 @@ lib.onover.push(()=>{
     lastEpitEndVoiceAt=-Infinity;
 });
 lib.sydFx=function(action,p){
-    if(action==="awake"||action.startsWith("twin"))preloadCuts();
+    if(action==="awake"||action.startsWith("twin"))warmSydImages();
     if(action==="awake") return sequence(["twin3","twin4","twin5"]);
     if(action==="enter"){
         end();
         sound("time1");sound("long");
         if(ui.backgroundMusic&&!ui.backgroundMusic.paused){oldMusic=ui.backgroundMusic;oldMusic.pause()}
         bgm=sound("bgm",true);
-        scene=cosmos(p);flash("enter");
-    }else if(action==="exit"){preloadCuts();end();flash("exit")}
+        if(lib.config.animation!==false){scene=cosmos(p);flash("enter")}
+    }else if(action==="exit"){end();if(lib.config.animation!==false){preloadCuts();flash("exit")}}
     else{
         if(action.startsWith("epit")){
             playEpitVoice(action,Boolean(p));
         }else if(action!=="eyeTarget") sound(action);
-        if(action.startsWith("king")){sound("short");flash("short")}
+        if(action.startsWith("king")){sound("short");if(lib.config.animation!==false)flash("short")}
         else if(p&&["epit1","epit2","epit3","boss1","eyeTarget"].includes(action)) cutIn(action,p);
     }
 };

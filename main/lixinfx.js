@@ -138,20 +138,22 @@ filter:blur(7px);animation:shjAuraDrift 9s ease-in-out infinite alternate;}
 .player > .shj-taiji{position:absolute;left:50%;bottom:0;transform:translate(-50%,20%);width:clamp(56px,50%,76px);aspect-ratio:1;height:auto;pointer-events:none;z-index:6;overflow:visible;transition:none;}
 .shj-taiji > svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;}
 .shj-taiji path{fill:#242738;stroke:#827d79;stroke-width:1;transition:fill .28s,stroke .28s;}
-.shj-taiji .lit{fill:currentColor;stroke:var(--light);stroke-width:1.4;filter:drop-shadow(0 0 4px currentColor);}
-.shj-taiji::before,.shj-taiji::after{content:"";position:absolute;inset:-38%;pointer-events:none;transition:opacity .35s;
-background:center/contain no-repeat url("data:image/svg+xml,${sunRays}");opacity:var(--sun-mist,0);
-animation:shjSunMist 4.2s ease-in-out infinite alternate;}
-.shj-taiji::after{background-image:url("data:image/svg+xml,${demonFire}");opacity:var(--blood-mist,0);
-animation:shjBloodMist 2.4s ease-in-out infinite alternate;}
+.shj-taiji .lit{fill:currentColor;stroke:var(--light);stroke-width:1.9;stroke-linejoin:round;}
+/* 同一条卦爻加宽描边作柔光，避免为每条爻单独开模糊滤镜。 */
+.shj-taiji .shj-yao-light{fill:none;stroke:currentColor;stroke-width:7;stroke-linejoin:round;opacity:0;transition:opacity .28s}
+.shj-taiji .shj-yao-light.on{opacity:.24}
+.shj-taiji-light .shj-yao-light{display:none}
+.shj-taiji > .shj-taiji-mist{position:absolute;top:-38%;left:-38%;width:176%;height:176%;pointer-events:none;transition:opacity .35s}
+.shj-taiji-sun{opacity:var(--sun-mist,0);animation:shjSunMist 4.2s ease-in-out infinite alternate}
+.shj-taiji-blood{opacity:var(--blood-mist,0);animation:shjBloodMist 2.4s ease-in-out infinite alternate}
 .shj-taiji > svg,.shj-taiji-base{z-index:1}
 @keyframes shjSunMist{from{transform:rotate(-4deg)}to{transform:rotate(7deg)}}
 @keyframes shjBloodMist{from{transform:translateY(1.5%) skewX(1deg)}to{transform:translateY(-2%) skewX(-3deg)}}
-.shj-taiji-light::before,.shj-taiji-light::after{inset:-26%;transition:none}
-.shj-taiji-light::before{opacity:calc(var(--sun-mist,0) * .6)}
-.shj-taiji-light::after{opacity:calc(var(--blood-mist,0) * .6)}
-.shj-taiji-static::before,.shj-taiji-static::after,.shj-taiji:not(.shj-has-sun)::before,.shj-taiji:not(.shj-has-blood)::after{content:none;animation:none}
-@media(prefers-reduced-motion:reduce){.shj-taiji::before,.shj-taiji::after{animation:none;transition:none}}
+.shj-taiji-light > .shj-taiji-mist{top:-26%;left:-26%;width:152%;height:152%;transition:none}
+.shj-taiji-light .shj-taiji-sun{opacity:calc(var(--sun-mist,0) * .6)}
+.shj-taiji-light .shj-taiji-blood{opacity:calc(var(--blood-mist,0) * .6)}
+.shj-taiji-static .shj-taiji-mist,.shj-taiji:not(.shj-has-sun) .shj-taiji-sun,.shj-taiji:not(.shj-has-blood) .shj-taiji-blood{display:none;animation:none}
+@media(prefers-reduced-motion:reduce){.shj-taiji .shj-taiji-mist{animation:none;transition:none}}
 .shj-taiji-base{position:absolute;inset:21%;background:center/contain no-repeat url("data:image/svg+xml,${taijiInk}");animation:shjTaijiSpin 18s linear infinite;}
 @keyframes shjTaijiSpin{to{transform:rotate(360deg)}}
 .shj-taiji-static .shj-taiji-base{animation:none}
@@ -835,12 +837,27 @@ function taijiGlyphs(pid) {
 			const y = -60 - 18*j, w = 17 + 6*j;
 			const d = bit === "1" ? `M-${w} ${y}h${2*w}v11h-${2*w}Z` :
 				`M-${w} ${y}H-5v11H-${w}Z M5 ${y}H${w}v11H5Z`;
-			return `<path data-step="${i%4*3+order[j]}" d="${d}"/>`;
+			return `<path class="shj-yao-light" d="${d}"/><path data-step="${i%4*3+order[j]}" d="${d}"/>`;
 		}).join("");
 		return `<g transform="rotate(${180+45*i})" style="${color}">${rows}</g>`;
 	}).join("");
 }
 
+// 卦盘两侧的光焰是固定图案。按原矢量图各栅格化一次，旋转和明暗继续交给 CSS。
+function taijiMist(host, name, svg) {
+	const layer = document.createElement("canvas");
+	layer.className = "shj-taiji-mist shj-taiji-" + name;
+	layer.setAttribute("aria-hidden", "true");
+	layer.width = layer.height = 248;
+	const ctx = layer.getContext("2d", {willReadFrequently: true});
+	if (!ctx) return;
+	host.insertBefore(layer, host.querySelector("svg"));
+	const image = new Image();
+	image.onload = () => {
+		if (layer.parentNode === host) ctx.drawImage(image, 0, 0, 248, 248);
+	};
+	image.src = "data:image/svg+xml," + svg;
+}
 function taiji(pid, yin, yang, max, mode, localSeat) {
 	const player = localSeat || findPlayerByPid(pid);
 	if (!player) return;
@@ -856,6 +873,8 @@ function taiji(pid, yin, yang, max, mode, localSeat) {
 		host.dataset.bagua = String(pid);
 		host.innerHTML = `<svg viewBox="-106 -106 212 212">${taijiGlyphs(pid)}</svg><div class="shj-taiji-base"></div>`;
 		player.appendChild(host);
+		taijiMist(host, "sun", sunRays);
+		taijiMist(host, "blood", demonFire);
 	}
 	// 低性能模式缩小并减淡光雾，保留阴阳计数联动和中心旋转。
 	host.classList.toggle("shj-taiji-light", animationOff());
@@ -871,7 +890,11 @@ function taiji(pid, yin, yang, max, mode, localSeat) {
 	host.setAttribute("aria-label", `光 ${levels[0]}/${m}，暗 ${levels[1]}/${m}`);
 	host.querySelectorAll("g").forEach((group, i) => {
 		const lit = Math.floor(levels[i < 4 ? 0 : 1] * 12 / m);
-		for (const row of group.children) row.classList.toggle("lit", Number(row.dataset.step) < lit);
+		for (const row of group.querySelectorAll("[data-step]")) {
+			const on = Number(row.dataset.step) < lit;
+			row.classList.toggle("lit", on);
+			row.previousElementSibling?.classList.toggle("on", on);
+		}
 	});
 	host.dataset.levels = state;
 }

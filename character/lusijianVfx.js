@@ -10,16 +10,37 @@ export function show(target,kind,glyph="",voice=""){
 // Keep rapid damage cues in order locally without pausing any game event.
 const silhouettes=new Map();
 let audioFree=0;
-const seatFree=new WeakMap();
+// 每个座位只留一个计时器。密集连击保留接下来的两张以及最新一张，避免积压到下一回合。
+const paperQueues=new WeakMap();
+function queuePaper(seat,k,g,now){
+    if(!seat.isConnected||document.hidden||lib.config.animation===false)return;
+    let lane=paperQueues.get(seat);
+    if(!lane){
+        lane={free:0,queue:[],timer:0};
+        paperQueues.set(seat,lane);
+    }
+    const queue=lane.queue;
+    if(queue.length>=3)queue.pop();
+    queue.push({k,g});
+    if(lane.timer)return;
+    function advance(){
+        lane.timer=0;
+        if(!seat.isConnected||document.hidden||lib.config.animation===false){
+            paperQueues.delete(seat);return;
+        }
+        const next=queue.shift();
+        if(!next)return;
+        lane.free=performance.now()+(next.k==="army"?1460:940);
+        lib.lsjPaperFx?.(seat,next.k,next.g);
+        if(queue.length)lane.timer=setTimeout(advance,Math.max(0,lane.free-performance.now()));
+    }
+    if(lane.free>now)lane.timer=setTimeout(advance,lane.free-now);
+    else advance();
+}
 const durations={hurt1:800,hurt2:810,yulong1:730,yulong2:530,yulong3:820,guanqi1:940,guanqi2:1020,bafeng1:820,bafeng2:1790,bafeng3:1790,wujun1:3320};
 lib.lsjPresent=function(p,k,g,v){
     const now=performance.now();
-    if(k&&p){
-        const wait=Math.max(0,(seatFree.get(p)||0)-now);
-        seatFree.set(p,now+wait+(k==="army"?1460:940));
-        const draw=()=>{if(p.isConnected)lib.lsjPaperFx?.(p,k,g);};
-        if(wait)setTimeout(draw,wait);else draw();
-    }
+    if(k&&p)queuePaper(p,k,g,now);
     if(!v||!lib.config.background_speak)return;
     const delay=Math.max(0,audioFree-now);
     audioFree=now+delay+(durations[v]||850);
@@ -30,17 +51,26 @@ lib.lsjPresent=function(p,k,g,v){
 };
 
 lib.lsjPaperFx=function(p,k,g){
-    if(!p?.getBoundingClientRect || lib.config.animation===false) return;
+    if(!p?.getBoundingClientRect||document.hidden||lib.config.animation===false||
+        window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)return;
+    let light=!!(lib.config.low_performance||lib.shuoyeArt?.crowded?.());
     const layer=document.createElement("section"),canvas=document.createElement("canvas");
     layer.className="lsj-paper-effect";
     layer.style.cssText="position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:2147483599";
-    canvas.width=canvas.height=640;
+    canvas.width=canvas.height=light?320:640;
     canvas.style.cssText="position:absolute;pointer-events:none;transform:translate(-50%,-50%);filter:drop-shadow(0 3px 3px #370a0866)";
+    if(light)canvas.style.filter="none";
     const c=canvas.getContext("2d");
     if(!c)return;
     layer.append(canvas);document.body.append(layer);
-    const timeout=setTimeout(()=>layer.remove(),2300);
-    function finish(){clearTimeout(timeout);layer.remove();}
+    let frame,cancel;
+    const timeout=setTimeout(finish,2300);
+    function finish(){
+        clearTimeout(timeout);
+        if(cancel)cancel();else cancelAnimationFrame(frame);
+        layer.remove();
+    }
+    function advance(){if(!cancel)frame=requestAnimationFrame(draw)}
     let lastBox;
     function position(){
         // Use the viewport of this layer for both axes. Clip the outer sparks at
@@ -71,16 +101,30 @@ lib.lsjPaperFx=function(p,k,g){
         if(!shape){shape=new Path2D(d);if(silhouettes.size<64)silhouettes.set(d,shape);}
         c.fillStyle=color;c.fill(shape);c.strokeStyle=line;c.lineWidth=2;c.stroke(shape);
     };
+    // 保留原来跟随头像的定位、排队和时长，实际写出的字传给剪纸画面。
+    const art=lib.shuoyeArt, key="paper-"+k;
+    let useArt=!!art?.duration(key);
     // 同一帧与后续帧重复使用剪纸轮廓。
     let nextDraw=0;
     const start=performance.now();
-    function draw(now){
-        if(!canvas.isConnected||document.hidden){finish();return;}
-        if(now+1<nextDraw){requestAnimationFrame(draw);return;}
-        nextDraw=Math.max(now,nextDraw)+1000/(lib.config.low_performance?30:60);
+    function draw(now,busy,compact){
+        if(compact&&!light){
+            light=true;canvas.width=canvas.height=320;canvas.style.filter="none";
+        }
+        if(!canvas.isConnected||!p.isConnected||document.hidden||lib.config.animation===false){finish();return;}
+        if(!cancel&&now+1<nextDraw){advance();return;}
+        nextDraw=Math.max(now,nextDraw)+1000/(light?30:60);
         if(!position()){finish();return;}
         const t=Math.min(1,Math.max(0,now-start)/(k==="army"?1850:1200)), u=1-(1-t)**4;
-        c.setTransform(1,0,0,1,320,320);c.clearRect(-320,-320,640,640);
+        if(useArt){
+            try{
+                art.paint(c,key,t,{glyph:g,light});
+                if(t<1)advance();else finish();
+                return;
+            }catch(error){useArt=false;console.warn("[朔夜] 使用原版剪纸",error);}
+        }
+        const unit=canvas.width/640;
+        c.setTransform(unit,0,0,unit,320*unit,320*unit);c.clearRect(-320,-320,640,640);
         c.globalAlpha=Math.min(1,t*9,(1-t)*4);
         c.save();c.rotate(tau*.18*t);
         for(let i=0;i<8;i++){
@@ -153,7 +197,8 @@ lib.lsjPaperFx=function(p,k,g){
             c.save();c.rotate(i*2.4);c.translate((75+i%6*36)*u,0);c.rotate(i+t*7);
             c.fillStyle=i%3?gold:red;c.fillRect(-6,-3,12,6);c.restore();
         }
-        if(t<1)requestAnimationFrame(draw);else finish();
+        if(t<1)advance();else finish();
     }
-    requestAnimationFrame(draw);
+    if(art?.schedule)cancel=art.schedule(draw,finish,light);
+    else advance();
 };

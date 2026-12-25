@@ -451,79 +451,67 @@ function playShijianVoice() {
 //   不再需要在 useResult 之前改牌名/挂参数；牌名与节奏都改由 pushStopRecord 与收尾那段处理。
 
 // ---------------------------------------------------------------- 飞刀投掷演出（只做视觉）
-// 用【飞刀】指定目标时：从咲夜武将牌飞出一把小飞刀，停在目标武将牌旁边悬停；
-// 伤害结算时再让它命中。参数只传 playerid / cardid，走 shjBroadcast 各端一起看。
-function throwFeidaoFx(player, targets, card) {
-	try {
-		if (!player || player.playerid == null || !targets || !targets.length) {
-			return;
-		}
-		const token = card && card.cardid != null ? String(card.cardid) : "";
-		const from = player.playerid;
-		for (const target of targets) {
-			if (!target || target === player || target.playerid == null) {
-				continue;
-			}
-			shjBroadcast(function (a, b, key) {
-				try {
-					if (window.izayoiFx && window.izayoiFx.throwKnife) {
-						window.izayoiFx.throwKnife(a, b, key);
-					}
-				} catch (e) {}
-			}, from, target.playerid, token);
-		}
-	} catch (e) {}
-}
-// 命中：只处理「飞刀造成的伤害」（杀/飞刀），其它牌造成的伤害不动
-function hitFeidaoFx(target, card) {
-	try {
-		if (!target || target.playerid == null) {
-			return;
-		}
-		const name = card ? get.name(card) : "";
-		if (name !== "sha" && name !== "shuoye_feidao_card") {
-			return;
-		}
-		const pid = target.playerid;
-		const token = card && card.cardid != null ? String(card.cardid) : name;
-		shjBroadcast(function (to, key) {
-			try {
-				if (window.izayoiFx && window.izayoiFx.hitKnife) {
-					window.izayoiFx.hitKnife(to, key);
-				}
-			} catch (e) {}
-		}, pid, token);
-	} catch (e) {}
+// 虚拟牌可能没有 cardid，时停中也可能向同一座位连投多刀。按一次使用分配一枚序号，
+// 在主机把声明和真正的 useCard 配对。WeakMap 不写入牌或事件，不随选择框下发。
+const knifeUses = new WeakMap();
+let knifeSequence = 0;
+
+// 单机开局时可能尚未分配 playerid。只用游戏已有的座位号，不因播放动画修改角色 ID。
+function knifeSeatId(player) {
+	return player?.playerid ?? (player?.dataset?.position != null ? "@izayoi-seat:" + player.dataset.position : null);
 }
 
-// 没造成伤害（被闪 / 伤害被减免成 0 / 牌被取消）：不做命中，直接让飞刀淡出
-function missFeidaoFx(target, card) {
-	try {
-		if (!target || target.playerid == null) {
-			return;
-		}
-		const token = card && card.cardid != null ? String(card.cardid) : "";
-		const pid = target.playerid;
-		shjBroadcast(function (to, key) {
-			try {
-				if (window.izayoiFx && window.izayoiFx.fadeKnife) {
-					window.izayoiFx.fadeKnife(to, key);
-				}
-			} catch (e) {}
-		}, pid, token);
-	} catch (e) {}
+function throwFeidaoFx(player, targets, use, frozen = false) {
+	const from = knifeSeatId(player);
+	if (game.online || from == null || !use || !targets?.length || knifeUses.has(use)) return;
+	const seats = new Map();
+	for (const target of targets) {
+		const id = knifeSeatId(target);
+		if (target !== player && id != null) seats.set(target, id);
+	}
+	const ids = [...new Set(seats.values())];
+	if (!ids.length) return;
+	const key = "izayoi:" + from + ":" + (++knifeSequence);
+	knifeUses.set(use, {key, ids, seats, hits: new Set()});
+	shjBroadcast(function (source, seats, token, stopped) {
+		for (const id of seats) window.izayoiFx?.throwKnife?.(source, id, token, stopped);
+	}, from, ids, key, frozen);
 }
-// 收尾：让所有还没命中的飞刀淡出
-function clearFeidaoFxAll() {
-	try {
-		shjBroadcast(function () {
-			try {
-				if (window.izayoiFx && window.izayoiFx.clearKnives) {
-					window.izayoiFx.clearKnives();
-				}
-			} catch (e) {}
-		});
-	} catch (e) {}
+
+function hitFeidaoFx(damage, player) {
+	if (game.online || !damage?.player || !damage.card) return;
+	const use = damage.getParent("useCard", true);
+	const flight = use?.player === player ? knifeUses.get(use) : null;
+	const name = get.name(damage.card);
+	if (name !== "sha" && name !== CARD_FD && !(flight && name === "shan")) return;
+	const pid = flight?.seats.get(damage.player) ?? knifeSeatId(damage.player);
+	if (pid == null) return;
+	if (flight?.hits.has(pid)) return;
+	flight?.hits.add(pid);
+	const key = flight?.key ?? String(damage.card.cardid ?? name);
+	shjBroadcast(function (to, token, from) {
+		window.izayoiFx?.hitKnife?.(to, token, from);
+	}, pid, key, knifeSeatId(player));
+}
+
+// 未命中的刀逐把收走。使用原始目标列表，途中移除的目标也不会遗留悬刀。
+function missFeidaoFx(use) {
+	const flight = knifeUses.get(use);
+	if (!flight || game.online) return;
+	const ids = flight.ids.filter(id => !flight.hits.has(id));
+	if (!ids.length) return;
+	shjBroadcast(function (seats, token) {
+		for (const id of seats) window.izayoiFx?.fadeKnife?.(id, token);
+	}, ids, flight.key);
+}
+
+// 时停收尾只处理这一批声明的悬刀，不波及其他用牌和已经在播放的命中。
+function clearFeidaoFxAll(records) {
+	if (game.online) return;
+	const tokens = records.map(row => knifeUses.get(row)?.key).filter(Boolean);
+	if (tokens.length) shjBroadcast(function (keys) {
+		window.izayoiFx?.clearKnives?.(keys);
+	}, tokens);
 }
 
 // 按 playerid 找角色（主客端都能用；只在主机/本机结算里调用）
@@ -1562,6 +1550,7 @@ const skills = {
 							useArgs.push(targets);
 						}
 						const next = player.useCard.apply(player, useArgs);
+						if (next && knifeUses.has(record)) knifeUses.set(next, knifeUses.get(record));
 						if (next && typeof next.set === "function") {
 							next.set("addCount", false);
 						}
@@ -1587,7 +1576,7 @@ const skills = {
 				delete _status.shuoyeIzayoiSettleUse;
 				// 收尾结束：还没命中的飞刀一律淡出
 				try {
-					clearFeidaoFxAll();
+					clearFeidaoFxAll(list);
 				} catch (e) {}
 				// 清掉「已声明」标记；没来得及结算的牌（目标全没了 / 出错）也要从处理区送进弃牌堆，
 				// 否则会一直挂在处理区（position "o"）里。
@@ -1710,7 +1699,8 @@ const skills = {
 						current._shjDeclared = true;
 					} catch (e) {}
 				}
-				_status.shuoyeIzayoiStop.push({ cards, card, targets: (targets || []).slice(0) });
+				const declaration = { cards, card, targets: (targets || []).slice(0) };
+				_status.shuoyeIzayoiStop.push(declaration);
 				// 让牌「已经用出去」：移进处理区（position "o"）离开手牌；
 				// 真正的结算留到收尾（收尾那次 useCard 结束后引擎自己会把它送进弃牌堆）。
 				// ！用 player.lose(..., ui.ordering)，不要用 game.cardsGotoOrdering：
@@ -1728,7 +1718,7 @@ const skills = {
 				try {
 					if (get.name(card) === "shuoye_feidao_card") {
 						lib.shuoyeIzayoi.playFeidaoVoice();
-						throwFeidaoFx(player, targets || [], card);
+						throwFeidaoFx(player, targets || [], declaration, true);
 					}
 				} catch (e) {}
 			} catch (e) {}
@@ -1766,6 +1756,7 @@ const skills = {
 			delete _status.shuoyeIzayoiReplay;
 			delete _status.shuoyeIzayoiReplayPlayed;
 			if (stale) {
+				clearFeidaoFxAll(staleList);
 				try {
 					lib.skill["shuoye_shijiancaokong"].setStopOpen(false);
 				} catch (e) {}
@@ -2258,7 +2249,7 @@ const skills = {
 			} catch (e) {}
 			// 指定目标时：从咲夜飞出一把小飞刀，先停在目标武将牌旁边（伤害结算时再命中）
 			try {
-				throwFeidaoFx(player, trigger && trigger.targets, trigger && trigger.card);
+				throwFeidaoFx(player, trigger.targets, trigger);
 			} catch (e) {}
 		},
 	},
@@ -2272,31 +2263,11 @@ const skills = {
 		silent: true,
 		nopop: true,
 		trigger: { player: "useCardAfter" },
-		filter(event, player) {
-			try {
-				if (!event || !event.card || !event.targets || !event.targets.length) {
-					return false;
-				}
-				// 时停窗口里伤害要等收尾才回放，这时候不能收刀
-				if (Array.isArray(_status.shuoyeIzayoiStop)) {
-					return false;
-				}
-				const raw = event.card.name;
-				if (raw === "sha" || raw === "shan" || raw === "shuoye_feidao_card") {
-					return true;
-				}
-				return get.name(event.card) === "shuoye_feidao_card";
-			} catch (e) {
-				return false;
-			}
+		filter(event) {
+			return !game.online && knifeUses.has(event);
 		},
-		// ！必须 async：非 async 的 content 会被 StepCompiler 重建进隔离沙盒（联机下拿不到模块全局）
-		async content(event, trigger, player) {
-			try {
-				for (const target of trigger.targets || []) {
-					missFeidaoFx(target, trigger.card);
-				}
-			} catch (e) {}
+		async content(event, trigger) {
+			missFeidaoFx(trigger);
 		},
 	},
 //#noname-kit-end skill:shuoye_feidao_knife
@@ -2708,7 +2679,7 @@ const skills = {
 		async content(event, trigger, player) {
 			// 造成伤害的那一刻：悬停的飞刀命中（每把刀各自一次，含时停收尾回放）
 			try {
-				hitFeidaoFx(trigger && trigger.player, trigger && trigger.card);
+				hitFeidaoFx(trigger, player);
 			} catch (e) {}
 			// 语音：平时每次伤害都放；时停收尾期间只放一句（每次发动）
 			try {

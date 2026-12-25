@@ -1116,22 +1116,30 @@ function warmJue(linked = false) {
         ensureStyle();
         if (!jueProgram(true)) return;
         const blank = document.createElement("canvas");
-        // 和正式演出使用相同尺寸、双纹理及画布合成路径。
-        blank.width = lib.config?.low_performance ? 960 : 1280;
-        blank.height = lib.config?.low_performance ? 540 : 720;
-        const ctx = blank.getContext("2d");
-        ctx.fillRect(0, 0, blank.width, blank.height);
-        const paint = juePainter(blank, {x:0,y:0}, {x:8,y:8}, 1, 1180, {x:640,y:360,w:120,h:180}, blank);
+        // 只预编译并走一次双纹理着色。空场景不需要将整张 GPU 画面读回到 2D 画布。
+        blank.width = 128;
+        blank.height = 72;
+        const paint = juePainter(blank, {x:0,y:0}, {x:1,y:1}, 1, 118, {x:64,y:36,w:12,h:18}, blank);
         if (!paint) return;
-        paint(-1.7);
-        ctx.drawImage(paint(.46), 0, 0);
-        paint.release();
+        try {
+            paint(-1.7);
+            paint(.46);
+        } finally { paint.release(); }
         jueGPU.gl.flush();
     } catch (e) { /* 首次使用时可重新尝试，失败则走 Canvas */ }
 }
-if (typeof window !== "undefined" && typeof document !== "undefined") {
-    if (window.requestIdleCallback) window.requestIdleCallback(() => warmJue(), {timeout: 3500});
-    else setTimeout(warmJue, 1500);
+// 武将上场并启用评分时，各端按需预热。首次直接发动仍可由 playJue 自行建程序。
+let warmQueued = false;
+function prepareJue() {
+    if (warmQueued || (jueGPU && !jueGPU.gl.isContextLost()) || lib.config?.animation === false ||
+        typeof document === "undefined" || document.hidden) return;
+    warmQueued = true;
+    const run = () => {
+        warmQueued = false;
+        if (!document.hidden && window.shuoyeWjRank?.on) warmJue();
+    };
+    if (window.requestIdleCallback) window.requestIdleCallback(run, {timeout: 3500});
+    else setTimeout(run, 700);
 }
 
 // 与第六版相同的切割平面与碎片运动。每块携带定格时的实际画面。
@@ -1840,6 +1848,7 @@ try {
 
 window.shuoyeWjFx = window.shuoyeWjFx || {};
 window.shuoyeWjFx.jue = playJue;
+window.shuoyeWjFx.prepareJue = prepareJue;
 window.shuoyeWjFx.voice = playVoice;
 window.shuoyeWjFx.clear = function () {
     clearFx();

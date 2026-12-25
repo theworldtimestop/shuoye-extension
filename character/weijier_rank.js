@@ -108,6 +108,7 @@ function refresh() {
     try {
         if (!window.shuoyeWjRank || !window.shuoyeWjRank.on) return;
         (game.players || []).concat(game.dead || []).forEach((p) => update(p));
+        window.shuoyeWjFx?.prepareJue?.();
     } catch (e) {}
 }
 function clearAll() {

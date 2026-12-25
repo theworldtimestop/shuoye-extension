@@ -16,11 +16,34 @@ lib.shuoyeStarOrbit = (seat, enabled, n, back) => withStarModule(m => {
 });
 let combat;
 lib.shuoyeCombatReady = import("./combatFx.js").then(m => { combat = m; }).catch(err => console.warn("[朔夜] 术式特效加载失败", err));
-const active = new WeakMap();
+// 与战斗模块并行加载。旧包中缺失时保留内置画法。
+let waitingForArt = true;
+lib.shuoyeArtReady = import("./sceneArt.js")
+    .then(m => { lib.shuoyeArt = m; })
+    .catch(err => console.warn("[朔夜] 精修绘制模块未加载", err))
+    .finally(() => { waitingForArt = false; });
+
+// 共用名字的效果来自不同入口，不能把卫岳的「潇湘」或无极圣武的「威怯」替换成其他武将的技能。
+function refinedKey(kind) {
+    if (kind === "breaker") return "waveEdge";
+    if (kind === "tide") return "mistDraw";
+    if (kind === "seal") return "awe";
+    if (kind === "eye" || kind === "shark") return "";
+    return kind;
+}
+const active = new WeakMap(), rimActive = new WeakMap();
+let slowSkyUntil = 0;
+const rimKeys = new Set(["ishGleam", "ishGuard", "ishRefill"]);
+const ishtarKey = key => key === "orbit" || key === "nova" || key.startsWith("ish");
 const paths = new Map();
 lib.shuoyePlayHeroFx = function (targets, kind, ticks, source) {
-    if (typeof document === "undefined" || document.hidden || lib.config?.animation === false ||
+    if (!targets || typeof kind !== "string" || typeof document === "undefined" || document.hidden || lib.config?.animation === false ||
         window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (waitingForArt && ishtarKey(kind)) {
+        lib.shuoyeArtReady.then(() => lib.shuoyePlayHeroFx(targets, kind, ticks, source))
+            .catch(err => console.warn("[朔夜] 星核特效载入失败", kind, err));
+        return;
+    }
     const list = Array.isArray(targets) ? targets : [targets];
     const light = !!lib.config?.low_performance || list.length > 2;
     // 先读完同批武将位置，避免插入一个画布就重新布局一次。
@@ -38,10 +61,12 @@ lib.shuoyePlayHeroFx = function (targets, kind, ticks, source) {
             console.warn("[朔夜] 特效初始化失败", kind, err);
         }
     }
+    const sharedSky = kind === "nova" && batch.length > 1 ? {} : null;
     for (const entry of batch) {
+        if (sharedSky) entry.sharedSky = sharedSky;
         try {
             if (starKeys.has(kind)) withStarModule(m => {
-                if (entry.seat.isConnected && !document.hidden) m.playStar(entry, kind, ticks, light, lib.config);
+                if (entry.seat.isConnected && !document.hidden) m.playStar(entry, kind, ticks, light, lib.config, lib.shuoyeArt);
             });
             else play(entry, kind, ticks, light);
         }
@@ -49,52 +74,129 @@ lib.shuoyePlayHeroFx = function (targets, kind, ticks, source) {
     }
 };
 
-function play({seat, side, angle}, kind, ticks, light) {
-    const size = Math.min(light ? 280 : 480, Math.ceil(side * 2.3 * (light ? 1 : Math.min(2, window.devicePixelRatio || 1))));
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = size;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    canvas.style.cssText = "position:absolute;left:50%;top:50%;width:" + side * 2.3 + "px;height:auto;transform:translate(-50%,-50%);pointer-events:none;z-index:100;transition:none";
-    canvas.setAttribute("aria-hidden", "true");
-    const duration = (kind === "purple" || kind === "nova" || kind === "wish" || ticks === 12) ? 1100 :
-        ["book", "rift", "stone", "kurikara"].includes(kind) ? 980 : 760;
-    active.get(seat)?.();
-    seat.appendChild(canvas);
-    const start = performance.now();
-    let frame, last = -Infinity;
-    function stop() {
-        if (active.get(seat) !== stop) return;
-        cancelAnimationFrame(frame);
-        clearTimeout(timer);
-        canvas.remove();
-        active.delete(seat);
+function play(entry, kind, ticks, light) {
+    const {seat, side, angle, sharedSky} = entry;
+    const art = lib.shuoyeArt, key = refinedKey(kind);
+    const refinedMs = art?.duration(key);
+    const cosmic = ishtarKey(kind), raster = !!art?.localRaster?.(key);
+    const fallback = kind.startsWith("ish") ? "orbit" : kind;
+    // 闪耀补牌、皇冠补牌和护甲只占牌面边缘。同时至多一个主体和一个边缘层。
+    const lane = rimKeys.has(kind) ? rimActive : active;
+    const previous = lane.get(seat), start = performance.now();
+    let recycled;
+    if (previous && (!previous.canvas.isConnected || previous.canvas.parentNode !== seat)) previous.stop();
+    else if (previous) {
+        // 密集触发沿用当前画布，不积压一串动画。最新点数和入射角立即生效。
+        if (cosmic && previous.kind === kind && start - previous.start < 170) {
+            previous.ticks = ticks;
+            previous.angle = angle;
+            return;
+        }
+        // 定名和入环、转化和沉寂、失去牌补牌和加甲都可能同帧发生。每层只保留一个接续动作。
+        if (cosmic && (previous.kind === "nova" || previous.kind === "ishCore" && kind === "orbit" ||
+            previous.kind === "ishCast" && kind === "ishSeal" ||
+            previous.kind === "ishRefill" && kind === "ishGuard" ||
+            previous.kind === "ishGuard" && kind === "ishRefill") && start < previous.hold) {
+            previous.next = {entry, kind, ticks, light};
+            return;
+        }
+        // 复用同一绘制后端，避免普通武将连发时反复开辟显存。
+        if (cosmic === ishtarKey(previous.kind) && previous.raster === raster) {
+            recycled = previous.canvas;
+            if (kind !== "nova" && start - previous.start < 100) light = true;
+        }
+        previous.stop(!!recycled);
     }
-    active.set(seat, stop);
+    const crowded = !!art?.crowded?.();
+    light ||= crowded;
+    const span = side * (refinedMs ? 2 : 2.3);
+    const ratio = light ? 1 : Math.min(2, Math.max(refinedMs ? 1.35 : 1, window.devicePixelRatio || 1));
+    let size = Math.min(light ? 280 : (refinedMs ? 640 : 480), Math.ceil(span * ratio));
+    const canvas = recycled || document.createElement("canvas");
+    if (canvas.width !== size || canvas.height !== size) canvas.width = canvas.height = size;
+    // 多层齐发时先让浏览器加速合成边缘光效。星空主体连续两帧耗时过长才跟进，单播和同批共用的星图照旧。
+    // 已经复用的画布沿用现有上下文，避免来回切换或重新分配。
+    const localSky = cosmic && (!crowded || sharedSky || (lane === active && start >= slowSkyUntil));
+    const ctx = canvas.getContext("2d", localSky || raster ? {willReadFrequently: true} : undefined);
+    if (!ctx) { canvas.remove(); return; }
+    if (!recycled || canvas.style.width !== span + "px") canvas.style.cssText = "position:absolute;left:50%;top:50%;width:" + span + "px;height:auto;transform:translate(-50%,-50%);pointer-events:none;z-index:" + (lane === active ? 100 : 101) + ";transition:none";
+    if (!recycled) canvas.setAttribute("aria-hidden", "true");
+    canvas.dataset.shuoyeFx = kind;
+    const duration = refinedMs || ((kind === "purple" || kind === "nova" || kind === "wish" || ticks === 12) ? 1100 :
+        ["book", "rift", "stone", "kurikara"].includes(kind) ? 980 : 760);
+    if (!recycled) seat.appendChild(canvas);
+    const hold = start + duration * (kind === "nova" ? .84 : .65);
+    const item = {kind, ticks, angle, light, start, hold, stop, canvas, raster};
+    let frame, cancel, last = -Infinity, wasSlow = false;
+    function stop(reuse = false) {
+        if (lane.get(seat) !== item) return;
+        if (cancel) cancel();
+        else cancelAnimationFrame(frame);
+        clearTimeout(timer);
+        if (!reuse) canvas.remove();
+        lane.delete(seat);
+    }
+    lane.set(seat, item);
     const timer = setTimeout(stop, duration + 200);
-    function tick(now) {
+    function tick(now, busy, compact) {
+        if (compact && !item.light) {
+            light = item.light = true;
+            size = Math.min(280, Math.ceil(span));
+            if (canvas.width !== size) canvas.width = canvas.height = size;
+        }
         const t = Math.max(0, (now - start) / duration);
-        if (t >= 1 || !seat.isConnected || document.hidden) return stop();
-        if (now - last >= (light ? 32 : 16)) {
+        if (!canvas.isConnected || canvas.parentNode !== seat || document.hidden || lib.config?.animation === false) return stop();
+        if (item.next && now >= hold) {
+            const next = item.next;
+            stop();
+            try { play(next.entry, next.kind, next.ticks, next.light); }
+            catch (err) { console.warn("[朔夜] 接续特效失败", next.kind, err); }
+            return;
+        }
+        if (t >= 1) return stop();
+        if (cancel || now - last >= (light ? 32 : 16)) {
             last = now;
             try {
-                ctx.clearRect(0, 0, size, size);
-                ctx.save();
-                ctx.translate(size / 2, size / 2);
-                ctx.scale(size / 280, size / 280);
-                ctx.shadowBlur = light ? 0 : size / 65;
-                ctx.globalAlpha = Math.min(1, t * 12, (1 - t) * 2.6);
-                draw(ctx, kind, t, ticks, angle);
-                ctx.restore();
+                if (refinedMs) {
+                    // 同批同帧同尺寸的星空只画一遍。分批、错峰、改尺寸或借给另一种特效后各自绘制。
+                    if (sharedSky && sharedSky.now === now && sharedSky.canvas.width === size &&
+                        sharedSky.canvas.dataset.shuoyeFx === kind && Math.abs(sharedSky.t - t) < .003) {
+                        ctx.clearRect(0, 0, size, size);
+                        ctx.drawImage(sharedSky.canvas, 0, 0);
+                    } else {
+                        const drawStart = localSky ? performance.now() : 0;
+                        art.paint(ctx, key, t, item);
+                        if (localSky) {
+                            const slow = performance.now() - drawStart > 4;
+                            if (slow && wasSlow) slowSkyUntil = drawStart + 3600;
+                            wasSlow = slow;
+                        }
+                        if (sharedSky) {
+                            sharedSky.now = now;
+                            sharedSky.t = t;
+                            sharedSky.canvas = canvas;
+                        }
+                    }
+                } else {
+                    ctx.clearRect(0, 0, size, size);
+                    ctx.save();
+                    ctx.translate(size / 2, size / 2);
+                    ctx.scale(size / 280, size / 280);
+                    ctx.shadowBlur = light ? 0 : size / 65;
+                    ctx.globalAlpha = Math.min(1, t * 12, (1 - t) * 2.6);
+                    draw(ctx, fallback, t, item.ticks, item.angle);
+                    ctx.restore();
+                }
             } catch (err) {
                 stop();
                 console.warn("[朔夜] 绘制特效失败", kind, err);
                 return;
             }
         }
-        frame = requestAnimationFrame(tick);
+        if (!cancel) frame = requestAnimationFrame(tick);
     }
-    frame = requestAnimationFrame(tick);
+    if (art?.schedule) cancel = art.schedule(tick, stop, light);
+    else frame = requestAnimationFrame(tick);
 }
 function draw(c, kind, t, ticks, angle) {
     const tau = Math.PI * 2;

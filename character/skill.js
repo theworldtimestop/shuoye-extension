@@ -230,7 +230,8 @@ lib.shuoyeYingkaluosiVfx = function (players, kind) {
 lib.shuoyeYkPlay = function (keys, kind) {
     try {
         if (typeof document === "undefined" || !document.body) return;
-        if (lib.config && lib.config.animation === false) return;
+        if (document.hidden || lib.config?.animation === false ||
+            window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
         const doc = document;
         const parent = game.chess && ui.chess ? ui.chess : ui.arena;
         if (!parent || typeof parent.appendChild !== "function") return;
@@ -762,6 +763,11 @@ lib.shuoyeYkPlay = function (keys, kind) {
             const y = (target.getTop ? target.getTop() : target.offsetTop || 0) + H / 2;
             return {target, W, H, x, y};
         });
+        const motif = { battle: "bloodEdge", drain: "siphon", blessing: "bless", light: "starfall" }[type];
+        if (lib.shuoyeArt?.compactStage?.(positions.length, low) &&
+            positions.every(({target, W, H}) => lib.shuoyeArt.play(target, motif, {
+                config: lib.config, side: Math.min(W, H), light: low || positions.length > 2,
+            }))) return;
         screenFlash(tints[type][0], tints[type][1], tints[type][2]);
         positions.forEach(function ({target, W, H, x, y}) {
             const box = doc.createElement("div");
@@ -769,12 +775,23 @@ lib.shuoyeYkPlay = function (keys, kind) {
             box.style.left = x + "px";
             box.style.top = y + "px";
             parent.appendChild(box);
+            let drawn = false;
+            try {
+                const side = Math.min(W, H);
+                const ratio = Math.min(1.68, Math.max(W, H) / side);
+                const extent = type === "blessing" ? ratio * 1.91 : 1;
+                drawn = lib.shuoyeArt?.play(box, motif, {
+                    config: lib.config, owner: target, side: side * extent, light: low || positions.length > 2,
+                    extent, ratio, widthRatio: Math.min(1.68, W / side), heightRatio: Math.min(1.68, H / side),
+                    stageMs: type === "blessing" ? 1900 : 0,
+                });
+            } catch (err) { console.warn("[朔夜] 使用原版卡洛斯特效", err); }
             if (type === "drain") {
                 shake(target, { amp: 6, dur: 320, delay: 540 });
                 fxDrain(box, W, H);
             } else if (type === "blessing") {
                 shake(target, { pulse: true, dur: 900, delay: 0 });
-                fxBless(box, W, H);
+                if (!drawn) fxBless(box, W, H);
             } else if (type === "light") {
                 shake(target, { amp: 5, dur: 300, delay: 110 });
                 fxLight(box, W, H);
@@ -798,6 +815,10 @@ lib.shuoyeScene = function (target, theme) {
 };
 lib.shuoyeDrawScene = function (p, key) {
     if (!p?.isConnected || lib.config.animation === false || typeof document === "undefined") return;
+    // 只在接收端绘制。精修模块未就绪、缺失或设备无 Canvas 时沿用原 SVG。
+    try {
+        if (lib.shuoyeArt?.play(p, key, {config: lib.config})) return;
+    } catch (err) { console.warn("[朔夜] 使用原版卡面特效", key, err); }
     const host = p;
     const root = document.createElement("div");
     const colors = {
@@ -1288,12 +1309,13 @@ lib.shuoyeFxShow = function (players, theme, opts) {
 lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
     try {
         if (typeof document === "undefined" || !document.body) return;
-        if (lib.config && lib.config.animation === false) return;
+        if (document.hidden || lib.config?.animation === false ||
+            window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
         const doc = document;
         const parent = game.chess && ui.chess ? ui.chess : ui.arena;
         if (!parent || typeof parent.appendChild !== "function") return;
         const NS = "http://www.w3.org/2000/svg";
-        const low = !!(lib.config && lib.config.low_performance);
+        let low = !!lib.config?.low_performance;
         const rnd = function (a, b) { return a + Math.random() * (b - a); };
         const pick = function (arr) { return arr[Math.floor(Math.random() * arr.length)]; };
         // 全局放慢系数：所有演出的时长与间隔统一按此放大（改这一处即可调节整体快慢）
@@ -1316,6 +1338,7 @@ lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
             (doc.head || doc.body).appendChild(st);
         }
         const screenTint = function (bg, peak, dur) {
+            if (compact) return;
             const s = doc.createElement("div");
             s.className = "shuoye-fx-screen";
             s.style.background = bg;
@@ -1533,7 +1556,7 @@ lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
             }
             return null;
         };
-        const list = (Array.isArray(keys) ? keys : [keys]).map(find).filter(Boolean);
+        const list = [...new Set((Array.isArray(keys) ? keys : [keys]).map(find).filter(Boolean))];
         if (!list.length) {
             // 各端收到召唤物可能比特效广播晚一步：隔 220ms 重解析，最多两次；
             // 重试用尽后仍然找不到就照常往下走（不再错退到别的角色身上）
@@ -1554,6 +1577,14 @@ lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
             const y = (pl.getTop ? pl.getTop() : pl.offsetTop || 0) + H / 2;
             centers.set(pl, {W, H, x, y});
         }
+        // 同一批多目标或连续触发时，共用卡面调度。夺技锁链保留跨座位方向。
+        const sourceSeat = (opts?.from && find(opts.from)) || list[0];
+        const compact = !!lib.shuoyeArt?.compactStage?.(list.length, low);
+        if (compact) {
+            low = true;
+            if (theme !== "bone" && list.every(pl =>
+                lib.shuoyeArt.accent(pl, pl, theme, opts, sourceSeat, centers, lib.config))) return;
+        }
         const boxOf = function (pl) {
             const {W, H, x, y} = centers.get(pl);
             const box = doc.createElement("div");
@@ -1561,10 +1592,15 @@ lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
             box.style.left = x + "px";
             box.style.top = y + "px";
             parent.appendChild(box);
+            // 复用本机定位与播放参数，原场景继续负责震动、跨座位连线及清理。
+            let drawn = false;
+            try {
+                drawn = lib.shuoyeArt?.accent(box, pl, theme, opts, sourceSeat, centers, lib.config);
+            } catch (err) { console.warn("[朔夜] 使用原版舞台特效", theme, err); }
             setTimeout(function () {
                 if (box.parentNode) box.parentNode.removeChild(box);
-            }, 3200 * SPEED);
-            return { box: box, W: W, H: H };
+            }, drawn ? ({sakuraPunch: 2130, thunder: 1680, sakuraBurst: 2710, sakuraGuard: 2710}[theme] || 3200 * SPEED) : 3200 * SPEED);
+            return { box: box, W: W, H: H, drawn };
         };
         const burst = function (box, R, color, glow, dur) {
             const f = mk(box, "opacity:0;border-radius:50%;width:" + R * 2.8 + "px;height:" + R * 2.8 + "px;background:radial-gradient(circle,rgba(255,255,255,.98) 0%," + glow + " 20%," + color + " 42%,rgba(0,0,0,0) 72%);");
@@ -1611,6 +1647,10 @@ lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
             screenTint("rgba(120,190,255,.9)", 0.3, 520);
             for (const pl of list) {
                 const b = boxOf(pl);
+                if (b.drawn) {
+                    shake(pl, 7, 340, 40);
+                    continue;
+                }
                 const R = Math.max(b.W, b.H);
                 const n = low ? 4 : 8;
                 for (let i = 0; i < n; i++) {
@@ -1772,6 +1812,7 @@ lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
                     const chain = mk(b.box, "opacity:0;height:5px;border-radius:3px;background:repeating-linear-gradient(90deg,rgba(120,90,220,.95) 0 10px,rgba(40,20,90,.6) 10px 18px);box-shadow:0 0 10px rgba(110,70,220,.9);width:0px;");
                     chain.style.transformOrigin = "0 50%";
                     chain.style.transform = "rotate(" + (a * 180 / Math.PI) + "deg)";
+                    lib.shuoyeArt?.decorate?.(chain, "sigil");
                     T(chain, [{ opacity: 0, width: "0px" }, { opacity: 1, offset: .4, width: len * .75 + "px" }, { opacity: 0, width: len + "px" }], 720, 100 + i * 80, "cubic-bezier(.2,.8,.2,1)");
                 }
                 shake(pl, 5, 320, 120);
@@ -1797,14 +1838,19 @@ lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
             for (const pl of primary) {
                 const b = boxOf(pl);
                 const R = Math.max(b.W, b.H);
-                const n = low ? 4 : 8;
+                const n = compact ? 0 : low ? 4 : 8;
+                // 骨刺围着分身的牌沿生长，跨座位的部分只保留夺技锁链。
+                const ornate = !!lib.shuoyeArt?.decorate;
+                const radius = ornate ? Math.min(b.W, b.H) * 0.52 : R;
                 for (let i = 0; i < n; i++) {
-                    const h = R * rnd(0.8, 1.5);
+                    const h = radius * rnd(0.8, 1.5);
                     const w = h * 0.22;
                     const a = (Math.PI * 2 * i) / n + rnd(-0.3, 0.3);
-                    const x = Math.cos(a) * R * 0.9, y = Math.sin(a) * R * 0.55;
+                    const x = Math.cos(a) * radius * 0.9;
+                    const y = ornate ? Math.sin(a) * radius * 1.06 - h / 2 : Math.sin(a) * R * 0.55;
                     const bone = mk(b.box, "opacity:0;left:0;top:0;width:" + w + "px;height:" + h + "px;transform-origin:50% 100%;background:linear-gradient(to top,rgba(210,225,215,.95),rgba(150,175,165,.75));border-radius:" + (w * 0.5) + "px " + (w * 0.5) + "px " + (w * 0.28) + "px " + (w * 0.28) + "px;box-shadow:0 0 12px rgba(180,220,200,.7);");
                     const rot = a * 180 / Math.PI + 90;
+                    lib.shuoyeArt?.decorate?.(bone, "rib");
                     T(bone, [
                         { opacity: 0, transform: "translate(" + (x - w / 2) + "px," + (y - h / 2 + h) + "px) rotate(" + rot + "deg) scaleY(.2)" },
                         { opacity: 1, offset: .35, transform: "translate(" + (x - w / 2) + "px," + (y - h / 2) + "px) rotate(" + rot + "deg) scaleY(1)" },
@@ -1830,6 +1876,7 @@ lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
                 const chain = mk(b.box, "opacity:0;height:5px;border-radius:3px;background:repeating-linear-gradient(90deg,rgba(180,210,195,.95) 0 11px,rgba(60,95,82,.6) 11px 19px);box-shadow:0 0 12px rgba(160,200,180,.9);width:0px;");
                 chain.style.transformOrigin = "0 50%";
                 chain.style.transform = "rotate(" + chainAng + "deg)";
+                lib.shuoyeArt?.decorate?.(chain, "bone");
                 T(chain, [{ opacity: 0, width: "0px" }, { opacity: 1, offset: .45, width: chainLen * .8 + "px" }, { opacity: 0, width: chainLen + "px" }], 760, 140, "cubic-bezier(.2,.8,.2,1)");
                 shake(pl, 5, 340, 140);
             }
@@ -1865,6 +1912,11 @@ lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
             for (const pl of list) {
                 const b = boxOf(pl);
                 const R = Math.max(b.W, b.H);
+                // 外圈与花瓣已在精修画布里。缺少绘制模块时仍可用原版分层演出。
+                if (b.drawn) {
+                    if (pl !== fromPl) shake(pl, 5, 280 * SAKURA_SLOW, 0);
+                    continue;
+                }
                 if (pl !== fromPl) {
                     // 命中的目标：内外冲击环 + 蓝白/樱粉爆裂 + 樱瓣与星点
                     burst(b.box, R * 1.1, "rgba(255,90,170,.48)", "rgba(205,232,255,.92)", 620 * SAKURA_SLOW);
@@ -1918,6 +1970,10 @@ lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
         if (th === "sakuraGuard") {
             for (const pl of list) {
                 const b = boxOf(pl);
+                if (b.drawn) {
+                    shake(pl, 0, 680 * SAKURA_SLOW, 0, true);
+                    continue;
+                }
                 const R = Math.max(b.W, b.H);
                 // 樱瓣护盾：内层柔光 + 细边护盾环
                 const shieldGlow = mk(b.box, "opacity:0;border-radius:50%;width:" + R * 1.5 + "px;height:" + R * 1.5 + "px;background:radial-gradient(circle,rgba(255,245,250,.7) 0%,rgba(255,160,205,.32) 48%,rgba(255,120,185,0) 74%);");
@@ -1950,6 +2006,10 @@ lib.shuoyeFxRender = function (keys, theme, opts, noRetry) {
             screenTint("rgba(120,90,220,.9)", 0.14, 440 * SAKURA_SLOW);
             for (const pl of list) {
                 const b = boxOf(pl);
+                if (b.drawn) {
+                    shake(pl, 5, 300 * SAKURA_SLOW, 40 * SAKURA_SLOW);
+                    continue;
+                }
                 const R = Math.max(b.W, b.H);
                 // 紫蓝星云辉光 + 一束白色星芒斜线（呼应奥义爆发的画面）
                 const starGlow = mk(b.box, "opacity:0;border-radius:50%;width:" + R * 1.9 + "px;height:" + R * 1.9 + "px;background:radial-gradient(circle,rgba(246,250,255,.92) 0%,rgba(185,140,255,.45) 34%,rgba(255,143,199,.24) 56%,rgba(255,143,199,0) 72%);");
@@ -6700,29 +6760,127 @@ function shuoyeChunyeyingPlayVideo() {
 }
 
 // 每端只预排一台隐藏的空机台，待机时无动画、计时器或抽奖结果。
-let shuoyeSlotStandby = null;
-let shuoyeSlotPainted = false;
-function shuoyePrepareSlots() {
-    if (typeof document === "undefined" || !document.head || shuoyeSlotStandby) return;
-    try {
-        const ready = skills.shuoye_zuosha_anim.buildMachine();
-        if (document.body) document.body.appendChild(ready.overlay);
-        shuoyeSlotStandby = ready;
-        // visibility:hidden 只排版，不会栅格化车门、灯带和阴影。空闲时试画一次，
-        // 合成透明度低于 8 位颜色的半个色阶，保持无输入、无动画、无结果。
-        if (!shuoyeSlotPainted && ready.overlay.isConnected && typeof requestAnimationFrame === "function") {
-            const warm = () => {
-                if (shuoyeSlotStandby !== ready || !ready.overlay.isConnected || document.hidden) return;
-                ready.overlay.classList.add("szs-prepaint");
-                requestAnimationFrame(() => requestAnimationFrame(() => {
-                    ready.overlay.classList.remove("szs-prepaint");
-                    shuoyeSlotPainted = true;
-                }));
-            };
-            if (window.requestIdleCallback) window.requestIdleCallback(warm);
-            else requestAnimationFrame(warm);
+let shuoyeSlotSheet = null;
+// 奖励光环只在小图上模糊一次，旋转时由合成器复用。奖券、转轮和判奖仍按原时间线。
+function shuoyeSlotLight() {
+    const lamp = document.createElement("canvas");
+    lamp.width = 192; lamp.height = 136;
+    const ctx = lamp.getContext("2d", {willReadFrequently: true});
+    if (!ctx?.createConicGradient || !("filter" in ctx)) return document.createElement("div");
+    const color = ctx.createConicGradient(-Math.PI / 2, 96, 68);
+    ["#00ea90","#dcff71","#00843d","#50ffd7","#00a553","#bdffa3","#00ff80","#00ea90"].forEach((c,i) => color.addColorStop(i/7,c));
+    ctx.filter = "blur(4.4px)";
+    ctx.fillStyle = color;
+    ctx.fillRect(16, 16, 160, 104);
+    lamp.style.cssText = "width:960px;height:680px;margin-left:-480px;margin-top:-340px;filter:none;background:none";
+    return lamp;
+}
+
+// 多波彩光、一张透明画布。每个光点与光圈按开场时刻推算位置，无逐粒定时器。
+function shuoyeSlotBurst(machine, power) {
+    if (!(power > 0) || !machine.isConnected || document.hidden) return;
+    const light = !!lib.config?.low_performance;
+    const layer = document.createElement("canvas");
+    const atlas = document.createElement("canvas");
+    const colors = ["#d0ff86","#efffbb","#9aff9d","#22ffab","#68fff0","#ffd880","#ffffff"];
+    atlas.width = colors.length*56; atlas.height = 112;
+    const tile = atlas.getContext("2d", {willReadFrequently: true});
+    const step = light ? 624 : 960;
+    layer.width = layer.height = step;
+    const ctx = layer.getContext("2d");
+    if (!tile || !ctx) return;
+    for (let j=0;j<2;j++) for (const [i,color] of colors.entries()) {
+        const x=i*56+28,y=j*56+28;
+        const aura = tile.createRadialGradient(x,y,1,x,y,27);
+        aura.addColorStop(0,color);aura.addColorStop(.41,color+"90");aura.addColorStop(1,color+"00");
+        tile.fillStyle=aura;tile.fillRect(x-28,y-28,56,56);
+        const middle=tile.createRadialGradient(x-4,y-4,0,x,y,12);
+        middle.addColorStop(0,"#fff");middle.addColorStop(1,color);
+        tile.fillStyle=middle;
+        if(j)tile.fillRect(x-10,y-10,20,20);
+        else {tile.beginPath();tile.arc(x,y,11,0,Math.PI*2);tile.fill();}
+    }
+    layer.style.cssText="position:absolute;pointer-events:none;left:50%;top:48%;width:1248px;height:1248px;transform:translate(-50%,-50%);transition:none;z-index:8";
+    layer.setAttribute("aria-hidden","true");
+    machine.appendChild(layer);
+    const count = (9 + Math.min(9,power)*6) * (light ? .51 : 1);
+    const flecks = [],rings = [];
+    let seed = Math.trunc(performance.now()*1000);
+    const rnd = () => (seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296;
+    function wave(start,base,scale,n) {
+        for(let i=0;i<Math.round(count*n);i++){
+            const a=rnd()*Math.PI*2,d=base*(1+rnd());
+            flecks.push({start:start+180*rnd(),ms:720+600*rnd(),x:d*Math.cos(a),y:d*Math.sin(a),
+                sx:Math.floor(rnd()*colors.length)*56,sy:rnd()<.35?56:0,w:(5+10*rnd())*scale*2.55});
         }
-    } catch {}
+    }
+    wave(0,150,1,1);wave(420,210,1.15,.85);wave(860,260,.9,.65);
+    if(power>=2)wave(1280,300,1.25,.55);
+    for(const start of [0,860]){
+        const n=Math.min(9,start?power+1:Math.max(2,power));
+        for(let i=0;i<n;i++)rings.push({at:start+i*120,color:colors[Math.floor(rnd()*colors.length)]});
+    }
+    const begin=performance.now(),unit=step/1248;
+    let frame,last=-Infinity;
+    function end(){cancelAnimationFrame(frame);clearTimeout(timer);layer.remove();}
+    const timer=setTimeout(end,3160);
+    function draw(now) {
+        const t=now-begin;
+        if(t>3000 || !layer.isConnected || document.hidden)return end();
+        if(now-last>=(light?32:16)){
+            last=now;ctx.setTransform(unit,0,0,unit,step/2,step/2);
+            ctx.clearRect(-624,-624,1248,1248);
+            for(const p of flecks){
+                const u=(t-p.start)/p.ms;
+                if(u<0||u>=1)continue;
+                const v=1-(1-u)**1.65,w=p.w*(.4+.7*v);
+                ctx.globalAlpha=1-v;
+                ctx.drawImage(atlas,p.sx,p.sy,56,56,p.x*v-w/2,p.y*v-w/2,w,w);
+            }
+            for(const ring of rings){
+                const u=(t-ring.at)/1150;
+                if(u<0||u>=1)continue;
+                const v=1-(1-u)**1.65,s=.35+5.65*v;
+                ctx.globalAlpha=.9*(1-v);ctx.strokeStyle=ring.color;ctx.lineWidth=s*3;
+                ctx.beginPath();ctx.arc(0,0,23*s,0,Math.PI*2);ctx.stroke();
+            }
+        }
+        frame=requestAnimationFrame(draw);
+    }
+    frame=requestAnimationFrame(draw);
+}
+// 静态外壳、灯珠、拉杆与空白奖券来自同一张本地图集，不含实际牌面和判奖信息。
+function shuoyePrepareSlots() {
+    if (shuoyeSlotSheet || typeof Image === "undefined") return shuoyeSlotSheet;
+    const sheet = new Image();
+    sheet.decoding = "async";
+    sheet.src = (lib.assetURL || "") + "extension/朔夜/image/szs_jade.webp";
+    sheet.decode?.().catch(() => {});
+    return (shuoyeSlotSheet = sheet);
+}
+if (Array.isArray(lib.onover)) lib.onover.push(() => { shuoyeSlotSheet = null; });
+function shuoyeDressSlots(machine) {
+    const sheet = shuoyePrepareSlots();
+    if (!sheet) return;
+    let timer;
+    function reveal() {
+        clearTimeout(timer);
+        sheet.removeEventListener("load", reveal);
+        sheet.removeEventListener("error", reveal);
+        machine.style.visibility = "";
+        // 缺图或老版本混用时保留原 CSS 机台，所有揭牌定时器照常工作。
+        if (sheet.naturalWidth !== 1320 || sheet.naturalHeight !== 1560) return;
+        const back = document.createElement("div");
+        back.className = "szs-plate-back";
+        machine.prepend(back);
+        machine.style.setProperty("--szs-sheet", "url(" + JSON.stringify(sheet.src) + ")");
+        machine.classList.add("szs-plates");
+    }
+    if (sheet.complete) return reveal();
+    machine.style.visibility = "hidden";
+    sheet.addEventListener("load", reveal);
+    sheet.addEventListener("error", reveal);
+    timer = setTimeout(reveal, 88);
 }
 const skills = {
     //怒涛沧岚
@@ -11097,76 +11255,124 @@ shuoye_weituan: {
 
 //#noname-kit-begin skill:shuoye_yuanchu
     shuoye_yuanchu: {
-        trigger: {
-            target: 'useCardToTarget',
-        },
+        trigger: { target: 'useCardToTarget' },
         forced: true,
         locked: false,
         persevereSkill: true,
         filter(event, player) {
-            if (event.player == player || typeof get.number(event.card) != 'number') return false;
-            return !player.getStorage('shuoye_yuanchu').includes(get.number(event.card));
+            if (event.player === player) return false;
+            const n = get.number(event.card);
+            return Number.isInteger(n) && n >= 1 && n <= 13 && !player.getStorage('shuoye_yuanchu').includes(n);
+        },
+        // 引擎 reinit 恢复了环牌与标签，但下一次选择前没有技能快照。这里只保留每个座位的公开数据。
+        remember(player) {
+            if (game.online || !_status.connectMode || !_status.postReconnect || !player.playerid) return;
+            const data = _status.postReconnect.shuoyeIshtar ??= [
+                function (rows) { lib.skill.shuoye_yuanchu?.restore?.(rows); }, []
+            ];
+            const rows = data[1], last = rows.findIndex(row => row.id === player.playerid);
+            if (last !== -1) rows.splice(last, 1);
+            rows.push({
+                id: player.playerid, name: player.name1, second: player.name2,
+                ranks: player.getStorage('shuoye_yuanchu').slice(),
+                names: player.getStorage('shuoye_shenhe').slice(),
+                sealed: !!player.tempSkills.shuoye_shenhe_rest,
+                crowned: player.skills.includes('shuoye_huangguan') && !player.skills.includes('shuoye_shanyao'),
+            });
+        },
+        restore(rows) {
+            if (!game.online || !Array.isArray(rows)) return;
+            // postReconnect 在建座前执行。等本轮建座结束后，再于下一条网络消息之前补标记。无需补播特效。
+            queueMicrotask(() => {
+                for (const row of rows) {
+                    const seat = lib.playerOL?.[row.id];
+                    if (!seat || seat.name1 !== row.name || (seat.name2 || '') !== (row.second || '')) continue;
+                    seat.storage.shuoye_yuanchu = row.ranks;
+                    seat.storage.shuoye_shenhe = row.names;
+                    if (row.ranks.length) seat.markSkill('shuoye_yuanchu', null, null, true);
+                    else seat.unmarkSkill('shuoye_yuanchu', true);
+                    if (row.names.length) seat.markSkill('shuoye_shenhe', null, null, true);
+                    if (seat.hasExpansions('shuoye_xinghuan')) seat.markSkill('shuoye_xinghuan', null, null, true);
+                    if (row.sealed) {
+                        seat.tempSkills.shuoye_shenhe_rest = { global: 'phaseAfter' };
+                        seat.disableSkill('shuoye_shenhe_rest', 'shuoye_shenhe');
+                        seat.markSkill('shuoye_shenhe_rest', null, null, true);
+                    }
+                    if (row.crowned) {
+                        seat.skills.remove('shuoye_shanyao');
+                        seat.skills.add('shuoye_huangguan');
+                        seat.storage.shuoye_shanyao = true;
+                        seat.awakenedSkills.add('shuoye_shanyao');
+                    }
+                }
+            });
+        },
+        // markAuto 会广播有内容的标记。删到空时，unmarkSkill 只删图标，客机还需清空点数。
+        record(player, n, add) {
+            if (add) player.markAuto('shuoye_yuanchu', [n]);
+            else {
+                player.unmarkAuto('shuoye_yuanchu', [n]);
+                if (!player.getStorage('shuoye_yuanchu').length) {
+                    game.broadcast(function (seat) { seat.storage.shuoye_yuanchu = []; }, player);
+                }
+            }
+            player.syncStorage('shuoye_yuanchu');
+            lib.skill.shuoye_yuanchu.remember(player);
         },
         async content(event, trigger, player) {
-            if (typeof get.number(trigger.card) == 'number') {
-                player.markAuto(event.name, [get.number(trigger.card)]);
-            }
+            const n = get.number(trigger.card);
+            lib.skill.shuoye_yuanchu.record(player, n, true);
             trigger.getParent().excluded.add(player);
+            lib.shuoyeHeroFx(player, 'ishWard', n, trigger.player);
         },
         mark: true,
-        intro: {
-            content: '已记录的点数：$',
-        },
+        intro: { content: '已记录的点数：$' },
         group: ['shuoye_yuanchu_damage', 'shuoye_yuanchu_round'],
         subSkill: {
             damage: {
-                trigger: {
-                    source: 'damageBegin1',
-                },
+                trigger: { source: 'damageBegin1' },
                 popup: false,
                 persevereSkill: true,
                 filter(event, player) {
-                    return player.getStorage('shuoye_yuanchu').length;
+                    return player.getStorage('shuoye_yuanchu').length > 0;
                 },
                 async cost(event, trigger, player) {
-                    var list = player.getStorage('shuoye_yuanchu')
-                        .sort((a, b) => a - b)
-                        .map(info => [info, info]);
-                    const { bool, links } = await player.chooseButton(['你可以减少一项【原初】记录令伤害+1', [list, 'tdnodes']])
-                        .set('ai', button => {
-                            return 1 + Math.random();
-                        }).forResult();
-                    event.result = { bool, cost_data: { links } };
+                    const list = player.getStorage('shuoye_yuanchu').slice().sort((a, b) => a - b).map(n => [n, n]);
+                    const { bool, links } = await player.chooseButton(['原初：移去一项记录，令此次伤害＋1', [list, 'tdnodes']])
+                        .set('ai', get.damageEffect(trigger.player, player, player, trigger.nature) > 0 ? () => 1 + Math.random() : () => 0)
+                        .forResult();
+                    event.result = { bool, cost_data: links?.[0] };
                 },
                 async content(event, trigger, player) {
+                    const n = event.cost_data;
+                    if (!player.getStorage('shuoye_yuanchu').includes(n)) return;
                     player.logSkill(event.name);
-                    player.unmarkAuto('shuoye_yuanchu', event.cost_data.links);
+                    lib.skill.shuoye_yuanchu.record(player, n, false);
                     trigger.num++;
+                    lib.shuoyeHeroFx(trigger.player, 'ishRay', n, player);
                 },
             },
             round: {
                 persevereSkill: true,
-                trigger: {
-                    global: 'roundStart',
-                },
+                trigger: { global: 'roundStart' },
                 forced: true,
                 locked: false,
                 async content(event, trigger, player) {
-                    var hasRecord = player.getStorage('shuoye_yuanchu')
-                        .sort((a, b) => a - b),
-                        noRecord = Array.from({ length: 13 }, (_, index) => index + 1).removeArray(hasRecord);
-                    const { bool, links } = await player.chooseButton(['你须减少或增加一项〖原初〗记录',
-                            [hasRecord.map(info => [info, info]), 'tdnodes'],
-                            [noRecord.map(info => [info, info]), 'tdnodes'],
-                        ])
+                    const ranks = player.getStorage('shuoye_yuanchu');
+                    const add = [], remove = [], dialog = ['原初：选择一项点数'];
+                    for (let n = 1; n <= 13; n++) (ranks.includes(n) ? remove : add).push([n, n]);
+                    if (add.length) dialog.push('增加记录', [add, 'tdnodes']);
+                    if (remove.length) dialog.push('移去记录', [remove, 'tdnodes']);
+                    const { links } = await player.chooseButton(true, dialog)
                         .set('ai', button => {
-                            const player = get.player();
-                            return 1 + Math.random();
+                            const recorded = get.player().getStorage('shuoye_yuanchu');
+                            return (recorded.includes(button.link) ? 1 : 2) + Math.random();
                         }).forResult();
-                    if (bool) {
-                        if (hasRecord.includes(links[0])) player.unmarkAuto('shuoye_yuanchu', links);
-                        else player.markAuto('shuoye_yuanchu', links);
-                    }
+                    const n = links?.[0];
+                    if (!Number.isInteger(n) || n < 1 || n > 13) return;
+                    const adding = !ranks.includes(n);
+                    lib.skill.shuoye_yuanchu.record(player, n, adding);
+                    lib.shuoyeHeroFx(player, 'ishMark', adding ? n : -n);
                 },
             },
         },
@@ -11174,47 +11380,46 @@ shuoye_weituan: {
 //#noname-kit-end skill:shuoye_yuanchu
 //#noname-kit-begin skill:shuoye_xinghuan
     shuoye_xinghuan: {
-        trigger: {
-            player: 'phaseUseBegin',
-        },
+        trigger: { player: 'phaseUseBegin' },
         popup: false,
         locked: false,
+        limit(player) {
+            return Math.max(0, Math.min(player.maxHp - 1, player.getStorage('shuoye_yuanchu').length));
+        },
         filter(event, player) {
-            return player.getStorage('shuoye_yuanchu').length;
+            return player.countCards('h') > 0 && lib.skill.shuoye_xinghuan.limit(player) > 0;
         },
         async cost(event, trigger, player) {
-            event.result = await player.chooseCard('h')
-                .set('prompt', get.prompt2('shuoye_xinghuan'))
-                .set('selectCard', () => {
-                    const player = get.player();
-                    const Max = Math.min(player.maxHp - 1, player.getStorage('shuoye_yuanchu').length)
-                    return [1, Max];
-                })
+            const limit = lib.skill.shuoye_xinghuan.limit(player);
+            const { bool, cards } = await player.chooseCard('h', [1, limit], get.prompt2('shuoye_xinghuan'))
                 .set('ai', card => {
                     const player = get.player();
-                    if (ui.selected.cards.length > player.maxHp) return 0;
+                    if (ui.selected.cards.length >= Math.max(1, player.maxHp - player.hp)) return 0;
                     if (player.hasUseTarget(card) && !player.hasValueTarget(card)) return 0;
-                    if (["sha", "shan", "wuxie", "caochuan"].includes(card.name)) return 2 + Math.random();
+                    if (['sha', 'shan', 'wuxie', 'caochuan'].includes(card.name)) return 2 + Math.random();
                     return 1 + Math.random();
-                })
-                .forResult();
+                }).forResult();
+            event.result = { bool, cards, cost_data: limit };
         },
         async content(event, trigger, player) {
+            // logSkillBegin 先触发神核。两次选择共用发动前的 X，不受随后扣减体力上限影响。
             player.logSkill(event.name);
-            lib.shuoyeHeroFx(player, 'orbit');
-            player.addToExpansion(event.cards).gaintag.add('shuoye_xinghuan');
-            player.loseMaxHp(event.cards.length);
+            const place = player.addToExpansion(event.cards);
+            place.gaintag.add('shuoye_xinghuan');
+            await place;
+            const rings = player.getExpansions('shuoye_xinghuan');
+            const n = event.cards.filter(card => rings.includes(card)).length;
+            if (!n) return;
+            lib.shuoyeHeroFx(player, 'orbit', n);
+            await player.loseMaxHp(n);
         },
         mod: {
-            cardUsable(card, player, num) {
-                if (card.storage && card.storage.shuoye_shenhe) return Infinity;
+            cardUsable(card) {
+                if (card.storage?.shuoye_shenhe) return Infinity;
             },
         },
-        marktext: "环",
-        intro: {
-            content: "expansion",
-            markcount: "expansion",
-        },
+        marktext: '环',
+        intro: { content: 'expansion', markcount: 'expansion' },
         onremove(player, skill) {
             const cards = player.getExpansions(skill);
             if (cards.length) player.loseToDiscardpile(cards);
@@ -11223,110 +11428,105 @@ shuoye_weituan: {
 //#noname-kit-end skill:shuoye_xinghuan
 //#noname-kit-begin skill:shuoye_shenhe
     shuoye_shenhe: {
-        trigger: {
-            player: 'logSkillBegin',
-        },
+        trigger: { player: 'logSkillBegin' },
         forced: true,
         locked: false,
         filter(event, player) {
-            return event.skill == 'shuoye_xinghuan';
+            return event.skill === 'shuoye_xinghuan' && !player.hasSkill('shuoye_shenhe_rest') && lib.skill.shuoye_xinghuan.limit(player) > 0;
         },
         async content(event, trigger, player) {
-            const list = lib.inpile.filter(info => {
-                return ['basic', 'trick'].includes(get.type({ name: info }));
-            }).map(info => ['', '', info, '']);
-            const { bool, links } = await player.chooseButton(true, [`你需指定${player.getStorage('shuoye_yuanchu').length}种基本或普通锦囊牌名，然后直到你下次发动【星环】前，你【环】区的牌只能视为这些牌名之中的牌使用或打出`, [list, 'vcard']])
-                .set('selectButton', player.getStorage('shuoye_yuanchu').length)
-                .set('ai', button => {
-                    return get.value({ name: button.link[2] });
-                }).forResult();
-            if (bool) {
-                player.setStorage('shuoye_shenhe', links.map(info => info[2]));
+            const list = lib.inpile.filter(name => ['basic', 'trick'].includes(get.type(name)));
+            const x = Math.min(list.length, trigger.log_event?.cost_data ?? lib.skill.shuoye_xinghuan.limit(player));
+            if (!x) {
+                player.setStorage('shuoye_shenhe', []);
+                player.markSkill('shuoye_shenhe', true);
+                lib.skill.shuoye_yuanchu.remember(player);
+                return;
             }
+            const { bool, links } = await player.chooseButton(true, x, [
+                '神核：指定' + x + '种基本牌或普通锦囊牌名',
+                [list.map(name => ['', '', name]), 'vcard'],
+            ]).set('ai', button => get.value({ name: button.link[2] })).forResult();
+            if (!bool) return;
+            const names = [...new Set(links.map(link => link[2]).filter(name => list.includes(name)))];
+            if (names.length !== x) return;
+            player.setStorage('shuoye_shenhe', names);
+            player.markSkill('shuoye_shenhe', true);
+            lib.skill.shuoye_yuanchu.remember(player);
+            lib.shuoyeHeroFx(player, 'ishCore', x);
         },
-        ai: {
-            combo: ['shuoye_yuanchu', 'shuoye_xinghuan'],
-        },
+        ai: { combo: ['shuoye_yuanchu', 'shuoye_xinghuan'] },
         mark: true,
-        intro: {
-            content: 'cards',
-        },
-        group: 'shuoye_shenhe_use',
+        intro: { content: 'cards' },
+        group: ['shuoye_shenhe_use', 'shuoye_shenhe_cast', 'shuoye_shenhe_cool'],
         subSkill: {
             use: {
                 enable: ['chooseToUse', 'chooseToRespond'],
+                canConvert(player) {
+                    return !player.isTempBanned('shuoye_shenhe') && !player.hasSkill('shuoye_shenhe_rest') && player.hasExpansions('shuoye_xinghuan');
+                },
+                ringChoices(event, player) {
+                    const names = player.getStorage('shuoye_shenhe');
+                    if (!names.length || !lib.skill.shuoye_shenhe_use.canConvert(player)) return [];
+                    return get.inpileVCardList(([type, , name, nature]) => {
+                        if (!names.includes(name) || (type !== 'basic' && type !== 'trick')) return false;
+                        return event.filterCard({ name, nature, storage: { shuoye_shenhe: true } }, player, event);
+                    });
+                },
                 filter(event, player) {
-                    if (!player.getExpansions('shuoye_xinghuan').length) return false;
-                    return get.inpileVCardList(info => {
-                        const name = info[2], type = get.type(name), infox = get.info({ name: name });
-                        return ['basic', 'trick'].includes(type) && player.getStorage('shuoye_shenhe').includes(name);
-                    }).filter(card => event.filterCard({ name: card[2], nature: card[3], storage: { shuoye_shenhe: true } }, player, event)).length;
+                    return lib.skill.shuoye_shenhe_use.ringChoices(event, player).length > 0;
                 },
                 chooseButton: {
                     dialog(event, player) {
-                        const list = get.inpileVCardList(info => {
-                            const name = info[2], type = get.type(name), infox = get.info({ name: name });
-                            return ['basic', 'trick'].includes(type) && player.getStorage('shuoye_shenhe').includes(name);
-                        }).filter(card => event.filterCard({ name: card[2], nature: card[3], storage: { shuoye_shenhe: true } }, player, event));
-                        const dialog = ui.create.dialog('神核', [list, 'vcard']);
+                        const list = lib.skill.shuoye_shenhe_use.ringChoices(event, player);
+                        const dialog = ui.create.dialog('神核：选择牌名', [list, 'vcard']);
+                        dialog.add('选择一张环区牌');
                         dialog.add(player.getExpansions('shuoye_xinghuan'));
                         return dialog;
                     },
                     select: 2,
                     complexSelect: true,
                     filter(button, player) {
-                        if (ui.selected.buttons.length) return player.getExpansions('shuoye_xinghuan').includes(button.link);
-                        return !player.getExpansions('shuoye_xinghuan').includes(button.link);
+                        if (!ui.selected.buttons.length) return Array.isArray(button.link);
+                        return player.getExpansions('shuoye_xinghuan').includes(button.link);
                     },
                     check(button) {
-                        const player = get.player();
-                        if (!ui.selected.buttons.length) {
-                            if (player.getExpansions('shuoye_xinghuan').includes(button.link)) return 2;
-                            return player.getUseValue({ name: button.link[2], nature: button.link[3] })
-                        }
-                        return 1;
+                        if (ui.selected.buttons.length) return 1;
+                        if (!Array.isArray(button.link)) return 0;
+                        const evt = get.event().getParent();
+                        if (evt.name === 'chooseToRespond' || evt.type !== 'phase') return 1;
+                        return get.player().getUseValue({ name: button.link[2], nature: button.link[3] });
                     },
-                    backup(links, player) {
+                    backup(links) {
+                        // 客机通过 _sendskill 回传这份数据。用引擎的对象筛选器，避免携带闭包或依赖可被覆盖的全局牌对象。
                         return {
-                            shuoyeRing: links[1],
-                            filterCard(card) {
-                                return card === lib.skill.shuoye_shenhe_use_backup.shuoyeRing;
-                            },
-                            selectCard: -1,
-                            check(card) {
-                                return 1;
-                            },
+                            filterCard: { cardid: links[1].cardid },
+                            selectCard: [1, -1],
                             position: 'x',
                             viewAs: {
                                 name: links[0][2],
                                 nature: links[0][3],
-                                storage: {
-                                    shuoye_shenhe: true,
-                                }
+                                storage: { shuoye_shenhe: true },
                             },
-                            async precontent(event, trigger, player) {
-                                if (get.info('xunshi').isXunshi(event.result.card)) {
-                                    player.tempBanSkill('shuoye_shenhe', false);
-                                }
-                            },
-                        }
+                        };
                     },
                     prompt(links) {
-                        return '将一张【环】当做' + (get.translation(links[0][3]) || '') + get.translation(links[0][2]) + '使用';
+                        return '将一张环区牌当' + (get.translation(links[0][3]) || '') + get.translation(links[0][2]) + '使用或打出';
                     },
                 },
                 hiddenCard(player, name) {
-                    if (!player.getExpansions('shuoye_xinghuan').length) return false;
-                    if (player.isTempBanned('shuoye_shenhe')) return false;
-                    return player.getStorage('shuoye_shenhe').includes(name);
+                    return lib.skill.shuoye_shenhe_use.canConvert(player) && player.getStorage('shuoye_shenhe').includes(name);
                 },
                 ai: {
                     save: true,
                     respondSha: true,
                     respondShan: true,
-                    skillTagFilter(player, tag, arg) {
-                        if (!player.getExpansions('shuoye_xinghuan').length) return false;
-                        if (player.isTempBanned('shuoye_shenhe')) return false;
+                    skillTagFilter(player, tag) {
+                        if (!lib.skill.shuoye_shenhe_use.canConvert(player)) return false;
+                        const names = player.getStorage('shuoye_shenhe');
+                        if (tag === 'respondSha') return names.includes('sha');
+                        if (tag === 'respondShan') return names.includes('shan');
+                        return names.includes('tao') || names.includes('jiu') && _status.event.dying === player;
                     },
                     order: 2,
                     result: {
@@ -11338,44 +11538,77 @@ shuoye_weituan: {
                 },
             },
             use_backup: {},
+            cast: {
+                trigger: { player: ['useCard', 'respond'] },
+                silent: true,
+                filter(event) {
+                    return !!event.card?.storage?.shuoye_shenhe;
+                },
+                async content(event, trigger, player) {
+                    lib.shuoyeHeroFx(player, 'ishCast', trigger.name === 'respond' ? -1 : 1);
+                },
+            },
+            cool: {
+                trigger: { player: 'useCardAfter' },
+                forced: true,
+                popup: false,
+                filter(event) {
+                    return !!event.card?.storage?.shuoye_shenhe && get.type(event.card) === 'trick' && event.targets?.length > 1;
+                },
+                async content(event, trigger, player) {
+                    // 失效和恢复均使用固定技能 ID。单独的禁用原因不会解除其他技能造成的封锁。
+                    player.addTempSkill('shuoye_shenhe_rest', 'phaseAfter');
+                    game.broadcastAll(function (seat) {
+                        if (lib.skill.shuoye_shenhe) seat.disableSkill('shuoye_shenhe_rest', 'shuoye_shenhe');
+                    }, player);
+                    lib.skill.shuoye_yuanchu.remember(player);
+                    lib.shuoyeHeroFx(player, 'ishSeal');
+                },
+            },
+            rest: {
+                charlotte: true,
+                name: '神核·沉寂',
+                mark: true,
+                marktext: '寂',
+                intro: { content: '本回合内〖神核〗失效' },
+                onremove(player) {
+                    game.broadcastAll(function (seat) { seat.enableSkill('shuoye_shenhe_rest'); }, player);
+                    lib.skill.shuoye_yuanchu.remember(player);
+                },
+            },
         },
     },
 //#noname-kit-end skill:shuoye_shenhe
 //#noname-kit-begin skill:shuoye_shanyao
     shuoye_shanyao: {
         derivation: 'shuoye_huangguan',
-        trigger: {
-            player: 'phaseBegin',
-        },
+        trigger: { player: 'phaseBegin' },
         forced: true,
         juexingji: true,
-        skillAnimation: true,
-        animationColor: "gray",
+        // 专属星云演出在各端异步绘制，避开 $skill 的全屏遮挡与额外等待。
         filter(event, player) {
             return player.maxHp >= 10;
         },
         async content(event, trigger, player) {
             player.awakenSkill(event.name);
             lib.shuoyeHeroFx(player, 'nova');
-            player.addSkills('shuoye_huangguan');
+            await player.changeSkills(['shuoye_huangguan'], ['shuoye_shanyao']);
+            lib.skill.shuoye_yuanchu.remember(player);
         },
-        ai: {
-            combo: ['shuoye_yuanchu', 'shuoye_xinghuan'],
-        },
+        ai: { combo: ['shuoye_yuanchu', 'shuoye_xinghuan'] },
         group: 'shuoye_shanyao_draw',
         subSkill: {
             draw: {
-                trigger: {
-                    global: ['useCard', 'respond'],
-                },
+                trigger: { global: ['useCard', 'respond'] },
                 forced: true,
                 filter(event, player) {
-                    return typeof get.number(event.card, false) == "number"
-                        && player.getStorage('shuoye_yuanchu').includes(get.number(event.card));
+                    const n = get.number(event.card);
+                    return Number.isInteger(n) && player.getStorage('shuoye_yuanchu').includes(n);
                 },
                 async content(event, trigger, player) {
+                    lib.shuoyeHeroFx(player, 'ishGleam', get.number(trigger.card));
                     await player.draw();
-                    player.gainMaxHp();
+                    await player.gainMaxHp();
                 },
             },
         },
@@ -11388,55 +11621,56 @@ shuoye_weituan: {
         subSkill: {
             limit: {
                 trigger: {
-                    player: "loseAfter",
-                    global: ["equipAfter", "addJudgeAfter", "gainAfter", "loseAsyncAfter", "addToExpansionAfter"],
+                    player: ['loseAfter', 'changeSkillsAfter', 'shuoye_yuanchuAfter', 'shuoye_yuanchu_roundAfter'],
+                    global: ['equipAfter', 'addJudgeAfter', 'gainAfter', 'loseAsyncAfter', 'addToExpansionAfter'],
                 },
                 forced: true,
                 popup: false,
                 charlotte: true,
+                priority: 2,
                 filter(event, player) {
-                    var evt = event.getl(player);
-                    if (!evt || !evt.hs || evt.hs.length == 0 || player.countCards("h") >= player.getStorage('shuoye_yuanchu').length) return false;
-                    var evt = event;
-                    for (var i = 0; i < 4; i++) {
-                        evt = evt.getParent("shuoye_huangguan_limit");
-                        if (evt.name != "shuoye_huangguan_limit") return true;
-                    }
-                    return false;
+                    if (player.countCards('h') >= player.getStorage('shuoye_yuanchu').length) return false;
+                    // 防止替换摸牌或得牌即弃置类技能把本次补牌再次送进同一事件链。
+                    if (event.getParent('shuoye_huangguan_limit', true)) return false;
+                    if (event.name === 'changeSkills') return event.addSkill.includes('shuoye_huangguan');
+                    if (event.name === 'shuoye_yuanchu' || event.name === 'shuoye_yuanchu_round') return true;
+                    return !!event.getl?.(player)?.hs?.length;
                 },
                 async content(event, trigger, player) {
-                    if (player.getStorage('shuoye_yuanchu').length) player.drawTo(player.getStorage('shuoye_yuanchu').length);
+                    const n = player.getStorage('shuoye_yuanchu').length, missing = n - player.countCards('h');
+                    if (missing <= 0) return;
+                    lib.shuoyeHeroFx(player, 'ishRefill', missing);
+                    await player.drawTo(n);
                 },
             },
             use: {
                 trigger: {
-                    player: "loseAfter",
-                    global: ["equipAfter", "addJudgeAfter", "gainAfter", "loseAsyncAfter", "addToExpansionAfter"],
+                    player: 'loseAfter',
+                    global: ['equipAfter', 'addJudgeAfter', 'gainAfter', 'loseAsyncAfter', 'addToExpansionAfter'],
                 },
                 direct: true,
                 filter(event, player) {
-                    const evt = event.getl(player);
-                    return evt && evt.player == player && evt.cards2 && evt.cards2.length;
+                    if (!event.getl?.(player)?.cards2?.length) return false;
+                    // useResult 在消耗实体牌之前记录 logSkill。取消不占次数，追打本身失去牌也不会递归。
+                    return !player.hasHistory('useSkill', evt => evt.skill === 'shuoye_huangguan_use');
                 },
                 async content(event, trigger, player) {
-                    const { bool } = await player.chooseToUse(function (card) {
-                        return lib.filter.cardEnabled(card, _status.event.player, _status.event);
-                    })
-                        .set('oncard', (card, player) => {
-                            player.tempBanSkill('shuoye_huangguan_use', false, false)
-                        }).forResult();
-                    if (bool) {
-                        player.gainMaxHp();
-                    }
+                    const { bool, card } = await player.chooseToUse('皇冠：你可以使用一张牌，然后增加1点体力上限')
+                        .set('logSkill', 'shuoye_huangguan_use').forResult();
+                    if (!bool || !card) return;
+                    lib.shuoyeHeroFx(player, 'ishCrown');
+                    await player.gainMaxHp();
                 },
             },
             hujia: {
-                trigger: {
-                    player: 'loseMaxHpBegin',
-                },
+                trigger: { player: 'loseMaxHpAfter' },
                 forced: true,
+                filter(event) {
+                    return event.changedMaxHp < 0;
+                },
                 async content(event, trigger, player) {
-                    player.changeHujia();
+                    await player.changeHujia(1);
+                    lib.shuoyeHeroFx(player, 'ishGuard');
                 },
             },
         },
@@ -21268,11 +21502,11 @@ shuoye_diedai: {
         popup: false,
         silent: true,
         buildMachine() {
-                    if (!document.getElementById("szs-style-jade-6")) {
+                    if (!document.getElementById("szs-style-jade-7")) {
                         const style = document.createElement("style");
-                        style.id = "szs-style-jade-6";
+                        style.id = "szs-style-jade-7";
                         style.innerHTML = [
-                            ".szs-standby{visibility:hidden;transition:none!important}.szs-standby.szs-prepaint{visibility:visible;opacity:.001;transform:translateZ(0)}.szs-standby *,.szs-standby *:before,.szs-standby *:after{animation:none!important;transition:none!important}.szs-standby,.szs-overlay{contain:strict;position:fixed;left:0;top:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.62);opacity:0;transition:opacity .25s linear;pointer-events:none;font-family:sans-serif;}",
+                            ".szs-overlay{contain:strict;position:fixed;left:0;top:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.62);opacity:0;transition:opacity .25s linear;pointer-events:none;font-family:sans-serif;}",
                             ".szs-overlay.show{opacity:1}.szs-overlay .szs-machine{animation:szsEnter .35s cubic-bezier(.2,1.4,.4,1) 60ms backwards}@keyframes szsEnter{from{transform:scale(var(--szs-from))}}.szs-overlay .szs-door{animation:szsOpen .26s linear var(--open) both}@keyframes szsOpen{to{transform:translateX(var(--side));opacity:0}}.szs-overlay .szs-strip{animation:szsRoll .32s linear 12}@keyframes szsRoll{from{transform:translateY(-400px)}to{transform:translateY(0)}}",
                             ".szs-machine{position:relative;width:760px;height:480px;border-radius:26px;background:linear-gradient(160deg,#036849,#00271f 60%);border:4px solid #f5c451;box-shadow:0 0 26px rgba(52,255,147,.58),inset 0 0 30px rgba(16,255,126,.38);display:flex;flex-direction:column;align-items:center;padding:40px 20px 12px;box-sizing:border-box;transform:scale(.85);transition:none;}",
                             ".szs-machine:before,.szs-machine:after{content:'';position:absolute;inset:-4px;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity .3s}.szs-machine:before{box-shadow:0 0 46px rgba(33,255,141,.95),inset 0 0 44px rgba(35,255,135,.65)}.szs-machine.hit:before{opacity:1}.szs-machine.szs-prize:before{box-shadow:0 0 28px #6effb5,inset 0 0 32px #18ab93}.szs-machine.szs-prize:after{box-shadow:0 0 46px #cdff74,inset 0 0 42px #06874d;animation:szsPulse .52s linear alternate 6}@keyframes szsPulse{to{opacity:1}}",
@@ -21328,14 +21562,11 @@ shuoye_diedai: {
                             ".szs-red{color:#c8231c}",
                             ".szs-effectbar{position:absolute;left:14px;right:14px;bottom:12px;min-height:22px;max-height:96px;overflow:hidden;text-align:center;font-size:14px;line-height:1.45;color:#ffe7a8;letter-spacing:1px;}",
                             ".szs-effectbar.fail{color:#ff8080;font-size:18px;font-weight:700;}",
-                            ".szs-particle{position:absolute;left:50%;top:48%;border-radius:50%;pointer-events:none;animation:szsBurst .9s ease-out forwards;}",
-                            "@keyframes szsBurst{0%{opacity:1;transform:translate(-50%,-50%) scale(.4)}100%{opacity:0;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(1.1)}}",
-                            ".szs-ring{position:absolute;left:50%;top:48%;width:46px;height:46px;margin-left:-23px;margin-top:-23px;border-radius:50%;border:3px solid #ffd75e;pointer-events:none;animation:szsRing 1.15s ease-out forwards;}",
-                            "@keyframes szsRing{0%{opacity:.9;transform:scale(.35)}100%{opacity:0;transform:scale(6)}}",
                             ".szs-rainbow{position:absolute;left:50%;top:50%;width:800px;height:520px;margin-left:-400px;margin-top:-260px;border-radius:32px;background:conic-gradient(from 0deg,#00ea90,#dcff71,#00843d,#50ffd7,#00a553,#bdffa3,#00ff80,#00ea90);filter:blur(22px);opacity:0;transition:opacity .5s linear;pointer-events:none;}",
                             "@keyframes szsRainbowSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}",
                             ".szs-glow{position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:0;background:radial-gradient(circle at 50% 42%,var(--szs-glow-color,#ffdc82),transparent 72%);animation:szsGlowBreath 6.4s ease-in-out infinite,szsGlowColor 22s linear infinite;}",
                             "@property --szs-glow-color{syntax:'<color>';inherits:false;initial-value:#ffdc82;}",
+                            ".szs-plates{background:none!important;box-shadow:none;border-color:transparent!important}.szs-plates *:not(.szs-slot){box-sizing:border-box}.szs-plates .szs-plate-back,.szs-plates .szs-lamps>i:before,.szs-plates .szs-rail>div:before,.szs-plates .szs-handle i:before,.szs-plates .szs-panel i:before,.szs-plates .szs-push:before{content:\"\";position:absolute;pointer-events:none;background:var(--szs-sheet) 0 0/880px 1040px no-repeat;border:0;box-shadow:none;border-radius:0}.szs-plates .szs-plate-back{left:-64px;top:-64px;width:880px;height:600px;z-index:-1}.szs-plates .szs-lamps,.szs-plates .szs-rail,.szs-plates .szs-panel,.szs-plates .szs-slot,.szs-plates .szs-push,.szs-plates .szs-track,.szs-plates .szs-handle,.szs-plates .szs-panel i,.szs-plates .szs-rail>div,.szs-plates .szs-handle i{background:none!important;box-shadow:none!important;border-color:transparent!important}.szs-plates .szs-sub{visibility:hidden}.szs-plates .szs-handle:before,.szs-plates .szs-handle:after,.szs-plates .szs-door>div{display:none}.szs-plates .szs-lamps>i:before{background-position:0 -1000px}.szs-plates .szs-rail>div:before{width:40px;height:40px;left:-13px;top:-13px;background-position:-136px -834px}.szs-plates .szs-handle i:before{left:-42px;top:-50px;width:110px;height:155px;background-position:-19px -826px}.szs-plates .szs-panel i{isolation:isolate}.szs-plates .szs-panel i:before{left:-20px;top:-20px;width:102px;height:68px;background-position:-730px -698px;z-index:-1}.szs-plates .szs-panel i.on:before{background-position:-730px -772px}.szs-plates .szs-push{color:transparent;text-shadow:none}.szs-plates .szs-push:before{left:-25px;top:-22px;width:116px;height:103px;background-position:-743px -596px}.szs-plates .szs-door{background:var(--szs-sheet) -635px -610px/880px 1040px no-repeat border-box!important;border:0!important;border-radius:0!important}.szs-plates .szs-ticket.szs-plate-card{background:var(--szs-sheet) var(--szs-x) -610px/880px 1040px no-repeat border-box;border-color:transparent;box-shadow:none}.szs-plates .szs-plate-card .szs-art{background:none;box-shadow:none;border-color:transparent}",
                             "@keyframes szsGlowBreath{0%,100%{opacity:.4}50%{opacity:.78}}",
                             "@keyframes szsGlowColor{0%{--szs-glow-color:#ffdc82}25%{--szs-glow-color:#ff5f4d}50%{--szs-glow-color:#4fe08a}75%{--szs-glow-color:#b56cff}100%{--szs-glow-color:#ffdc82}}",
                         ].join("");
@@ -21434,10 +21665,10 @@ shuoye_diedai: {
                     return {machine, panel, handle, push, slots, title, bar, overlay, reels};
         },
         effect(specs2, labels2, fail, power, jackpot) {
-                    if (!document.body) return;
+                    if (!document.body || document.hidden) return;
                     const {machine, panel, handle, push, title, bar, overlay, reels} =
-                        shuoyeSlotStandby || lib.skill.shuoye_zuosha_anim.buildMachine();
-                    shuoyeSlotStandby = null;
+                        lib.skill.shuoye_zuosha_anim.buildMachine();
+                    shuoyeDressSlots(machine);
                     const zoom = game.documentZoom || 1;
                     const W = (window.innerWidth || document.documentElement.clientWidth) / zoom;
                     const H = (window.innerHeight || document.documentElement.clientHeight) / zoom;
@@ -21451,7 +21682,7 @@ shuoye_diedai: {
                     handle.firstChild.animate?.([{transform:"perspective(360px) rotateX(0deg)"},{transform:"perspective(360px) rotateX(-162deg)",offset:.49},{transform:"perspective(360px) rotateX(-162deg)",offset:.61},{transform:"perspective(360px) rotateX(0deg)"}],{duration:850,delay:100,easing:"ease-in-out"});
                     push.animate?.([{transform:"translateY(0)"},{transform:"translateY(5px) scale(.92)"},{transform:"translateY(0)"}],{duration:320,delay:3340});
                     for (let index=0;index<3;index++) setTimeout(()=>panel.children[index].classList.add("on"), 750+980*index);
-                    const rainbow = document.createElement("div");
+                    const rainbow = shuoyeSlotLight();
                     rainbow.className = "szs-rainbow";
                     rainbow.style.opacity = "0";
                     overlay.insertBefore(rainbow, machine);
@@ -21479,6 +21710,11 @@ shuoye_diedai: {
                                     club:["♣","#012b25","#17b083","#082f24"],
                                     spade:["♠","#101641","#485fcd","#13183c"]
                                 })[spec.suit] || ["","black","#666","black"];
+                                const plateIndex = ["heart", "diamond", "club", "spade"].indexOf(spec.suit);
+                                if (plateIndex >= 0) {
+                                    card.style.setProperty("--szs-x", (-10 - 154 * plateIndex) + "px");
+                                    card.classList.add("szs-plate-card");
+                                }
                                 card.style.setProperty("--ink",ink);
                                 card.style.setProperty("--glow",glow);
                                 card.style.setProperty("--pip",fg);
@@ -21524,65 +21760,9 @@ shuoye_diedai: {
                     }
                     } catch (e) { console.warn("[朔夜] 机台展示牌", e); }
                     if (!overlay.isConnected) document.body.appendChild(overlay);
-                    const palette = ["#d0ff86","#efffbb","#9aff9d","#22ffab","#68fff0","#ffd880","#ffffff"];
-                    const spawnBurst = function (count, baseDistance, sizeScale) {
-                        for (let i = 0; i < count; i++) {
-                            const particle = document.createElement("div");
-                            particle.className = "szs-particle";
-                            const color = palette[Math.floor(Math.random() * palette.length)];
-                            const size = (5 + Math.random() * 10) * sizeScale;
-                            const angle = Math.random() * Math.PI * 2;
-                            const distance = baseDistance + Math.random() * baseDistance;
-                            particle.style.width = size + "px";
-                            particle.style.height = size + "px";
-                            particle.style.background = "radial-gradient(circle at 30% 30%, #ffffff, " + color + " 55%, transparent 100%)";
-                            particle.style.boxShadow = "0 0 7px " + color;
-                            if (Math.random() < 0.35) particle.style.borderRadius = "2px";
-                            particle.style.setProperty("--dx", Math.cos(angle) * distance + "px");
-                            particle.style.setProperty("--dy", Math.sin(angle) * distance + "px");
-                            particle.style.animationDuration = (0.72 + Math.random() * 0.6).toFixed(2) + "s";
-                            particle.style.animationDelay = (Math.random() * 0.18).toFixed(2) + "s";
-                            machine.appendChild(particle);
-                            (function (node) {
-                                setTimeout(function () {
-                                    if (node.parentNode) node.parentNode.removeChild(node);
-                                }, 1900);
-                            })(particle);
-                        }
-                    };
-                    const spawnRings = function (count) {
-                        for (let i = 0; i < count; i++) {
-                            const ring = document.createElement("div");
-                            ring.className = "szs-ring";
-                            ring.style.borderColor = palette[Math.floor(Math.random() * palette.length)];
-                            ring.style.animationDelay = (i * 0.12).toFixed(2) + "s";
-                            machine.appendChild(ring);
-                            (function (node) {
-                                setTimeout(function () {
-                                    if (node.parentNode) node.parentNode.removeChild(node);
-                                }, 2300);
-                            })(ring);
-                        }
-                    };
-                    const playEffects = function () {
-                        if (power <= 0) return;
-                        const base = 9 + power * 6;
-                        spawnBurst(base, 150, 1);
-                        spawnRings(Math.max(2, power));
-                        setTimeout(function () {
-                            spawnBurst(Math.round(base * 0.85), 210, 1.15);
-                        }, 420);
-                        setTimeout(function () {
-                            spawnBurst(Math.round(base * 0.65), 260, 0.9);
-                            spawnRings(power + 1);
-                        }, 860);
-                        if (power >= 2) {
-                            setTimeout(function () {
-                                spawnBurst(Math.round(base * 0.55), 300, 1.25);
-                            }, 1280);
-                        }
-                    };
+                    const playEffects = () => shuoyeSlotBurst(machine, power);
                     setTimeout(function () {
+                        if (!overlay.isConnected) return;
                         if (fail) {
                             bar.classList.add("fail");
                         } else {
@@ -21594,7 +21774,7 @@ shuoye_diedai: {
                                 rainbow.style.animation = "szsRainbowSpin 7s linear -3.8s infinite";
                             rainbow.style.opacity = "0.38";
                             } catch (e) {}
-                            playEffects();
+                            try { playEffects(); } catch (err) { console.warn("[朔夜] 机台粒子", err); }
                         }
                         if (jackpot) {
                             title.textContent = "大 当 り";
@@ -21608,7 +21788,6 @@ shuoye_diedai: {
                     }, 7000);
                     setTimeout(function () {
                         if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
-                        shuoyePrepareSlots();
                     }, 7450);
         },
     },
@@ -42579,7 +42758,10 @@ if (!lib.shuoyeHzyr) {
             };
             const pEl = toEl(player);
             if (!pEl) return;
-            if (!document || !document.createElement) return;
+            if (typeof document === "undefined" || document.hidden || lib.config?.animation === false ||
+                window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
+            if (lib.shuoyeArt?.compactStage?.(1, lib.config?.low_performance) &&
+                lib.shuoyeArt.play(pEl, "blackPulse", { config: lib.config })) return;
 
             // 角色节点的布局尺寸：offsetWidth 不受页面缩放影响，正好当局部坐标系的基准
             const box = Math.max(pEl.offsetWidth || 0, pEl.offsetHeight || 0) || 100;
@@ -42610,6 +42792,11 @@ if (!lib.shuoyeHzyr) {
                 `width:${size}px;height:${size}px;margin:${-half}px 0 0 ${-half}px;` +
                 'pointer-events:none;overflow:visible;z-index:1000;';
             pEl.appendChild(wrap);
+            try {
+                lib.shuoyeArt?.play(wrap, "blackPulse", {
+                    config: lib.config, owner: pEl, side: Math.min(pEl.offsetWidth, pEl.offsetHeight) || 100,
+                });
+            } catch (err) { console.warn("[朔夜] 使用原版黑闪特效", err); }
 
             /* 红色辉光滤镜（单独放一个隐藏 svg，每道闪电各自的 svg 用 url(#id) 引用） */
             const fid = 'shuoye-hsfx-' + Math.random().toString(36).slice(2, 8);
@@ -42976,8 +43163,5 @@ try {
     }
 } catch (e) {}
 
-if (typeof window !== "undefined" && typeof document !== "undefined") {
-    if (window.requestIdleCallback) window.requestIdleCallback(shuoyePrepareSlots, {timeout: 4000});
-    else setTimeout(shuoyePrepareSlots, 3000);
-}
+// 仅在秤金次入场或首次使用时预解码一张图。
 export default skills;

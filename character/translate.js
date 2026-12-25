@@ -490,11 +490,11 @@ const translates = {
 
 //#noname-kit-begin translate:shuoye_yuanchu
     shuoye_yuanchu:'原初',
-    shuoye_yuanchu_info:'持恒技，当其他角色使用一张未被〖原初〗记录点数的牌指定你为目标时，你记录之并令词牌对你无效。当你造成伤害时，你可以减少一项〖原初〗记录令伤害加一。每轮开始时你增加或减少一项〖原初〗记录。',
+    shuoye_yuanchu_info:'持恒技，当其他角色使用一张未被〖原初〗记录点数的牌指定你为目标时，你记录之并令此牌对你无效。当你造成伤害时，你可以减少一项〖原初〗记录令伤害加一。每轮开始时你增加或减少一项〖原初〗记录。',
 //#noname-kit-end translate:shuoye_yuanchu
 //#noname-kit-begin translate:shuoye_xinghuan
     shuoye_xinghuan:'星环',
-    shuoye_xinghuan_info:`出牌阶开始时，你可以将手牌中至多X张牌置于武将牌上，称为“环区”（X为${get.poptip("shuoye_yuanchu")}记录数且小于你的体力上限），然后失去等量的体力上限。你使用“环区”内的牌无次数限制。`,
+    shuoye_xinghuan_info:`出牌阶段开始时，你可以将手牌中至多X张牌置于武将牌上，称为“环区”（X为${get.poptip("shuoye_yuanchu")}记录数且小于你的体力上限），然后失去等量的体力上限。你使用“环区”内的牌无次数限制。`,
 //#noname-kit-end translate:shuoye_xinghuan
 //#noname-kit-begin translate:shuoye_shenhe
     shuoye_shenhe:'神核',
