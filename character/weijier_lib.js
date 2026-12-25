@@ -2063,58 +2063,8 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
     };
 }
 
-// 【上挑坠击】等“获得牌”不可被取消 / 不可被改由他人获得：
-// 另一侧技能封获得牌是典型的 `trigger: {global:"gainBegin"}` → `trigger.cancel()`，
-// “改为由其获得”则是把 `trigger.player` 改掉。
-// 事件上打 shuoyeWjUnstealable 标记后，由 content.gain 数组的头一个步骤把
-// cancel / filterStop / player 三条通路锁死（与【绝毁伤害】 skill.js:2446 一带同款写法）。
-try {
-    const gainContent = lib.element.content.gain;
-    if (Array.isArray(gainContent) && !gainContent._shuoyeWjUnstealableGuard) {
-        const step = function (event, trigger, player) {
-            try {
-                if (!event || !event.shuoyeWjUnstealable) return;
-                // 不能把事件对象本身返回：有的扩展写 `await trigger.cancel()`，await 事件会转成
-                // parent.waitNext()，而父事件正在等这次获得结束，两边互等就会把游戏卡死。
-                // 这里给一个非 thenable 的占位对象（await 立即完成，.set() 链式也能走）。
-                event.cancel = function () {
-                    return {
-                        cancelled: false,
-                        set() {
-                            return this;
-                        },
-                        forResult() {
-                            return Promise.resolve({ bool: false });
-                        },
-                    };
-                };
-                event.filterStop = function () {
-                    return false;
-                };
-                let holder = event.player;
-                Object.defineProperty(event, "player", {
-                    configurable: true,
-                    enumerable: true,
-                    get: function () {
-                        return holder;
-                    },
-                    set: function () {},
-                });
-            } catch (e) {}
-        };
-        step._shuoyeWjGainGuard = true;
-        gainContent.unshift(step);
-        gainContent._shuoyeWjUnstealableGuard = true;
-    }
-} catch (e) {}
-
-// 【虚界技】获得的牌不可被取消 / 不可被改由他人获得
-// （鸽府【前龙门】在 gainBegin 里 trigger.cancel()，【星锢】在 gainBefore 里把牌改给自己）：
-//   · 只在 content.gain 里打补丁没用：【前龙门】(鸽府包 card/card.js:917 起) 触发在 gainBegin，
-//     cancel() 会当场 finish() 事件，content.gain 根本不会执行 ——【拿手好戏】每轮发的阎魔刀
-//     就是这样被吃掉的（旧日志还照打“获得了阎魔刀”）。
-//   · 所以在 gainBefore（firstDo，早于 gainBegin）先把 cancel / filterStop / player 锁死，
-//     并登记“正在被保护的获得”：其他角色另开一次 gain 抢同一张牌（【星锢】那种写法）直接终止。
+// 【虚界技】保护已经发起的摸牌和获得。摸牌清零发生在 drawBegin，此时还没有 gain。
+// 【拿手好戏】和【上挑坠击】标记的单次获得也走同一条路径，不改全体玩家的 content.gain。
 {
     // 正在保护中的获得：[{ event, cards, owner }]
     const lockedGains = [];
@@ -2146,18 +2096,93 @@ try {
             return false;
         }
     };
-    // 返回 "protect"（保护这次获得）/ "block"（有人在抢被保护的牌）/ false
-    const gainGuardMode = function (event, player) {
-        if (!event || !player || event.name != "gain") return false;
-        if (!Array.isArray(event.cards) || !event.cards.length) return false;
-        // 只在“获得者本人”那一份触发里处理，其它角色那一次直接跳过
-        if (event.player !== player) return false;
-        if (event.shuoyeWjUnstealable) return "protect";
-        if (isXujiePlayer(player)) return "protect";
-        const cards = flattenGainCards(event.cards);
-        if (!cards.length) return false;
-        const hit = pruneLockedGains().some((item) => item.owner !== player && cards.some((card) => item.cards.includes(card)));
-        return hit ? "block" : false;
+    // 只由事件的获得者处理一次。另一名角色在取得完成前另开 gain 抢同一张牌也要挡住。
+    lib.shuoyeWj.gainGuardMode = function (event, player) {
+        if (!event || !player || event.player !== player) return false;
+        if (event.name === "draw") return event.num > 0 && isXujiePlayer(player) ? "protect" : false;
+        if (event.name !== "gain" || !Array.isArray(event.cards) || !event.cards.length) return false;
+        const locks = pruneLockedGains();
+        if (locks.length) {
+            const cards = flattenGainCards(event.cards);
+            if (locks.some(item => item.owner !== player && cards.some(card => item.cards.includes(card)))) return "block";
+        }
+        return (event.shuoyeWjUnstealable || isXujiePlayer(player)) ? "protect" : false;
+    };
+    lib.shuoyeWj.protectAcquisition = function (evt) {
+        // 只拦 Before / Begin 触发队列中的外部干涉。编译器正常收尾、无有效牌提前结束、
+        // 引擎切换 tempEvent 都要放行，否则可能重复执行、卡住或凭空生成牌。
+        const pending = () => !!evt._triggering && !evt.finished && !evt.manager?.tempEvent;
+        // 不返回事件本身，避免 await trigger.cancel() 等待当前触发队列而相互阻塞。
+        const kept = {
+            cancelled: false,
+            set() { return this; },
+            forResult() { return Promise.resolve({ bool: false }); },
+        };
+        for (const key of ["cancel", "finish", "untrigger"]) {
+            const original = evt[key];
+            Object.defineProperty(evt, key, {
+                configurable: true, writable: true, enumerable: false,
+                value(...args) {
+                    if (!pending()) return original.apply(this, args);
+                    if (key === "cancel" && !args[2]) game.log(this.player, "的", "#g【虚界技】", "使获得的牌不可被取消");
+                    return kept;
+                },
+            });
+        }
+        // 触发队列还会检查 filterStop。不要把事件上的本地回调发给联机客机。
+        Object.defineProperty(evt, "filterStop", {
+            configurable: true, enumerable: false, writable: true, value: () => false,
+        });
+        const owner = evt.player;
+        Object.defineProperty(evt, "player", {
+            configurable: true, enumerable: true,
+            get() { return owner; },
+            set() {},
+        });
+        if (evt.name === "draw") {
+            // 保留正常摸牌增减，不能把已经发起的正数摸牌直接清零。
+            let num = evt.num;
+            Object.defineProperty(evt, "num", {
+                configurable: true, enumerable: true,
+                get() { return num; },
+                set(value) { if (!pending() || value > 0) num = value; },
+            });
+            return;
+        }
+        const initial = evt.cards.slice();
+        const cards = flattenGainCards(initial);
+        const lock = { event: evt, cards, owner };
+        if (cards.length) lockedGains.push(lock);
+        // 有的技能直接清空数组或 splice。交给原版 gain 前补回被截走的牌；
+        // 随后照常处理装备销毁、原持有者未失去牌等情况，不能干预到手后的拆顺。
+        let list = evt.cards;
+        const content = evt.content;
+        Object.defineProperty(evt, "cards", {
+            configurable: true, enumerable: true,
+            get() { return list; },
+            set(value) { if (Array.isArray(value) && value.length) list = value; },
+        });
+        evt.content = async function (...args) {
+            evt.content = content;
+            try {
+                const present = new Set(list);
+                if (!initial.every(card => present.has(card))) list = [...new Set([...initial, ...list])];
+                Object.defineProperty(evt, "cards", { configurable: true, enumerable: true, writable: true, value: list });
+                return await content.apply(this, args);
+            } finally {
+                const index = lockedGains.indexOf(lock);
+                if (index !== -1) lockedGains.splice(index, 1);
+            }
+        };
+    };
+    lib.shuoyeWj.blockAcquisition = function (evt, player) {
+        const cards = flattenGainCards(evt.cards);
+        const item = pruneLockedGains().find(i => i.owner !== player && cards.some(card => i.cards.includes(card)));
+        if (!item) return;
+        // 不派发 gainCancelled，避免触发【后龙门】等取消收益。
+        evt.untrigger(true);
+        evt.finish();
+        game.log(item.owner, "的", "#g【虚界技】", "使其获得的牌不可被夺取");
     };
     lib.skill.shuoye_wj_xujie_gainguard = {
         charlotte: true,
@@ -2170,86 +2195,14 @@ try {
         // 按座次插入顺序排，别人先手的 firstDo 取消技能就可能跑到我们前面。
         firstDo: true,
         _priority: 9999999,
-        trigger: { global: "gainBefore" },
+        trigger: { global: ["drawBefore", "gainBefore"] },
         filter(event, player) {
-            return !!gainGuardMode(event, player);
+            return !!lib.shuoyeWj.gainGuardMode(event, player);
         },
         async content(event, trigger, player) {
-            const mode = gainGuardMode(trigger, player);
-            if (mode == "protect") {
-                // 锁死“取消 / 终止 / 改由他人获得”三条通路（与【绝毁伤害】skill.js:2446 一带同款写法）
-                try {
-                    // 返回值给一个“非 thenable”的占位对象：
-                    //   · 引擎的 cancel 返回的是 gainCancelled 事件，其它扩展里有 `await trigger.cancel()` 的写法；
-                    //     若把事件对象本身返回回去，await 会转成 parent.waitNext()，而父事件正在等这次获得结束，
-                    //     两边互等会把游戏卡死。这个占位对象不是 thenable，await 会立即完成。
-                    //   · `trigger.cancel().set(...)` 这类链式写法也照样能走（set 直接返回自己）。
-                    const kept = {
-                        cancelled: false,
-                        set() {
-                            return kept;
-                        },
-                        forResult() {
-                            return Promise.resolve({ bool: false });
-                        },
-                    };
-                    trigger.cancel = function (all, target, notrigger) {
-                        if (!notrigger) {
-                            try {
-                                game.log(this.player, "的", "#g【虚界技】", "使获得的牌不可被取消");
-                            } catch (e) {}
-                        }
-                        return kept;
-                    };
-                    trigger.filterStop = function () {
-                        return false;
-                    };
-                    let holder = trigger.player;
-                    Object.defineProperty(trigger, "player", {
-                        configurable: true,
-                        enumerable: true,
-                        get: function () {
-                            return holder;
-                        },
-                        set: function () {},
-                    });
-                    // 另一种“取消获得”的写法不走 cancel()，而是直接把牌清空：trigger.cards = []
-                    // （本包【揽天】就是这种）。这里把 cards 锁成“不能赋成空数组”；
-                    // 引擎自己只会就地 splice 掉被销毁 / 已离手的牌，不会给它赋空数组，所以不受影响。
-                    let holderCards = trigger.cards;
-                    Object.defineProperty(trigger, "cards", {
-                        configurable: true,
-                        enumerable: true,
-                        get: function () {
-                            return holderCards;
-                        },
-                        set: function (value) {
-                            if (Array.isArray(value) && !value.length && Array.isArray(holderCards) && holderCards.length) return;
-                            holderCards = value;
-                        },
-                    });
-                } catch (e) {}
-                const cards = flattenGainCards(trigger.cards);
-                if (cards.length && !lockedGains.some((item) => item.event === trigger)) {
-                    lockedGains.push({ event: trigger, cards: cards, owner: trigger.player });
-                }
-                return;
-            }
-            // block：有人想把被保护的牌改给自己（【星锢】那种）。
-            // 直接收掉这次获得（不触发 gainCancelled），
-            // 避免对面因此再触发【后龙门】一类的“获得被取消时”技能。
-            const cards = flattenGainCards(trigger.cards);
-            const item = pruneLockedGains().find((i) => i.owner !== player && cards.some((card) => i.cards.includes(card)));
-            try {
-                // 直接走引擎的 untrigger + finish，不经过 cancel：
-                //   · 与 cancel(true, null, true) 等价（_triggered 置 5 后 finish，不触发 gainCancelled）；
-                //   · 不会被其它包改写的 cancel 补丁（例如按事件 type 提前 return 的那种）挡掉。
-                if (typeof trigger.untrigger == "function") trigger.untrigger(true);
-                trigger.finish();
-            } catch (e) {}
-            try {
-                game.log(item && item.owner ? item.owner : player, "的", "#g【虚界技】", "使其获得的牌不可被夺取");
-            } catch (e) {}
+            const mode = lib.shuoyeWj.gainGuardMode(trigger, player);
+            if (mode === "protect") lib.shuoyeWj.protectAcquisition(trigger);
+            else if (mode === "block") lib.shuoyeWj.blockAcquisition(trigger, player);
         },
     };
 }

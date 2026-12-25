@@ -339,6 +339,16 @@ lib.shuoyeHytz = {
             target.storage.shuoye_hytz_duoshi_round = game.roundNumber;
         } catch (e) {}
     },
+    // 两种堕世共用禁牌处理。虚界只免疫禁牌，后面的用牌、未造成伤害时弃置装备照常结算。
+    applyDuoshiBan(player, target) {
+        if (lib.shuoyeWj?.isXujie?.(target)) {
+            game.log(target, "的", "#g【虚界技】", "免疫了", "#g【堕世】", "的禁牌效果");
+            return;
+        }
+        target.addTempSkill("shuoye_hytz_nogain", "roundStart");
+        target.markSkill("shuoye_hytz_nogain");
+        game.log(player, "的", "#g堕世", "令", target, "本轮不可再获得牌");
+    },
 };
 
 // ============================================================================
@@ -1371,8 +1381,11 @@ const skills = {
             try {
                 want = !!(target && target.isIn() && !target.isDead() && get.attitude(player, target) < 0);
             } catch (e) {}
+            const prompt = lib.shuoyeWj?.isXujie?.(target)
+                ? get.translation(target) + "免疫禁牌。对其使用一张牌"
+                : "令" + get.translation(target) + "本轮不可再获得牌，并对其使用一张牌";
             event.result = await player
-                .chooseBool("###堕世###令" + get.translation(target) + "本轮不可再获得牌，并对其使用一张牌；若此牌未造成伤害，令其弃置除手牌外区域内所有牌。")
+                .chooseBool("###堕世###" + prompt + "；若此牌未造成伤害，令其弃置除手牌外区域内所有牌。")
                 .set("shuoyeHytzWant", want)
                 // 联机：ai 函数会下发到客机，不能闭包引用外层变量；改从事件属性读
                 .set("ai", function () {
@@ -1385,11 +1398,7 @@ const skills = {
             if (!target || !target.isIn() || target.isDead()) return;
             lib.shuoyeHytz.markDuoshiUsed(target);
             // 1) 本轮不可再获得牌
-            try {
-                target.addTempSkill("shuoye_hytz_nogain", "roundStart");
-                target.markSkill("shuoye_hytz_nogain");
-            } catch (e) {}
-            game.log(player, "的", "#g堕世", "令", target, "本轮不可再获得牌");
+            lib.shuoyeHytz.applyDuoshiBan(player, target);
             // 2) 对其使用一张牌
             if (!player.isIn() || player.isDead() || !target.isIn() || target.isDead()) return;
             let hasCard = false;
@@ -1666,8 +1675,11 @@ const skills = {
             if (!list.length || !lib.shuoyeHytz.isXinDead(player) ||
                 player.storage.shuoye_hytz_fallen_turn === game.phaseNumber) return;
             const who = list.length === 1 ? get.translation(list[0]) : "其中一名其他目标";
+            const ban = list.some(t => lib.shuoyeWj?.isXujie?.(t))
+                ? "本轮目标不能再获得牌，虚界技持有者免疫此项。"
+                : "本轮其不能再获得牌。";
             const choice = await player.chooseBool(
-                "###是否对" + who + "发动【堕世】？###本轮其不能再获得牌。若【" + get.translation(trigger.card) +
+                "###是否对" + who + "发动【堕世】？###" + ban + "若【" + get.translation(trigger.card) +
                 "】未对其造成伤害，弃置其装备区和判定区的所有牌。"
             ).set("shuoyeHytzWant", list.some(t => get.attitude(player, t) < 0))
                 .set("ai", function () { return !!get.event().shuoyeHytzWant; })
@@ -1709,11 +1721,7 @@ const skills = {
                 if (seat && seat.storage) seat.storage.shuoye_hytz_fallen_turn = turn;
             }, player, game.phaseNumber);
             lib.shuoyeHytzFx.strike(player, [target]);
-            try {
-                target.addTempSkill("shuoye_hytz_nogain", "roundStart");
-                target.markSkill("shuoye_hytz_nogain");
-            } catch (e) {}
-            game.log(player, "的", "#g堕世", "令", target, "本轮不可再获得牌");
+            lib.shuoyeHytz.applyDuoshiBan(player, target);
             // 记到本次 useCard 事件上，等结算完（useCardAfter）再判定是否对该目标造成过伤害
             try {
                 trigger.shuoye_hytz_fallen = {
@@ -1785,7 +1793,8 @@ const skills = {
         },
         trigger: { player: ["drawBegin", "gainBegin"] },
         filter(event, player) {
-            return true;
+            // 兼容此前已挂禁牌后才获得虚界技的情况，避免误报“无法摸牌”。
+            return !event.shuoyeWjUnstealable && !lib.shuoyeWj?.isXujie?.(player);
         },
         async content(event, trigger, player) {
             if (trigger.name == "draw") {
@@ -1796,7 +1805,12 @@ const skills = {
             trigger.finish();
             game.log(player, "因", "#g堕世", "本轮不可再获得牌");
         },
-        ai: { nogain: true },
+        ai: {
+            nogain: true,
+            skillTagFilter(player) {
+                return !lib.shuoyeWj?.isXujie?.(player);
+            },
+        },
     },
     //#noname-kit-end skill:shuoye_hytz_nogain
     //#noname-kit-begin skill:shuoye_hytz_diaoli_timer

@@ -1,6 +1,6 @@
 {
   "version": "0.1.72",
-  "update": "优化阳间模式，新增大量特效",
+  "update": "修复bug，新增大量特效",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -459,7 +459,7 @@
     "character/dynamicTranslate.js": "30ef5426b3ede052daebc968dce847331857f7c3",
     "character/epicThree.js": "2f7110a8640e1307210bcfe1f49cdf3abafa3ee6",
     "character/heroVfx.js": "74def8eb54efbbfa0aa00b2f36aabb70fba9d46b",
-    "character/hunyuantianzun.js": "a63482ca0b339938d9d212d4f0f0bc9507677191",
+    "character/hunyuantianzun.js": "d9454ec04a9b81700fed980383b05a5ad19bb4d8",
     "character/index.js": "72672564170a91353b53ac4d8d5cdb65843140da",
     "character/intro.js": "1f1b254b42a8c41acaa3c40c895c1b6d5bc3a32a",
     "character/izayoi.js": "cf3002d4514f7729ffb3fbdc71fa70a769cd1a23",
@@ -484,7 +484,7 @@
     "character/weijier.js": "fa6ebc15a5bf146b01ab2f06f31a6396fbb07b76",
     "character/weijier_equip.js": "1870d8f55076f323be50c4fa9d0c1801bea732b7",
     "character/weijier_fx.js": "ccf4c56a5d8598516b05b7093f9414adac0d6eb8",
-    "character/weijier_lib.js": "4d82b0dd9d27142f4aeabd6a43f0696db7f56308",
+    "character/weijier_lib.js": "6a87ba3dc8c22bfbd5a2a306a08d30c3f62f181c",
     "character/weijier_rank.js": "cf7a74d382af6c13686f4a5f3bfb454bc9ff16a7",
     "character/weijier_skill.js": "3f5f06135c06d7b115273bf25d7b04456ae83c30",
     "character/weijier_v.js": "5a7bcf93972d383b65d93cb7cadd6bee83fdd34f",
