@@ -24,6 +24,32 @@ function askUpdate(text) {
 	return confirm(text);
 }
 
+async function contentHash(data) {
+	const hash = await crypto.subtle.digest("SHA-1", data);
+	return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function writeVerified(path, data, expected) {
+	const slash = path.lastIndexOf("/");
+	await game.promises.writeFile(data, path.slice(0, slash), path.slice(slash + 1));
+	let saved = await game.promises.readFile(path);
+	// Some mobile writers overwrite the prefix and retain the previous file's tail.
+	if (saved.byteLength > data.byteLength && window.resolveLocalFileSystemURL &&
+		await contentHash(saved.slice(0, data.byteLength)) === expected) {
+		const root = localStorage.getItem("noname_inited");
+		if (root) {
+			await new Promise((resolve, reject) => window.resolveLocalFileSystemURL(root + path, entry =>
+				entry.createWriter(writer => {
+					writer.onerror = reject;
+					writer.onwriteend = resolve;
+					writer.truncate(data.byteLength);
+				}, reject), reject));
+			saved = await game.promises.readFile(path);
+		}
+	}
+	if (await contentHash(saved) !== expected) throw new Error("写入后校验失败：" + path);
+}
+
 // ============ 核心更新流程 ============
 async function performUpdate(isManual, localVersion) {
 	if (_status.connectMode && isManual) {
@@ -152,18 +178,20 @@ async function performUpdate(isManual, localVersion) {
 			const f = updateFiles[i];
 			prog.setProgressValue(i + 1);
 			prog.setFileName(`正在下载：${f}`);
-			const fileUrl = encodeURI(`${p}${REPO}/${f}`);
+			const fileUrl = encodeURI(`${p}${REPO}/${f}`) + "?sha=" + m.files[f];
 			const r = await downloadFileWithRetry(fileUrl);
 			const data = await r.arrayBuffer();
 			const fullPath = `extension/${EXTNAME}/${f}`;
 			const dir = fullPath.split("/").slice(0, -1).join("/");
 			await ensureDir(dir);
-			await game.promises.writeFile(data, dir, fullPath.split("/").pop());
+			if (await contentHash(data) !== m.files[f]) throw new Error("下载内容与清单不符：" + f);
+			await writeVerified(fullPath, data, m.files[f]);
 			await new Promise((resolve) => setTimeout(resolve, 200));
 		}
 
 		// 清单最后写，中途失败还能重试
-		await game.promises.writeFile(JSON.stringify(m, null, 2), `extension/${EXTNAME}`, "manifest.json");
+		const manifestData = new TextEncoder().encode(JSON.stringify(m, null, 2)).buffer;
+		await writeVerified(`extension/${EXTNAME}/manifest.json`, manifestData, await contentHash(manifestData));
 
 		// 清理清单外的旧文件（本地开发文件除外）
 		const clean = async (path, pre = "") => {
@@ -197,6 +225,7 @@ async function performUpdate(isManual, localVersion) {
 		game.reload();
 	} catch (e) {
 		if (prog) prog.remove();
+		alert("朔夜更新未完成：" + (e.message || e));
 		throw e;
 	}
 }
