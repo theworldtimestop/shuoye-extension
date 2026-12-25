@@ -1,5 +1,19 @@
 import { lib } from "noname";
 
+// 独立加载，星魂文件缺失时其他角色仍可播放。
+const starKeys = new Set(["dial", "rewind", "starRise", "starDust", "dreamGift", "dreamVeil", "starFlight", "voidSpear", "voidWard"]);
+let starModule;
+function withStarModule(fn) {
+    starModule ??= import("./starSoulFx.js").catch(err => {
+        console.warn("[朔夜] 天启星魂特效加载失败", err);
+        return null;
+    });
+    return starModule.then(m => { if (m) fn(m); }).catch(err => console.warn("[朔夜] 星魂绘制失败", err));
+}
+lib.shuoyeStarOrbit = (seat, enabled, n, back) => withStarModule(m => {
+    if (enabled) m.mountOrbit(seat, lib.config, { n, back });
+    else m.unmountOrbit(seat);
+});
 let combat;
 lib.shuoyeCombatReady = import("./combatFx.js").then(m => { combat = m; }).catch(err => console.warn("[朔夜] 术式特效加载失败", err));
 const active = new WeakMap();
@@ -19,13 +33,18 @@ lib.shuoyePlayHeroFx = function (targets, kind, ticks, source) {
             const side = Math.min(seat.offsetWidth, seat.offsetHeight) || 120;
             const b = from && seat.getBoundingClientRect();
             const angle = from ? Math.atan2(b.top + b.bottom - from.top - from.bottom, b.left + b.right - from.left - from.right) : -.55;
-            batch.push({seat, side, angle});
+            batch.push({seat, side, angle, source});
         } catch (err) {
             console.warn("[朔夜] 特效初始化失败", kind, err);
         }
     }
     for (const entry of batch) {
-        try { play(entry, kind, ticks, light); }
+        try {
+            if (starKeys.has(kind)) withStarModule(m => {
+                if (entry.seat.isConnected && !document.hidden) m.playStar(entry, kind, ticks, light, lib.config);
+            });
+            else play(entry, kind, ticks, light);
+        }
         catch (err) { console.warn("[朔夜] 画布初始化失败", kind, err); }
     }
 };
@@ -184,35 +203,6 @@ function draw(c, kind, t, ticks, angle) {
                 c.restore();
             }
             break;
-        // 天启星魂：以本次结算后的刻数作终点，逆转时指针退回一格。
-        case "dial":
-        case "rewind": {
-            const back = kind === "rewind";
-            const tint = back ? "#d89aff" : "#75eaff";
-            const step = tau / 12;
-            const hand = ticks + (back ? 1 : -1) * (1 - p);
-            ring(0, 0, 65, 65, tint);
-            ring(0, 0, 53, 53, "#ffdc86", 1);
-            radial(12, i => {
-                const lit = i < ticks;
-                path("M0 -74 L5 -63 0 -54 -5 -63Z", lit ? "#ffe595" : "#424572");
-                path("M0 -71 V-58", lit ? white : tint, 1.5);
-                c.rotate(step / 2);
-                path("M0 -64 V-60", tint, 2);
-            });
-            c.rotate(step * hand);
-            path("M0 -60 L5 -7 0 19 -5 -7Z", tint);
-            path("M0 -57 V0", white, 2);
-            ring(0, 0, 7, 7, white);
-            if (ticks === 12 || ticks === 0) {
-                c.rotate(t * (back ? -1 : 1));
-                radial(12, () => {
-                    c.translate(0, -(back ? 117 - 52 * p : 65 + 52 * p));
-                    path("M0 -15 L2 -2 8 0 2 2 0 15 -2 2 -8 0 -2 -2Z", back ? tint : white);
-                });
-            }
-            break;
-        }
         // 空元之铭：五个字形按原作位置绘制，不依赖设备是否安装生僻字字库。
         case "folio":
         case "book":

@@ -139,13 +139,63 @@ lib.shuoyeCombatAI = {
 };
 
 // 旧版更新清单可能缺绘图文件。广播入口与技能一起注册，渲染器单独加载，缺失不阻断武将包。
-lib.shuoyeHeroReady = import("./heroVfx.js").then(() => lib.shuoyeCombatReady).catch(err => console.warn("[朔夜] 角色特效模块加载失败", err));
+lib.shuoyeHeroModule = import("./heroVfx.js");
+lib.shuoyeHeroReady = lib.shuoyeHeroModule.then(() => lib.shuoyeCombatReady).catch(err => console.warn("[朔夜] 角色特效模块加载失败", err));
+// 星环只保存在本机绘制器中。联机传座位、刻数和回转方向，不传画布、回调或 storage。
+lib.shuoyeStarLocal = function (seat, enabled, count, back) {
+    if (!seat) return;
+    lib.shuoyeHeroModule.then(() => lib.shuoyeStarOrbit?.(seat, enabled, count, back))
+        .catch(err => console.warn("[朔夜] 星环更新失败", err));
+};
+lib.shuoyeRestoreOrbits = function (list) {
+    // reinit 先执行 postReconnect，再建立 lib.playerOL。等本轮建座结束再取座位。
+    setTimeout(() => {
+        for (const [id, count, back] of list) {
+            const seat = lib.playerOL?.[id];
+            if (seat) lib.shuoyeStarLocal(seat, true, count, back);
+        }
+    }, 0);
+};
+lib.shuoyeRememberOrbit = function (seat, enabled, count, back) {
+    if (game.online || !_status.connectMode || !seat?.playerid || !_status.postReconnect) return;
+    const data = _status.postReconnect.shuoyeStarOrbit ??= [
+        function (rows) { lib.shuoyeRestoreOrbits?.(rows); }, []
+    ];
+    const rows = data[1], index = rows.findIndex(row => row[0] === seat.playerid);
+    if (index >= 0) rows.splice(index, 1);
+    if (enabled) rows.push([seat.playerid, count, back]);
+    if (!rows.length) delete _status.postReconnect.shuoyeStarOrbit;
+};
+lib.shuoyeOrbitLifecycle = function (seat, enabled) {
+    try {
+        const count = seat.countMark("shuoyezhouke"), back = !!seat.storage.shuoyeZhoukeBack;
+        lib.shuoyeStarLocal(seat, enabled, count, back);
+        if (game.online || !_status.connectMode || !seat.playerid) return;
+        lib.shuoyeRememberOrbit(seat, enabled, count, back);
+        game.broadcast(function (player, show, ticks, reverse) {
+            lib.shuoyeStarLocal?.(player, show, ticks, reverse);
+        }, seat, enabled, count, back);
+    } catch (err) { console.warn("[朔夜] 星环同步失败", err); }
+};
+// 接收端只执行本机显示逻辑。首次导入尚未完成时等待本地模块，不阻塞结算。
+lib.shuoyeReceiveHeroFx = function (targets, effect, count, from) {
+    if (effect === "dial" || effect === "rewind") {
+        lib.shuoyeStarLocal(targets, true, count, count === 12 || (effect === "rewind" && count > 0));
+    }
+    try {
+        if (lib.shuoyePlayHeroFx) lib.shuoyePlayHeroFx(targets, effect, count, from);
+        else lib.shuoyeHeroModule.then(() => lib.shuoyePlayHeroFx?.(targets, effect, count, from)).catch(err => console.warn("[朔夜] 特效加载失败", err));
+    } catch (err) { console.warn("[朔夜] 特效播放失败", effect, err); }
+};
 // 仅主机发起；回调只引用引擎全局 lib 与显式参数，绝不把绘图闭包放入事件。
 lib.shuoyeHeroFx = function (seats, kind, ticks = 0, source = null) {
     if (!seats || game.online) return;
     try {
+        if (kind === "dial" || kind === "rewind") {
+            lib.shuoyeRememberOrbit(seats, true, ticks, ticks === 12 || (kind === "rewind" && ticks > 0));
+        }
         game.broadcastAll(function (targets, effect, count, from) {
-            lib.shuoyePlayHeroFx?.(targets, effect, count, from);
+            (lib.shuoyeReceiveHeroFx || lib.shuoyePlayHeroFx)?.(targets, effect, count, from);
         }, seats, kind, ticks, source);
     } catch (err) {
         console.warn("[朔夜] 特效广播失败", kind, err);
@@ -9409,6 +9459,7 @@ const skills = {
         },
         async content(event, trigger, player) {
             if (trigger.name == "phase") {
+                lib.shuoyeHeroFx(player, 'starRise');
                 const cards = get.cards();
                 await game.cardsGotoOrdering(cards);
                 await game.delay();
@@ -9421,6 +9472,7 @@ const skills = {
                 }
                 await player.draw(player.countCards("j"));
             } else {
+                lib.shuoyeHeroFx(player, 'starDust');
                 await player.discard(player.getDiscardableCards(player, "j"));
             }
         },
@@ -9482,6 +9534,7 @@ const skills = {
         async content(event, trigger, player) {
             const { cards, targets } = event.cost_data;
             if (cards && cards.length && targets && targets.length) {
+                lib.shuoyeHeroFx(targets[0], 'dreamGift', 0, player);
                 await targets[0].gain(cards, "gain2");
             }
             player.addTempSkill("shuoyemengjue_effect");
@@ -9497,6 +9550,7 @@ const skills = {
                     return event.num < -1;
                 },
                 async content(event, trigger, player) {
+                    lib.shuoyeHeroFx(player, 'dreamVeil');
                     trigger.num = -1;
                 },
             },
@@ -9505,6 +9559,12 @@ const skills = {
 //#noname-kit-end skill:shuoyemengjue
 //#noname-kit-begin skill:shuoyezhouke
     shuoyezhouke: {
+        init(player) {
+            lib.shuoyeOrbitLifecycle(player, true);
+        },
+        onremove(player) {
+            lib.shuoyeOrbitLifecycle(player, false);
+        },
         trigger: {
             player: "loseAfter",
             global: ["equipAfter", "addJudgeAfter", "gainAfter", "loseAsyncAfter", "addToExpansionAfter"],
@@ -9538,6 +9598,11 @@ const skills = {
         group: ["shuoyezhouke_back", "shuoyezhouke_cap"],
         subSkill: {
             cap: {
+                // 自己获得判定牌时，先让宙刻增加体力上限，再检查是否仍然超限。
+                name: "宙刻·限牌",
+                priority: -1,
+                silent: true,
+                popup: false,
                 charlotte: true,
                 forced: true,
                 trigger: { player: "gainAfter" },
@@ -9545,10 +9610,16 @@ const skills = {
                     return player.countCards("h") > player.maxHp;
                 },
                 async content(event, trigger, player) {
-                    await player.chooseToDiscard("h", player.countCards("h") - player.maxHp, true);
+                    const excess = player.countCards("h") - player.maxHp;
+                    if (excess > 0) {
+                        await player.chooseToDiscard("h", excess, true, "宙刻：手牌超过体力上限，请弃置" + excess + "张手牌");
+                    }
                 },
             },
             back: {
+                // 与星启同在回合开始时触发，先结算上一刻的回转。
+                name: "宙刻·回转",
+                priority: 1,
                 charlotte: true,
                 forced: true,
                 trigger: { global: "phaseBegin" },
@@ -9572,7 +9643,7 @@ const skills = {
 //#noname-kit-begin skill:shuoyetaixu
     shuoyetaixu: {
         forceLoad: true,
-        group: ["shuoyetaixu_deal", "shuoyetaixu_take"],
+        group: ["shuoyetaixu_deal", "shuoyetaixu_take", "shuoyetaixu_flight", "shuoyetaixu_impact"],
         mod: {
             cardUsable(card, player, num) {
                 if (card && card.name == "sha") {
@@ -9581,6 +9652,20 @@ const skills = {
             },
         },
         subSkill: {
+            flight: {
+                charlotte: true,
+                forced: true,
+                silent: true,
+                popup: false,
+                trigger: { player: "useCardToPlayered" },
+                filter(event, player) {
+                    return !player.storage.shuoyeZhoukeBack && event.target && event.target !== player
+                        && event.card && get.tag(event.card, "damage") > 0;
+                },
+                async content(event, trigger, player) {
+                    lib.shuoyeHeroFx(trigger.target, 'starFlight', 0, player);
+                },
+            },
             deal: {
                 charlotte: true,
                 forced: true,
@@ -9589,7 +9674,27 @@ const skills = {
                     return !player.storage.shuoyeZhoukeBack;
                 },
                 async content(event, trigger, player) {
+                    // 没有伤害标签的转化牌也会在实际增伤时补发星轨。
+                    if (trigger.card && !get.tag(trigger.card, "damage") && trigger.player !== player) {
+                        lib.shuoyeHeroFx(trigger.player, 'starFlight', 0, player);
+                    }
                     trigger.num++;
+                    trigger.shuoyeTaixuBoosted = true;
+                },
+            },
+            impact: {
+                charlotte: true,
+                forced: true,
+                silent: true,
+                popup: false,
+                trigger: { source: "damage" },
+                filter(event, player) {
+                    return event.shuoyeTaixuBoosted === true && event.source === player
+                        && event.num > 0 && !event.unreal && !event.cancelled;
+                },
+                async content(event, trigger, player) {
+                    delete trigger.shuoyeTaixuBoosted;
+                    lib.shuoyeHeroFx(trigger.player, 'voidSpear', 0, player);
                 },
             },
             take: {
@@ -9600,6 +9705,7 @@ const skills = {
                     return !!player.storage.shuoyeZhoukeBack;
                 },
                 async content(event, trigger, player) {
+                    lib.shuoyeHeroFx(player, 'voidWard', 0, trigger.source);
                     trigger.num--;
                     if (trigger.num <= 0) {
                         trigger.cancel();
