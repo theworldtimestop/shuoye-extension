@@ -31,23 +31,37 @@ async function contentHash(data) {
 
 async function writeVerified(path, data, expected) {
 	const slash = path.lastIndexOf("/");
-	await game.promises.writeFile(data, path.slice(0, slash), path.slice(slash + 1));
-	let saved = await game.promises.readFile(path);
-	// Some mobile writers overwrite the prefix and retain the previous file's tail.
-	if (saved.byteLength > data.byteLength && window.resolveLocalFileSystemURL &&
-		await contentHash(saved.slice(0, data.byteLength)) === expected) {
-		const root = localStorage.getItem("noname_inited");
-		if (root) {
-			await new Promise((resolve, reject) => window.resolveLocalFileSystemURL(root + path, entry =>
-				entry.createWriter(writer => {
-					writer.onerror = reject;
-					writer.onwriteend = resolve;
-					writer.truncate(data.byteLength);
-				}, reject), reject));
-			saved = await game.promises.readFile(path);
+	const dir = path.slice(0, slash), name = path.slice(slash + 1);
+	const root = localStorage.getItem("noname_inited");
+	if (window.resolveLocalFileSystemURL && root) {
+		// Stage in the same directory so replacing a read-only file needs directory write access only.
+		let stage = "打开目录", temp;
+		try {
+			const parent = await new Promise((ok, fail) => window.resolveLocalFileSystemURL(root + dir, ok, fail));
+			stage = "创建临时文件";
+			const tempName = ".shuoye-update-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+			temp = await new Promise((ok, fail) => parent.getFile(tempName, { create: true, exclusive: true }, ok, fail));
+			stage = "写入临时文件";
+			const writer = await new Promise((ok, fail) => temp.createWriter(ok, fail));
+			await new Promise((ok, fail) => {
+				writer.onerror = () => fail(writer.error);
+				writer.onwriteend = ok;
+				writer.write(data);
+			});
+			stage = "校验临时文件";
+			if (await contentHash(await game.promises.readFile(dir + "/" + tempName)) !== expected) throw new Error("内容不符");
+			stage = "替换目标文件";
+			await new Promise((ok, fail) => temp.moveTo(parent, name, ok, fail));
+			temp = null;
+		} catch (e) {
+			throw new Error(stage + "失败：" + path + "（" + (e?.message || e?.code || "未知错误") + "）");
+		} finally {
+			if (temp) await new Promise(resolve => temp.remove(resolve, resolve));
 		}
+	} else {
+		await game.promises.writeFile(data, dir, name);
 	}
-	if (await contentHash(saved) !== expected) throw new Error("写入后校验失败：" + path);
+	if (await contentHash(await game.promises.readFile(path)) !== expected) throw new Error("替换后校验失败：" + path);
 }
 
 // ============ 核心更新流程 ============
