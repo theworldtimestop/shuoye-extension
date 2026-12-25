@@ -60,8 +60,9 @@ const quModeAllow = [
 	"shuoye_mou_nutaocanglan",
 	// 【势怒涛沧岚】
 	"shuoye_shi_nutaocanglan",
-	// 【空元行者】/【空崎日奈】（阳间模式下这两个角色的【神忏福音】【终幕】整技禁用）
+	// 【空元行者】（阳间模式下禁用【神忏福音】）
 	"shuoye_kongyuanxingzhe",
+	// 【空崎日奈】（阳间模式不削弱）
 	"shuoye_kongqirinai",
 	// 【SP缠流子】（阳间模式白名单；变身目标【缠流子】不在白名单内，切换武将牌不受禁将限制）
 	"shuoye_sp_chanliuzi",

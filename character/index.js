@@ -154,16 +154,14 @@ game.import("character", function () {
     if (lib.shuoyeIf && typeof lib.shuoyeIf.refreshHuangjinzhibeiInfo === "function") {
         lib.shuoyeIf.refreshHuangjinzhibeiInfo(shuoye.translate);
     }
-    // 【阳间模式】空元行者【神忏福音】/ 空崎日奈【终幕】：该模式下整技禁用（filter 见 skill.js）
+    // 阳间模式仅在这里禁用空元行者的【神忏福音】。
     if (!lib.shuoyeQumoshiInfoBase) {
         lib.shuoyeQumoshiInfoBase = {
             shuoye_shenchanguyin: shuoye.translate["shuoye_shenchanguyin_info"],
-            shuoye_zhongmu: shuoye.translate["shuoye_zhongmu_info"],
         };
     }
     if (lib.shuoyeIf && lib.shuoyeIf.qumoshi()) {
         shuoye.translate["shuoye_shenchanguyin_info"] = "该模式不可用。";
-        shuoye.translate["shuoye_zhongmu_info"] = "该模式不可用。";
     }
     // 【阳间模式】雷伊【雷神·天明闪】削弱（同【无敌】同款）：
     // 每张未记录花色的牌固定摸 1 张、浮雷伤害固定 1 点（横置人数仍为 X）。

@@ -17398,9 +17398,9 @@ shuoye_diedai: {
                 async content(event, trigger, player) {
                     player.draw();
                     if (player.getHistory('useSkill', evt => evt.skill == event.name).length <= 3 &&
-                        player.countMark('charge') < get.info('shuoye_zhongzhuang').getLimit) {
+                        player.countCharge() < get.info('shuoye_zhongzhuang').getLimit && player.countCharge(true) > 0) {
+                        player.addCharge();
                         lib.shuoyeScene(player, "reload");
-                        player.addMark('charge');
                     }
                 },
             },
@@ -17412,11 +17412,10 @@ shuoye_diedai: {
         enable: 'phaseUse',
         usable: 1,
         locked: false,
-        changeSkill: true,
+        // 引擎在移除任意技能时按 chargeSkill 校验蓄力上限。
+        chargeSkill: 7,
         filter(event, player, name) {
-            // 【阳间模式】整技禁用（同【无量空处】）：描述同步显示「该模式不可用」
-            if (lib.shuoyeIf && typeof lib.shuoyeIf.qumoshi === "function" && lib.shuoyeIf.qumoshi()) return false;
-            if (player.countMark('charge') < 7) return false;
+            if (player.countCharge() < 7) return false;
             if (!player.countCards('hes', function (card) {
                 return get.type(card) != 'basic';
             })) return false;
@@ -17427,7 +17426,7 @@ shuoye_diedai: {
         },
         async content(event, trigger, player) {
             lib.shuoyeScene(player, "wings");
-            player.removeMark('charge', player.countMark('charge'));
+            player.removeCharge(player.countCharge());
             for (var i = 0; i < 7; i++) {
                 const list = get.inpileVCardList(info => {
                     const name = info[2], type = get.type(name), infox = get.info({ name: name });
@@ -26162,27 +26161,17 @@ shuoye_diedai: {
                             filterCard: () => false,
                             selectCard: -1,
                             viewAs: { name: links[0][2], isCard: true },
-                            // 扣蓄力放在 onuse：引擎在联机时会跳过 backup 的 precontent（content.ts 里的 `!game.online` 判定），
-                            // 而 onuse 在 useResult 里对 backup 技能也会调用。
-                            onuse(result, player) {
-                                try {
-                                    let name = null;
-                                    const card = result && (result.card || (result.cards && result.cards[0]));
-                                    if (card && card.name) name = card.name;
-                                    if (!name && result && result.skill) {
-                                        const info = get.info(result.skill);
-                                        if (info && info.viewAs && info.viewAs.name) name = info.viewAs.name;
-                                    }
-                                    if (!name) return;
-                                    lib.skill.shuoye_qinzheng.playLine(player);
-                                    player.removeCharge(lib.skill.shuoye_qinzheng.getCost(name));
-                                } catch (e) {}
+                            // 打出由引擎在主机的 respond 事件中结算，取消选择不会进入这里。
+                            onrespond: function (event, player) {
+                                const skill = lib.skill.shuoye_qinzheng;
+                                player.removeCharge(skill.getCost(event.card.name));
+                                skill.playLine(player);
                             },
                         };
                     },
                     prompt(links) {
                         const name = links[0][2];
-                        const cost = ["shan", "sha"].includes(name) ? 2 : ["tao", "jiu"].includes(name) ? 3 : 4;
+                        const cost = lib.skill.shuoye_qinzheng.getCost(name);
                         return `消耗${cost}点蓄力，视为打出【${get.translation(name)}】`;
                     },
                 },
