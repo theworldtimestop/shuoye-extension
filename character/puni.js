@@ -27,6 +27,10 @@ export const translates = {
     shuoye_pn_return: "能量",
 };
 seals.forEach((id, i) => { translates[id] = names[i]; });
+// 统一使用纯文本全名，避免原版资料栏截取前两字并自动加括号。
+for (const id of ["shuoye_pn_zhenshen", "shuoye_pn_moshan", "shuoye_pn_qianlie", "shuoye_pn_shengtang", ...seals]) {
+    translates[id + "_ab"] = translates[id];
+}
 translates.shuoye_pn_zhenshen_info = "你于体力值为1～7的时候分别拥有技能" + seals.map(id => get.poptip(id)).join("、") + "。";
 export const dynamicTranslates = {
     shuoye_pn_zhenshen(p) {
@@ -344,7 +348,7 @@ export const skills = {
         trigger: {player:"damage"},
         filter(e,p) { return e.num > 0 && !e.unreal && lib.shuoyePuni.state(p).pending > 0; },
         async content(event,trigger,player) {
-            if (trigger.shuoyePnDebt) game.log(player, "结算了【圣堂之门】的", "#y" + trigger.shuoyePnDebt, "层增伤");
+            if (trigger.shuoyePnDebt) game.log(player, "结算了圣堂之门的", "#y" + trigger.shuoyePnDebt, "层增伤");
             lib.shuoyePuni.save(player, {pending:0});
         },
     },
