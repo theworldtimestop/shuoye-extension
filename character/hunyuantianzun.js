@@ -1415,7 +1415,7 @@ const skills = {
                 ? get.translation(target) + "免疫禁牌。对其使用一张牌"
                 : "令" + get.translation(target) + "本轮不可再获得牌，并对其使用一张牌";
             event.result = await player
-                .chooseBool("###堕世###" + prompt + "；若此牌未造成伤害，令其弃置除手牌外区域内所有牌。")
+                .chooseBool("###堕世###" + prompt + "；若此牌未对其造成伤害，令其弃置除手牌外区域内所有牌。")
                 .set("shuoyeHytzWant", want)
                 // 联机：ai 函数会下发到客机，不能闭包引用外层变量；改从事件属性读
                 .set("ai", function () {
@@ -1924,7 +1924,7 @@ const translates = {
     //#noname-kit-end translate:shuoye_hytz_huangshen
     //#noname-kit-begin translate:shuoye_hytz_duoshi
     shuoye_hytz_duoshi: "堕世",
-    shuoye_hytz_duoshi_info: "一名角色每轮首次失去牌数大于其体力上限时，你可令其本轮不可再获得牌，并对其使用一张牌，若此牌未造成伤害，令其弃置除手牌外区域内所有牌。",
+    shuoye_hytz_duoshi_info: "一名角色每轮首次失去牌数大于其体力上限时，你可令其本轮不可再获得牌，并对其使用一张牌，若此牌未对其造成伤害，令其弃置除手牌外区域内所有牌。",
     //#noname-kit-end translate:shuoye_hytz_duoshi
     //#noname-kit-begin translate:shuoye_hytz_shenqi
     shuoye_hytz_shenqi: "神泣",

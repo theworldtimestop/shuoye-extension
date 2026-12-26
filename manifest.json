@@ -1,6 +1,6 @@
 {
   "version": "0.1.74",
-  "update": "新增谱尼骨骼，修复bug，增加大量特效",
+  "update": "新增谱尼骨骼，大量特效，修复bug",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -459,7 +459,7 @@
     "character/dynamicTranslate.js": "30ef5426b3ede052daebc968dce847331857f7c3",
     "character/epicThree.js": "4fa81cffa03b063c17c5a4904a23a5cccda95c71",
     "character/heroVfx.js": "9ff8b6b8323a586d12afae75708f9aae397052ba",
-    "character/hunyuantianzun.js": "d95e449ae4ba5491476f55a1feaa7bffe1134566",
+    "character/hunyuantianzun.js": "f36cecdd1b4efa2e84b32c955fa7c68ecd2a81ca",
     "character/index.js": "d002bee1f5aaa19aeab8248c0ab8c24aa9cdb5a9",
     "character/intro.js": "1f1b254b42a8c41acaa3c40c895c1b6d5bc3a32a",
     "character/izayoi.js": "d005460c8f235abd9ecff3ea5129b90ef9130719",
