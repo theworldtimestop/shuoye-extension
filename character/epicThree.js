@@ -173,6 +173,7 @@ const skills = {
 				}
 			}
 			if (buff) {
+				lib.shuoyeHeroFx?.(player, "sy:shuoye_wuwei");
 				if (player.hp < player.maxHp) {
 					await player.recover();
 				} else {
@@ -348,6 +349,7 @@ const skills = {
 			return game.hasPlayer(target => target !== player && !target.hasSkill("shuoye_ranshang"));
 		},
 		async content(event, trigger, player) {
+			lib.shuoyeHeroFx?.(player, "sy:shuoye_jinmie");
 			for (const target of game.filterPlayer(current => current !== player && !current.hasSkill("shuoye_ranshang"))) {
 				target.addSkill("shuoye_ranshang");
 				target.popup("shuoye_ranshang", "fire");
@@ -396,6 +398,7 @@ const skills = {
 				}
 				target = result.targets[0];
 			}
+			lib.shuoyeHeroFx?.(target, "sy:shuoye_shenzhou", 0, player);
 			player.line(target, "fire");
 			await target.recover();
 			await target.damage(1, "fire", player);
@@ -459,6 +462,7 @@ const skills = {
 			return event.hasNature("fire") && event.num > 0;
 		},
 		async content(event, trigger, player) {
+			lib.shuoyeHeroFx?.(player, "sy:shuoye_ranshang");
 			player.addMark("shuoye_ranshang", trigger.num);
 		},
 		getXituo() {
@@ -477,6 +481,7 @@ const skills = {
 					if (!x) {
 						return;
 					}
+					lib.shuoyeHeroFx?.(player, "sy:shuoye_ranshang");
 					await player.loseHp(x);
 					const xituo = lib.skill.shuoye_ranshang.getXituo();
 					if (xituo) {
@@ -566,6 +571,7 @@ const skills = {
 		forced: true,
 		trigger: { global: "phaseBegin" },
 		async content(event, trigger, player) {
+			lib.shuoyeHeroFx?.(player, "sy:shuoye_yugu");
 			const lost = player.maxHp - player.hp;
 			const newHp = Math.max(1, lost);
 			if (newHp !== player.hp) {
@@ -589,6 +595,7 @@ const skills = {
 			return true;
 		},
 		async content(event, trigger, player) {
+			lib.shuoyeHeroFx?.(player, "sy:shuoye_jietian");
 			const hpBefore = player.hp;
 			const handBefore = player.countCards("h");
 			const lost = player.maxHp - player.hp;

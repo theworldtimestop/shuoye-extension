@@ -248,10 +248,12 @@ function orbit(c,t,spread,front,lite){
         for(let i=-1;i<=1;i+=2){glow(c,i*r,0,22,"#5fe2ff",.68,13);star(c,i*r,0,19,"#d7fdff",.39)}
     }
 }
-function spirit(c,t,scale,turn,open,charge,lite){
+function spirit(c,t,scale,turn,open,charge,lite,actor){
     c.save();c.scale(scale,scale);
     c.translate(-4*turn,4*cos(6*t));
     glow(c,0,-34,132,"#ffcb4b",.53,172);
+    // 骨骼改在牌桌最上层独立绘制。未启用或加载失败时才画原有的分件。
+    if(actor?.replacesSprite()){c.restore();return}
     orbit(c,t,open,false,lite);
     leaves(c,t,turn,open,charge,1,lite);
     for(let i=0;i<6;i++)feeler(c,i,t,open,turn,charge,lite);
@@ -321,7 +323,7 @@ function shards(c,t,r,k,lite,col=gold){
     }
     c.globalAlpha=a;
 }
-function arrival(c,t,id,lite){
+function arrival(c,t,id,lite,actor){
     const reveal=smooth(.061,.308,t),exit=smooth(.746,.993,t);
     const spread=ease((t-.103)*3.84);
     const y=33*(1-reveal)-19*exit;
@@ -345,7 +347,7 @@ function arrival(c,t,id,lite){
     c.save();c.translate(0,y);c.globalAlpha*=reveal*(1-exit);
     const yaw=.57*(1-smooth(.135,.462,t))+.22+.14*smooth(.546,.819,t);
     c.rotate(.036*sin(TAU*t)*reveal);
-    spirit(c,t,.47+.529*reveal+.019*sin(6*t)-.196*exit,yaw,spread,spark*.59,lite);
+    spirit(c,t,.47+.529*reveal+.019*sin(6*t)-.196*exit,yaw,spread,spark*.59,lite,actor);
     c.restore();
     if(!lite){
         burst(c,(t-.211)*1.9,honey,33,197);
@@ -434,7 +436,7 @@ function gate(c,t,n,lite){
 }
 
 // 弹道沿两名玩家的连线。光束到达只收尾，命中碎片只由单独的伤害事件创建。
-function beam(c,t,x,y,reflect,lite){
+function beam(c,t,x,y,reflect,lite,actor){
     const D=Math.hypot(x,y),alpha=Math.atan2(y,x),s=x<0?-1:1;
     const a=reflect? .212:.134, b=reflect? .405:.317;
     const u=ease((t-a)/(b-a)),hold=bell(t,.02,a,.401,.754);
@@ -458,7 +460,7 @@ function beam(c,t,x,y,reflect,lite){
         c.scale(s,1);c.translate(-8*drive,-6*sin(t*6));
         c.rotate(.24*aim-.105*drive);
         c.globalAlpha*=bell(t,0,.105,.529,.81);
-        spirit(c,t+.1,.61+.132*aim,.37+.61*aim,.78+.19*aim,hold*.89,lite);
+        spirit(c,t+.1,.61+.132*aim,.37+.61*aim,.78+.19*aim,hold*.89,lite,actor);
     }
     c.restore();
     c.save();c.rotate(alpha);
@@ -519,7 +521,7 @@ function hit(c,t,lite){
     flash(c,0,0,142,paleLight,bell(t,0,.058,.092,.323));
     motes(c,t,gold,lite?11:29,177,true);
 }
-function rain(c,t,x,y,n,lite){
+function rain(c,t,x,y,n,lite,actor){
     const D=Math.hypot(x,y),count=Math.min(8,Math.max(1,n||1)),s=x<0?-1:1;
     if(D>1){
         c.save();const a=bell(t,0,.14,.444,.702);c.globalAlpha*=a;
@@ -528,7 +530,7 @@ function rain(c,t,x,y,n,lite){
         crest(c,0,0,144,.31,.7*t);
         shade(c,148,.69);
         c.scale(s,1);c.rotate(.15*smooth(.06,.33,t));
-        spirit(c,t+.37,.736,.25+.68*smooth(.061,.3,t),.85+.13*sin(PI*t),a*.65,lite);
+        spirit(c,t+.37,.736,.25+.68*smooth(.061,.3,t),.85+.13*sin(PI*t),a*.65,lite,actor);
         c.restore();
         if(t<.669)for(let i=0;i<(lite?3:7);i++){
             const start=.046+.024*i,u=clamp((t-start)*2.85);
@@ -816,12 +818,12 @@ function shield(c,t,n,lite){
 }
 
 
-export function drawPuni(c,key,t,n=0,x=0,y=0,lite=false) {
+export function drawPuni(c,key,t,n=0,x=0,y=0,lite=false,actor=null) {
     if(t<=0||t>=1||!durations[key])return;
     c.save();c.globalAlpha*=bell(t,0,key==="hit"? .04:.083,.724,1);c.lineJoin="round";
     try{
         switch(key){
-            case "arrival": arrival(c,t,n,lite);break;
+            case "arrival": arrival(c,t,n,lite,actor);break;
             case "holy": shield(c,t,n,lite);break;
             case "rebirth": rebirth(c,t,lite);break;
             case "seal": transition(c,t,n,lite);break;
@@ -831,8 +833,8 @@ export function drawPuni(c,key,t,n=0,x=0,y=0,lite=false) {
             case "life": life(c,t,n,lite);break;
             case "swap": swap(c,t,n,lite);break;
             case "infinite": infinite(c,t,n,lite);break;
-            case "beam": case "return": beam(c,t,x,y,key==="return",lite);break;
-            case "rain": rain(c,t,x,y,n,lite);break;
+            case "beam": case "return": beam(c,t,x,y,key==="return",lite,actor);break;
+            case "rain": rain(c,t,x,y,n,lite,actor);break;
             case "hit": c.translate(x,y);hit(c,t,lite);break;
         }
     }finally{c.restore()}
@@ -845,6 +847,7 @@ const gateSpan=780, gateLead=610;
 let frame=0, lastHeavy=0, previous=0;
 function drop(job){
     active.delete(job);job.el.remove();
+    job.actor?.close();
 }
 function closeAll(){
     for(const job of active)drop(job);
@@ -867,16 +870,20 @@ function tick(now){
         }
         if(now<job.next||(t<=0&&!job.gate))continue;
         const lite=job.lite||active.size>2||lastHeavy>now;
-        job.next=now+(lite?31:14);
+        job.next=now+(job.actor||lite?31:14);
         try{
             c.resetTransform();c.clearRect(0,0,el.width,el.height);
             c.setTransform(size,0,0,size,ox,oy);
             if(job.gate){
                 const phase=(now-job.gate.start)/gateSpan;
-                if(phase<1)drawPuni(c,"gate",phase,job.gate.n,0,0,lite);
+                if(phase<1){
+                    c.setTransform(size,0,0,size,ox+job.gate.dx,oy+job.gate.dy);
+                    drawPuni(c,"gate",phase,job.gate.n,0,0,lite);
+                    c.setTransform(size,0,0,size,ox,oy);
+                }
                 else job.gate=null;
             }
-            if(t>0)drawPuni(c,key,t,n,x,y,lite);
+            if(t>0)drawPuni(c,key,t,n,x,y,lite,job.actor);
         }catch(error){
             drop(job);
             console.error("[朔夜] 谱尼绘制失败",key,error);
@@ -887,7 +894,12 @@ function tick(now){
     else closeAll();
 }
 export function playPuniFx(player,key,target,n=0){
-    if(!durations[key]||lib.config?.animation===false||typeof document==="undefined"||document.hidden)return;
+    if(!durations[key]||typeof document==="undefined"||document.hidden)return;
+    // 骨骼有独立开关。关掉游戏特效只关闭粒子、印章与弹道。
+    if(lib.config?.animation===false){
+        try{lib.shuoyeSpine?.effect?.(player,key,n,target)}catch{}
+        return;
+    }
     const beamLike=key==="beam"||key==="return"||key==="rain";
     const p=beamLike?player:target||player,q=target||p;
     if(!p?.isConnected||!q?.isConnected||p.classList.contains("unseen")&&p.name2!=="shuoye_puni")return;
@@ -902,8 +914,12 @@ export function playPuniFx(player,key,target,n=0){
         const now=performance.now();
         const major=key!=="seal"&&key!=="infinite";
         const eight=key==="arrival"&&n===7;
-        let gate=null;
+        let gate=null,landing=now;
         for(const old of active){
+            // 元素替代本次魔闪光的命中特效，只延后画面，不等待或截短出框动作。
+            if(key==="element" && old.key==="beam" && old.q===q && old.p===player){
+                landing=Math.max(landing,old.start+durations.beam*.317);
+            }
             if(key==="hit" && old.key==="beam" && old.q===q && old.p===player){
                 // 极快出伤时把弹道推进至落点，不能让命中先于光束抵达。
                 old.start=Math.min(old.start,now-durations.beam*.316);old.next=0;
@@ -930,12 +946,19 @@ export function playPuniFx(player,key,target,n=0){
         const busy=now<lastHeavy;
         const narrow=lite||busy||compact&&active.size>=2;
         while(active.size>=(narrow?3:5))drop(active.values().next().value);
-        const unit=Math.max(.38,Math.min(1.38,Math.min(a.width,b.width)/176));
-        const x0=a.left+a.width*.5,y0=a.top+a.height*.5;
-        const dx=b.left+b.width*.5-x0,dy=b.top+b.height*.5-y0;
+        const start=gate?Math.max(now,gate.start+gateLead):landing;
+        let actor=null;
+        try{actor=lib.shuoyeSpine?.effect?.(player,key,n,target,{start,span:durations[key]})}catch{}
+        const base=Math.max(.38,Math.min(1.38,Math.min(a.width,b.width)/176));
+        const unit=key==="arrival"&&actor?.size?Math.max(base,Math.min(2.2,actor.size/490)):base;
+        // 光束起点跟随离开牌框的真身，终点仍对准实际目标。
+        const sx=a.left+a.width*.5,sy=a.top+a.height*.5;
+        const x0=actor?.x??sx,y0=actor?.y??sy;
+        const dx=q===p?0:b.left+b.width*.5-x0,dy=q===p?0:b.top+b.height*.5-y0;
+        if(gate){gate.dx=sx-x0;gate.dy=sy-y0;}
         const pad=(key==="seal"?159:key==="rain"?236:beamLike?184:224)*unit;
-        const l=Math.max(0,Math.floor(x0+Math.min(dx,0)-pad)),top=Math.max(0,Math.floor(y0+Math.min(dy,0)-pad));
-        const w=Math.min(innerWidth,x0+Math.max(dx,0)+pad)-l,h=Math.min(innerHeight,y0+Math.max(dy,0)+pad)-top;
+        const l=Math.max(0,Math.floor(x0+Math.min(dx,0,gate?.dx||0)-pad)),top=Math.max(0,Math.floor(y0+Math.min(dy,0,gate?.dy||0)-pad));
+        const w=Math.min(innerWidth,x0+Math.max(dx,0,gate?.dx||0)+pad)-l,h=Math.min(innerHeight,y0+Math.max(dy,0,gate?.dy||0)+pad)-top;
         if(w<1||h<1)return;
         // 高分屏不能让五层全尺寸画布叠加。连发时先减分辨率，再减次要装饰。
         const budget=narrow?[187000,151000,133000][active.size]:
@@ -949,8 +972,8 @@ export function playPuniFx(player,key,target,n=0){
         const c=el.getContext("2d");
         if(!c)return;
         document.documentElement.appendChild(el);
-        const start=gate?Math.max(now,gate.start+gateLead):now;
-        active.add({p,q,el,c,key,n,gate,lite:lite||compact&&active.size>0,start,next:0,x:dx/unit,y:dy/unit,size:ratio*unit,ox:(x0-l)*ratio,oy:(y0-top)*ratio});
+        if(gate){gate.dx*=ratio;gate.dy*=ratio;}
+        active.add({p,q,el,c,key,n,gate,actor,lite:lite||compact&&active.size>0,start,next:0,x:dx/unit,y:dy/unit,size:ratio*unit,ox:(x0-l)*ratio,oy:(y0-top)*ratio});
         if(!frame){
             document.addEventListener("visibilitychange",visibility);
             window.addEventListener("pagehide",closeAll);

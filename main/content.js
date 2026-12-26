@@ -153,26 +153,6 @@ export async function content(config, pack) {
         }
     }
     lib.translate["shuoye_chanliuzi_yiti_avatar"] = "一体";
-    // 普奇神父【白蛇】：不能对自己的牌使用无懈可击
-    const patchWuxie = () => {
-        const info = lib.skill && lib.skill["_wuxie"];
-        if (!info || typeof info.filter !== "function" || info.filter._shuoyeCompat) {
-            return;
-        }
-        const originalFilter = info.filter;
-        const patchedFilter = function (event, player) {
-            if (player && player.hasSkill && player.hasSkill("shuoye_baishe") && event && event.player === player) {
-                return false;
-            }
-            return originalFilter.apply(this, arguments);
-        };
-        patchedFilter._shuoyeCompat = true;
-        info.filter = patchedFilter;
-    };
-    patchWuxie();
-    if (lib.arenaReady) {
-        lib.arenaReady.push(patchWuxie);
-    }
     // 【虚解】把“能否救人”放宽到任何牌（机制保留：人控本来就点不出无目标牌）。
     // 但 AI 会把【无懈可击】这类无目标牌当成救助牌选中，引擎随后按这张牌自己的效果结算，
     // 而求桃链上没有“询问无懈可击”的父事件（lib.card.wuxie.content 取 event.getParent(2)._trigger），
@@ -210,14 +190,7 @@ export async function content(config, pack) {
     // 之前这里有一条“本包所有 charlotte 隐藏技一律补 nopop”的规则，范围太大：
     // 把【秤金次】坐杀博徒抽到、本来就要显示给玩家看的效果技也一起藏掉了。已撤销。
     // 现在只保留各个辅助技自己在技能对象里写的 nopop（例如 shuoye_sp_leyuan_return / shuoye_sp_qiyuan_floor）。
-    // 【革命】“装备牌不占装备槽”的兜底补丁（不再依赖技能 trigger）：
-    //   · 子技要写进父技能 group 才会注册钩子；而钩子是角色“获得技能那一刻”建的，
-    //     热重载不会重建旧对局的钩子；
-    //   · equipBefore 还需要 lib.hookmap 里已有人注册过该时机才会派发。
-    // 所以直接在引擎的 equip 结算入口（player.equip 会 setContent(lib.element.content.equip)）加一层：
-    // 带 shuoye_geming 标记的装备牌，落槽之前先给它开一个额外栏，等价于“不占装备栏”。
-    // 【革命】装备标记判定：装备区里是虚拟牌（VCard），gaintag 不一定读得到；
-    // 实体牌上有我们另外打的 storage 标记，DOM 卡还能顺着 cardSymbol 找到虚拟牌，三条都查一遗。
+    // 革命的来源既可能在实体材料上，也可能已经随转化装备传递。
     lib.shuoyeGeming = lib.shuoyeGeming || {};
     if (typeof lib.shuoyeGeming.isTagged !== "function") {
         lib.shuoyeGeming.isTagged = function (card, depth) {
@@ -242,127 +215,71 @@ export async function content(config, pack) {
             return false;
         };
     }
-    // 开一格并记账（storage 记“我们一共给这个栏位开了几格”，离场时只回缩我们自己的部分）
-    lib.shuoyeGeming.grantExpand = function (player, key) {
-        try {
-            if (!player || !key) return;
-            player.expandedSlots = player.expandedSlots || {};
-            player.expandedSlots[key] = (player.expandedSlots[key] || 0) + 1;
-            const storage = Object.assign({}, player.getStorage("shuoye_geming_expanded", {}));
-            storage[key] = (storage[key] || 0) + 1;
-            player.setStorage("shuoye_geming_expanded", storage);
-            try {
-                player.$syncExpand();
-            } catch (e) {}
-        } catch (e) {}
+    // 同栏中每一件革命装备只借一个位置。原武器先离场时，革命武器仍不占普通栏。
+    // 只在真正进入替换流程时扩栏，避免把转化成杀的装备牌、已被取消的装备计入。
+    lib.shuoyeGeming.slots = function (card) {
+        const combined = get.is.mountCombined();
+        return Array.from(new Set(get.subtypes(card, false).map(slot =>
+            combined && (slot === "equip3" || slot === "equip4") ? "equip3" : slot
+        )));
     };
-    // 革命装备离场：按“该栏位当前实际装备数”回缩我们开出来的额外栏（只缩不扩）
     lib.shuoyeGeming.shrinkAfterEquipLeave = function (player) {
-        try {
-            if (!player) return;
-            const storage = Object.assign({}, player.getStorage("shuoye_geming_expanded", {}));
-            const keys = Object.keys(storage);
-            if (!keys.length) return;
-            let changed = false;
-            for (const key of keys) {
-                const granted = storage[key] || 0;
-                if (granted <= 0) continue;
-                const range = key == "equip3" && get.is.mountCombined() ? "equip3_4" : key;
-                const count = player.getVEquips(range).length;
-                const desired = Math.min(granted, Math.max(0, count - 1));
-                const delta = desired - granted;
-                if (!delta || delta > 0) continue;
-                changed = true;
-                if (!player.expandedSlots) player.expandedSlots = {};
-                player.expandedSlots[key] = Math.max(0, (player.expandedSlots[key] || 0) + delta);
-                if (desired > 0) storage[key] = desired;
-                else delete storage[key];
-            }
-            if (!changed) return;
-            player.setStorage("shuoye_geming_expanded", storage);
-            try {
-                player.$syncExpand();
-            } catch (e) {}
-        } catch (e) {}
+        const storage = Object.assign({}, player.getStorage("shuoye_geming_expanded", {}));
+        let changed = false;
+        for (const [key, granted] of Object.entries(storage)) {
+            if (!granted) continue;
+            const range = key === "equip3" && get.is.mountCombined() ? "equip3_4" : key;
+            const equips = player.getVEquips(range);
+            const tagged = equips.filter(card => lib.shuoyeGeming.isTagged(card)).length;
+            // 废栏或其他扩栏效果可能同时存在。至多归还自己借出的数量，不使现有装备溢出。
+            const remove = Math.min(granted - tagged, player.countEnabledSlot(key) - equips.length, player.expandedSlots?.[key] || 0);
+            if (remove <= 0) continue;
+            changed = true;
+            player.expandedSlots[key] -= remove;
+            if (granted > remove) storage[key] = granted - remove;
+            else delete storage[key];
+        }
+        if (!changed) return;
+        player.setStorage("shuoye_geming_expanded", storage);
+        player.$syncExpand();
     };
-    const patchGemingEquip = () => {
-        try {
-            const content = lib.element && lib.element.content;
-            const origin = content && content.equip;
-            if (typeof origin !== "function" || origin._shuoyeGemingExpand) {
-                return;
-            }
-            const patched = async function (event, trigger, player) {
-                try {
-                    const cards = (event && event.cards) || [];
-                    const use = event && typeof event.getParent == "function" ? event.getParent("useCard") : null;
-                    if (!(use && use._shuoye_geming_expanded) && !(event && event._shuoyeGemingExpanded) && player && cards.length && cards.every(card => lib.shuoyeGeming && lib.shuoyeGeming.isTagged(card))) {
-                        const base = get.subtype(event.card, false) ? event.card : cards[0];
-                        const slot = get.subtype(base, false);
-                        // 拿到【革命】时已经每种栏位 +1，这里只在「该栏位确实满了」时兜底补一格，
-                        // 否则每用一张革命装备就多开一格，越积越多
-                        if (slot && player.countEmptySlot(slot) <= 0) {
-                            event._shuoyeGemingExpanded = true;
-                            await player.expandEquip(slot);
-                            const key = get.is.mountCombined() && (slot == "equip3" || slot == "equip4") ? "equip3" : slot;
-                            const storage = Object.assign({}, player.getStorage("shuoye_geming_expanded", {}));
-                            storage[key] = (storage[key] || 0) + 1;
-                            player.setStorage("shuoye_geming_expanded", storage);
-                        }
-                    }
-                } catch (e) {}
-                return origin.apply(this, arguments);
-            };
-            patched._shuoyeGemingExpand = true;
-            content.equip = patched;
-        } catch (e) {}
-    };
-    patchGemingEquip();
-    if (lib.arenaReady) {
-        lib.arenaReady.push(patchGemingEquip);
-    }
-    // 【革命】「装备牌不占装备栏、且不顶掉原有装备」的权威补丁：
-    //   · 直接挂在引擎的 replaceEquip 结算入口（装备流程必经此处，不依赖技能 trigger / hookmap / 事件时机）；
-    //   · 用【革命】拿到的装备牌在这里「取消本次顶牌」；该栏位若已满，先给它开一格，
-    //     随后 handleEquip 的 canEquip 就能通过，牌自然落进多出来的那一格；
-    //   · 只在栏位满了才开，避免越用越多。
     const patchGemingReplaceEquip = () => {
-        try {
-            const content = lib.element && lib.element.content;
-            const origin = content && content.replaceEquip;
-            if (typeof origin !== "function" || origin._shuoyeGemingNoReplace) {
-                return;
-            }
-            const patched = async function (event, trigger, player) {
-                try {
-                    const isTagged = lib.shuoyeGeming && typeof lib.shuoyeGeming.isTagged === "function" ? lib.shuoyeGeming.isTagged : null;
-                    const card = event && event.card;
-                    const cards = card && Array.isArray(card.cards) && card.cards.length ? card.cards : (event && event.cards) || [];
-                    const tagged = !!isTagged && (isTagged(card) || (cards.length > 0 && cards.every((cardx) => isTagged(cardx))));
-                    if (tagged && player) {
-                        const base = get.subtype(card, false) ? card : cards[0];
-                        const slot = get.subtype(base, false);
-                        if (slot) {
-                            const key = get.is.mountCombined() && (slot == "equip3" || slot == "equip4") ? "equip3" : slot;
-                            if (player.countEmptySlot(slot) <= 0) {
-                                lib.shuoyeGeming.grantExpand(player, key);
-                            }
-                            event._shuoyeGemingNoReplace = true;
-                            event.result = { vcards: [], cards: [] };
-                            return event.result;
-                        }
-                    }
-                } catch (e) {}
+        const content = lib.element?.content;
+        const origin = content?.replaceEquip;
+        if (typeof origin !== "function" || origin._shuoyeGemingNoReplace) return;
+        const patched = async function (event, trigger, player) {
+            const card = event?.card;
+            if (!player || !card) return origin.apply(this, arguments);
+            const equip = event.getParent?.();
+            const use = equip?.getParent?.("useCard");
+            const fromUse = use?._shuoyeGemingEquip && use.player === player &&
+                equip.cards?.length && equip.cards.every(c => use.cards?.includes(c));
+            const virtual = card.isViewAsCard ? card[card.cardSymbol] : card;
+            if (!equip?._shuoyeGemingEquip && !fromUse) {
+                // 同一张实体牌重装时，cardSymbol 有可能复用上次的虚拟牌。
+                if (virtual?.storage?.shuoye_geming) delete virtual.storage.shuoye_geming;
                 return origin.apply(this, arguments);
-            };
-            patched._shuoyeGemingNoReplace = true;
-            content.replaceEquip = patched;
-        } catch (e) {}
+            }
+            const slots = lib.shuoyeGeming.slots(card);
+            if (!slots.length || player.isMin()) return origin.apply(this, arguments);
+            if (!event._shuoyeGemingNoReplace) {
+                event._shuoyeGemingNoReplace = true;
+                // 实体牌在网络上只发送基本字段，随公开的虚拟装备保留来源，供替换判定和断线恢复。
+                virtual.storage = { ...virtual.storage, shuoye_geming: true };
+                lib.shuoyeEquipSync?.track();
+                await player.expandEquip(...slots);
+                const storage = Object.assign({}, player.getStorage("shuoye_geming_expanded", {}));
+                for (const slot of slots) storage[slot] = (storage[slot] || 0) + 1;
+                player.setStorage("shuoye_geming_expanded", storage);
+            }
+            event.result = { vcards: [], cards: [] };
+            return event.result;
+        };
+        patched._shuoyeGemingNoReplace = true;
+        content.replaceEquip = patched;
     };
     patchGemingReplaceEquip();
-    if (lib.arenaReady) {
-        lib.arenaReady.push(patchGemingReplaceEquip);
-    }
+    if (lib.arenaReady) lib.arenaReady.push(patchGemingReplaceEquip);
     // 【尼禄】千幻的阵亡按钮只取 dieAudios 第一句，这里改成随机播两句之一
     const patchQhlyDie = () => {
         try {

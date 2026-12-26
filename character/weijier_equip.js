@@ -8,6 +8,7 @@ const equipSkills = {
     // ==================== 阎魔刀 ====================
     //#noname-kit-begin skill:shuoye_wj_ym_feixiang
     shuoye_wj_ym_feixiang: {
+        init() { lib.shuoyeEquipSync.track(); },
         shuoyeXujie: true,
         // 带样式的技能名必须 nobracket，理由同 weijier_skill.js：
         // 引擎资料框会 slice(0,2) 成「【<s】」，把名字格和描述拼到一起
@@ -36,6 +37,7 @@ const equipSkills = {
             const list = [target];
             const next = target.next;
             if (next && next !== player && next.isAlive() && next !== target) list.push(next);
+            lib.shuoyeHeroFx?.(list, "sy:shuoye_wj_ym_feixiang", 0, player);
             for (const current of list) {
                 player.line(current, "fire");
                 await lib.shuoyeWj.juehui(current, 1, player);
@@ -137,6 +139,7 @@ const equipSkills = {
                     trigger.addCount = false;
                 }
             } catch (e) {}
+            lib.shuoyeHeroFx?.(targets, "sy:shuoye_wj_ym_jizou", 0, player);
             for (const target of targets) {
                 target.maxHp = Math.max(0, target.maxHp - 1);
                 try {
@@ -161,6 +164,7 @@ const equipSkills = {
         },
         async content(event, trigger, player) {
             const target = trigger.target;
+            lib.shuoyeHeroFx?.(target, "sy:shuoye_wj_ym_shangtiao", 0, player);
             const equips = target.getCards("e");
             if (equips.length) {
                 const card = equips.randomGet();
@@ -210,6 +214,7 @@ const equipSkills = {
             } else {
                 trigger.cancel();
             }
+            lib.shuoyeHeroFx?.(target, "sy:shuoye_wj_ym_xuwu", 0, player);
             const data = player.storage.shuoye_wj_ym_xuwu || {};
             const key = target.playerid;
             data[key] = (data[key] || []).concat([{ num: num, source: player.playerid }]);
@@ -467,6 +472,7 @@ const equipSkills = {
             const evt = typeof trigger.getParent == "function" ? trigger.getParent() : trigger.parent;
             const burst = evt?.name === "damage" && evt._wjJueBurst === true;
             // 只对本次绝毁跳过移牌动画与弹窗。照常入扩展区并触发展示相关技能。
+            lib.shuoyeHeroFx?.(player, "sy:shuoye_wj_buqu");
             const next = burst ? player.addToExpansion(cards) : player.addToExpansion(cards, "gain2");
             next.gaintag.add("shuoye_wj_buqu");
             await next;
@@ -528,6 +534,7 @@ const equipSkills = {
             return get.tag(event.card, "damage") > 0;
         },
         async content(event, trigger, player) {
+            lib.shuoyeHeroFx?.(player, "sy:shuoye_wj_ym_ciyuan");
             trigger.effectCount = (trigger.effectCount || 1) + 1;
             const extra = trigger.shuoyeWjPower ? "（集中强化牌已删除类型限制）" : "";
             game.log(player, "发动了", "#g【次元斩】", extra, "：", trigger.card, "额外结算一次");
@@ -555,6 +562,7 @@ const equipSkills = {
     // ==================== 贝奥武夫 ====================
     //#noname-kit-begin skill:shuoye_wj_bw_liuxing
     shuoye_wj_bw_liuxing: {
+        init() { lib.shuoyeEquipSync.track(); },
         shuoyeXujie: true,
         nobracket: true,
         equipSkill: true,
@@ -573,6 +581,7 @@ const equipSkills = {
             return !event._wjReplay && event.num > 0;
         },
         async content(event, trigger, player) {
+            lib.shuoyeHeroFx?.(trigger.player, "sy:shuoye_wj_bw_liuxing", 0, player);
             trigger.num += 1;
             game.log(player, "的", "#g【流星脚】", "使伤害+1");
         },
@@ -609,6 +618,7 @@ const equipSkills = {
             return num < player.maxHp - player.hp;
         },
         async content(event, trigger, player) {
+            lib.shuoyeHeroFx?.(player, "sy:shuoye_wj_bw_shenglong");
             game.log(player, "发动了", "#g【升龙拳】", "，免疫了", trigger.num, "点伤害");
             trigger.cancel();
         },
@@ -662,6 +672,7 @@ const equipSkills = {
                 } catch (e) {}
                 return;
             }
+            lib.shuoyeHeroFx?.(player, "sy:shuoye_wj_bw_handi");
             lib.shuoyeWj.syncState((p) => {
                 if (!p.storage) p.storage = {};
                 p.storage.shuoye_wj_bw_handi = 0;
@@ -735,6 +746,7 @@ const equipSkills = {
     // ==================== 魅影刃 ====================
     //#noname-kit-begin skill:shuoye_wj_my_xuanren
     shuoye_wj_my_xuanren: {
+        init() { lib.shuoyeEquipSync.track(); },
         shuoyeXujie: true,
         nobracket: true,
         equipSkill: true,
@@ -758,6 +770,7 @@ const equipSkills = {
                     current && current !== player && current !== target && current.isAlive() && array.indexOf(current) === index,
             );
             if (!list.length) return;
+            lib.shuoyeHeroFx?.(list, "sy:shuoye_wj_my_xuanren", 0, player);
             const W = lib.shuoyeWj;
             const useJuehui = !!(W && typeof W.juehui == "function");
             // 整段结算（上家 + 下家，含它们引发的后续事件）都算“因此法”，期间不再触发旋刃
@@ -807,6 +820,7 @@ const equipSkills = {
         },
         async content(event, trigger, player) {
             const parent = typeof trigger.getParent == "function" ? trigger.getParent() : null;
+            lib.shuoyeHeroFx?.(trigger.target, "sy:shuoye_wj_my_baiwan", 0, player);
             if (parent && parent.directHit && Array.isArray(parent.directHit)) parent.directHit.add(trigger.target);
             game.log(player, "的", "#g【百万戳击】", "令额外结算的", (parent && parent.card) || trigger.card, "不可响应");
         },
@@ -834,6 +848,7 @@ const equipSkills = {
             await next;
             if (!next.cards || !next.cards.length) return;
             const target = trigger.player;
+            lib.shuoyeHeroFx?.(target, "sy:shuoye_wj_my_baiwan", 0, player);
             const original = target.judging[0];
             target.judging[0] = next.cards[0];
             if (trigger.orderingCards) trigger.orderingCards.addArray(next.cards);
@@ -871,6 +886,7 @@ const equipSkills = {
             const target = trigger.player;
             if (trigger._wjBarRestored || !target.isAlive() || !lib.shuoyeWj.hasNoHpBar(target)) return;
             trigger._wjBarRestored = true;
+            lib.shuoyeHeroFx?.(target, "sy:shuoye_wj_my_shangtiao", 0, player);
             const owners = lib.shuoyeWj.hiddenBarOwners(target);
             const masked = !!target.storage?.nohp;
             target.maxHp = target.hp = 10;
@@ -953,6 +969,7 @@ const equipSkills = {
             if (!target) return;
             // 参考本包【兽之七冠】的回归写法：in(true) 清空全部离场来源，
             // 再按 playerid 广播一次（in() 只改主机本地状态，客机的 out 类不会自己去掉）。
+            lib.shuoyeHeroFx?.(target, "sy:shuoye_wj_my_jianqi", 0, player);
             try {
                 if (target.isRest && target.isRest()) await target.restEnd();
             } catch (e) {}
@@ -992,6 +1009,7 @@ const equipSkills = {
         },
         async content(event, trigger, player) {
             const target = trigger.player;
+            lib.shuoyeHeroFx?.(target, "sy:shuoye_wj_my_shenchong", 0, player);
             if (target.storage.shuoye_wj_my_shenchong) {
                 const cards = (trigger.cards || []).filter((card) => target.getCards("hej").includes(card));
                 if (cards.length) {
@@ -1039,6 +1057,7 @@ const equipSkills = {
     // ==================== 幻影剑 ====================
     //#noname-kit-begin skill:shuoye_wj_hj_jianzhen
     shuoye_wj_hj_jianzhen: {
+        init() { lib.shuoyeEquipSync.track(); },
         shuoyeXujie: true,
         nobracket: true,
         equipSkill: true,
@@ -1056,6 +1075,7 @@ const equipSkills = {
                 .forResult();
             const cards = (result && result.cards) || [];
             if (!cards.length) return;
+            lib.shuoyeHeroFx?.(player, "sy:shuoye_wj_hj_jianzhen");
             const card = cards[0];
             try {
                 if (player.hasUseTarget(card)) await player.chooseUseTarget(card, "选择目标使用", false);
@@ -1096,6 +1116,7 @@ const equipSkills = {
             // 其他技能可能在 useSkill 时移走底牌，不能用已经离开的牌打出免费杀。
             const owned = player.getCards("hes");
             if (new Set(cards).size !== cards.length || !cards.every(card => owned.includes(card))) return;
+            lib.shuoyeHeroFx?.(targets, "sy:shuoye_wj_hj_wanjian", 0, player);
             const next = player.useCard({ name: "sha" }, cards, targets.slice(), false);
             next.baseDamage = cards.length;
             await next;
@@ -1138,6 +1159,7 @@ const equipSkills = {
         async content(event, trigger, player) {
             // “本回合无法使用牌”：phaseAfter 在回合流程的最末尾触发（content.js:4313-4314，
             // 不是每个阶段），所以这个临时技正好在“本回合结束”时过期。
+            lib.shuoyeHeroFx?.(trigger.player, "sy:shuoye_wj_hj_jixi", 0, player);
             trigger.player.addTempSkill("shuoye_wj_hj_jixi_lock", { global: "phaseAfter" });
             game.log(player, "发动了", "#g【急袭】", "：", trigger.player, "本回合无法使用牌");
         },
@@ -1191,6 +1213,7 @@ const equipSkills = {
             const target = trigger.player;
             if (player.storage.shuoye_wj_hj_wuyueyu_done || !target.isIn()) return;
             // 在第一张刺杀前记次，防止响应或受伤触发的新技能再次进入五月雨。
+            lib.shuoyeHeroFx?.(target, "sy:shuoye_wj_hj_wuyueyu", 0, player);
             lib.shuoyeWj.syncState(p => {
                 p.storage.shuoye_wj_hj_wuyueyu_done = true;
             }, player);

@@ -1,4 +1,4 @@
-import { lib, game, ui, get } from "noname";
+import { lib, game, ui, get, _status } from "noname";
 
 /**
  * 朔夜 · 骨骼头像（spine 3.6）
@@ -10,244 +10,379 @@ import { lib, game, ui, get } from "noname";
  *   这里用包内自带的真 3.6 运行时，并把它关在独立作用域里，绝不覆盖 window.spine。
  *
  * 素材约定：
- *   assets/spine/spine36.js                       —— 运行时
- *   assets/spine/<角色目录>/<骨骼名>.skel|.atlas|多页 png
+ *   spine/spine36.js                       —— 运行时
+ *   spine/<角色目录>/<骨骼名>.skel|.atlas|多页 png
  *
  * 失败策略：任何一步出错只打印一次警告，头像回落成静态立绘，不影响正常游戏。
  */
 
-// 素材直接放在扩展根目录（不埋在 assets/ 里，打包发给别人时更好拿）
+// 一台设备一个共享 WebGL 上下文。没有可见头像就不跑帧循环。
 const SPINE_ROOT = "extension/朔夜/spine";
-// 运行时完全自带：assets/spine/spine36.js（真 3.6 血统，读多皮肤骨骼不会错位）
-const RUNTIME_CANDIDATES = [SPINE_ROOT + "/spine36.js"];
+const SUN = "shuoye_sunhanhua";
+const PUNI = "shuoye_puni";
+const CLS_BOX = "shuoye-bone-box";
+const CLS_FULL = "shuoye-bone-full";
+const MAXBUF = 1536;
+const mounted = new Map();
+const materialCache = new Map();
+const live = new Set();
+let core = null, runtimePromise = null, session = null;
+let installed = false, warned = false;
+let timer = 0, raf = 0, slowUntil = 0, releaseTimer = 0;
+let full = null, flight = null;
 
-/* ---------------- 性能参数 ---------------- */
-// 统一 30 帧：原来跟着屏幕刷新率跑，手机 90/120Hz 会白跑 2~3 倍
-const RENDER_FPS = 30;
-// 头像之外的挂载（选将/大厅/详情页）数量上限，防止一次开一堆 GL 上下文
-const MAX_SURFACE_MOUNTS = 6;
-
-function isMobileLike() {
-	try {
-		if (get && get.is && typeof get.is.phoneLayout === "function" && get.is.phoneLayout()) return true;
-	} catch (e) {}
-	try {
-		if (typeof navigator !== "undefined" && /android|iphone|ipad|ipod|harmony|mobile/i.test(navigator.userAgent || "")) return true;
-	} catch (e) {}
-	return false;
+function warnOnce(message, error) {
+	if (warned) return;
+	warned = true;
+	console.warn("[朔夜·骨骼] " + message, error || "");
 }
-const MOBILE_LIKE = isMobileLike();
-// canvas 像素倍率上限：手机 1.5、桌面 2（出框全屏再各降 0.5）
-const PIXEL_CAP = MOBILE_LIKE ? 1.5 : 2;
-
-// 所有活着的实例：页面切后台时统一停循环
-const LIVE_INSTANCES = new Set();
-// 素材缓存：同一个骨骼反复挂载（选将/详情/重进）不再重复下载、解码
-const TEXT_CACHE = new Map();
-const BINARY_CACHE = new Map();
-const IMAGE_CACHE = new Map();
-function cachedFetchText(url) {
-	if (!TEXT_CACHE.has(url)) {
-		TEXT_CACHE.set(
-			url,
-			fetchText(url).catch(e => {
-				TEXT_CACHE.delete(url);
-				throw e;
-			})
-		);
-	}
-	return TEXT_CACHE.get(url);
+function mobile() {
+	return /android|iphone|ipad|ipod|harmony|mobile/i.test(navigator.userAgent || "") || !!get.is?.phoneLayout?.();
 }
-function cachedFetchBinary(url) {
-	if (!BINARY_CACHE.has(url)) {
-		BINARY_CACHE.set(
-			url,
-			fetchBinary(url).catch(e => {
-				BINARY_CACHE.delete(url);
-				throw e;
-			})
-		);
-	}
-	return BINARY_CACHE.get(url);
+function canPlay() {
+	// 头像由独立开关控制。谱尼原有的技能画布仍遵循游戏特效设置。
+	return !!session && !document.hidden;
 }
-function cachedLoadImage(url) {
-	if (!IMAGE_CACHE.has(url)) {
-		IMAGE_CACHE.set(
-			url,
-			loadImage(url).catch(e => {
-				IMAGE_CACHE.delete(url);
-				throw e;
-			})
-		);
-	}
-	return IMAGE_CACHE.get(url);
+function valid(token) {
+	return !!token && token === session && !token.signal.aborted;
 }
-
-/* ---------------- 共享渲染核心（照鸽府：1 个 GL 上下文 + 1 条 RAF + 离屏缓冲 blit） ---------------- */
-// 离屏缓冲尺寸上限
-const MAXBUF = 4096;
-// 离屏超采样倍率（先画大一点再缩回小画布，手机低一档）
-const RENDER_SS = MOBILE_LIKE ? 1.5 : 2;
-// url → GLTexture（同一个上下文内可跳实例共享贴图）
-const TEX_CACHE = new Map();
-// dir/name → { atlas, data }（骨架解析结果复用）
-const DATA_CACHE = new Map();
-const CORE = {
-	canvas: null,
-	gl: null,
-	S: null,
-	shader: null,
-	batcher: null,
-	renderer: null,
-	bufW: 0,
-	bufH: 0,
-	raf: 0,
-	lastDraw: 0,
-	live: new Set(),
-	gen: 0,
-};
-
+function check(token) {
+	if (!valid(token)) throw new Error("本次加载已取消");
+}
+function request(url, type, token) {
+	return new Promise((resolve, reject) => {
+		check(token);
+		const xhr = new XMLHttpRequest();
+		const cancel = () => xhr.abort();
+		xhr.open("GET", lib.assetURL + url, true);
+		xhr.responseType = type;
+		xhr.timeout = 15000;
+		xhr.onload = () => {
+			if ((!xhr.status || xhr.status === 200) && xhr.response) resolve(xhr.response);
+			else reject(new Error("无法读取 " + url));
+		};
+		xhr.onerror = xhr.onabort = xhr.ontimeout = () => reject(new Error("读取中断 " + url));
+		xhr.onloadend = () => token.signal.removeEventListener("abort", cancel);
+		token.signal.addEventListener("abort", cancel, { once: true });
+		xhr.send();
+	});
+}
+function loadRuntime(token) {
+	if (runtimePromise) return runtimePromise;
+	runtimePromise = request(SPINE_ROOT + "/spine36.js", "text", token).then(async code => {
+		await idleWork();
+		check(token);
+		class SkinEntry {
+			constructor(slotIndex, name, attachment) {
+				Object.assign(this, { slotIndex, name, attachment });
+			}
+		}
+		const load = new Function("window", "document", "self", "SkinEntry",
+			code + "\n;return typeof spine === 'undefined' ? null : spine;");
+		const sp = load(window, document, window, SkinEntry);
+		if (!sp?.SkeletonBinary || !sp.webgl?.SkeletonRenderer) throw new Error("缺少 Spine 3.6 运行时");
+		return sp;
+	});
+	return runtimePromise;
+}
 function ensureCore(sp) {
-	if (CORE.gl && CORE.S === sp) return CORE;
-	if (!sp.webgl || !sp.webgl.Shader || !sp.webgl.PolygonBatcher || !sp.webgl.SkeletonRenderer) {
-		throw new Error("运行时缺少 webgl 组件");
-	}
-	CORE.S = sp;
-	CORE.canvas = document.createElement("canvas");
-	CORE.canvas.width = 8;
-	CORE.canvas.height = 8;
-	// 共享上下文只建一次；手机默认关抗锯齿
-	const opts = [
-		{ alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false },
-		{ alpha: true, premultipliedAlpha: true },
-	];
-	let gl = null;
-	for (const o of opts) {
+	if (core) return core;
+	if (session.noGL) throw new Error("WebGL 不可用");
+	const options = { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false };
+	let canvas, gl;
+	// 浏览器支持时直接把 GPU 帧交给头像，避开 WebGL 到 2D 的逐帧像素回读。
+	if (typeof OffscreenCanvas !== "undefined" && typeof ImageBitmapRenderingContext !== "undefined" &&
+		OffscreenCanvas.prototype.transferToImageBitmap) {
 		try {
-			gl = CORE.canvas.getContext("webgl", o) || CORE.canvas.getContext("experimental-webgl", o);
-			if (gl) break;
-		} catch (e) {}
+			canvas = new OffscreenCanvas(8, 8);
+			gl = canvas.getContext("webgl", options);
+		} catch {}
 	}
 	if (!gl) {
-		try {
-			gl = CORE.canvas.getContext("experimental-webgl");
-		} catch (e) {}
+		canvas = document.createElement("canvas");
+		canvas.width = canvas.height = 8;
+		gl = canvas.getContext("webgl", options) || canvas.getContext("experimental-webgl", options);
 	}
-	if (!gl) throw new Error("WebGL 不可用");
-	CORE.gl = gl;
-	CORE.shader = new sp.webgl.Shader.newTwoColoredTextured(gl);
-	CORE.batcher = new sp.webgl.PolygonBatcher(gl);
-	CORE.renderer = new sp.webgl.SkeletonRenderer(gl);
-	CORE.renderer.premultipliedAlpha = false;
-	gl.enable(gl.BLEND);
-	gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-	gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+	if (!gl) {
+		session.noGL = true;
+		throw new Error("WebGL 不可用");
+	}
+	const w = sp.webgl;
+	const result = {
+		sp, canvas, gl, shader: w.Shader.newTwoColoredTextured(gl),
+		batcher: new w.PolygonBatcher(gl), renderer: new w.SkeletonRenderer(gl),
+		limit: gl.getParameter(gl.MAX_TEXTURE_SIZE),
+	};
 	gl.clearColor(0, 0, 0, 0);
-	CORE.bufW = 8;
-	CORE.bufH = 8;
-	CORE.gen += 1;
-	// 上下文丢失（切显卡/显存不足）：标记失效，实例下一帧会报错回落静态图，下次挂载自动重建
-	try {
-		CORE.canvas.addEventListener(
-			"webglcontextlost",
-			event => {
-				try {
-					event.preventDefault();
-				} catch (err) {}
-				CORE.gl = null;
-				CORE.gen += 1;
-			},
-			false
-		);
-	} catch (e) {}
-	// 上下文重建后旧纹理/解析结果全作废
-	TEX_CACHE.clear();
-	DATA_CACHE.clear();
-	return CORE;
+	canvas.addEventListener("webglcontextlost", () => {
+		// 旧画布的延迟事件不能拆除新上下文。
+		if (core !== result) return;
+		warnOnce("上下文已丢失，恢复静态头像");
+		shutdown();
+	}, { once: true });
+	return core = result;
 }
-
-function ensureBuf(w, h) {
-	if (CORE.bufW >= w && CORE.bufH >= h) return;
-	const nw = Math.min(MAXBUF, Math.max(CORE.bufW, Math.ceil(w / 64) * 64));
-	const nh = Math.min(MAXBUF, Math.max(CORE.bufH, Math.ceil(h / 64) * 64));
-	CORE.canvas.width = nw;
-	CORE.canvas.height = nh;
-	CORE.bufW = nw;
-	CORE.bufH = nh;
-	const gl = CORE.gl;
+function disposeCore() {
+	const old = core;
+	core = null;
+	for (const entry of materialCache.values()) freeTextures(entry);
+	materialCache.clear();
+	if (!old) return;
 	try {
-		gl.viewport(0, 0, nw, nh);
-		gl.enable(gl.BLEND);
-		gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-		gl.clearColor(0, 0, 0, 0);
-	} catch (e) {}
+		old.batcher.dispose();
+		old.shader.dispose();
+		old.gl.getExtension("WEBGL_lose_context")?.loseContext();
+	} catch {}
+	old.canvas.width = old.canvas.height = 1;
 }
-
-function coreTick(now) {
-	CORE.raf = requestAnimationFrame(coreTick);
-	if (now - CORE.lastDraw < 1000 / RENDER_FPS - 1.5) return;
-	CORE.lastDraw = now;
-	for (const inst of Array.from(CORE.live)) {
-		try {
-			inst.frame(now);
-		} catch (e) {
-			inst.stop();
-			if (inst.onError) inst.onError(e);
+function beginDraw(w, h) {
+	const { canvas, gl } = core;
+	// 同时绘制的头像共享缓冲区。大招结束后缩回待机尺寸，避免一直传递大图。
+	const now = performance.now();
+	if (w > canvas.width || now - core.wide > 650) canvas.width = Math.ceil(w / 64) * 64;
+	if (h > canvas.height || now - core.tall > 650) canvas.height = Math.ceil(h / 64) * 64;
+	if (w > canvas.width - 64) core.wide = now;
+	if (h > canvas.height - 64) core.tall = now;
+	gl.viewport(0, canvas.height - h, w, h);
+	gl.enable(gl.SCISSOR_TEST);
+	gl.scissor(0, canvas.height - h, w, h);
+	gl.clear(gl.COLOR_BUFFER_BIT);
+	gl.disable(gl.SCISSOR_TEST);
+}
+function drawLayer(mvp, skeleton, premultiplied) {
+	const { sp, shader, renderer, batcher } = core;
+	renderer.premultipliedAlpha = premultiplied;
+	shader.bind();
+	shader.setUniformi(sp.webgl.Shader.SAMPLER, 0);
+	shader.setUniform4x4f(sp.webgl.Shader.MVP_MATRIX, mvp.values);
+	batcher.begin(shader);
+	try { renderer.draw(batcher, skeleton); }
+	finally { batcher.end(); }
+}
+function stopTick() {
+	if (timer) clearTimeout(timer);
+	if (raf) cancelAnimationFrame(raf);
+	raf = timer = 0;
+}
+function schedule(delay = 0) {
+	if (!live.size || !canPlay() || raf) return;
+	if (timer) {
+		if (delay > 0) return;
+		clearTimeout(timer);
+		timer = 0;
+	}
+	// 常用帧率直接跟随屏幕刷新。仅在等待入场等长间隔内休眠。
+	if (delay > 52) {
+		timer = setTimeout(() => { timer = 0; schedule(); }, delay - 20);
+	} else raf = requestAnimationFrame(tick);
+}
+function tick(now) {
+	raf = 0;
+	if (!canPlay() || !core) return;
+	const start = performance.now();
+	let next = Infinity;
+	for (const inst of live) {
+		if (now + 1.6 >= inst.next) {
+			try { inst.frame(now); }
+			catch (err) { inst.fail(err); }
+		}
+		if (live.has(inst)) next = Math.min(next, inst.next);
+	}
+	const cost = performance.now() - start;
+	if (cost > 7.5) slowUntil = now + 950;
+	if (live.size) schedule(next - performance.now());
+}
+function idleWork() {
+	// 逐页让出主线程，避免一次解码和上传十四张孙寒华的图。
+	return new Promise(resolve => {
+		if (window.requestIdleCallback) window.requestIdleCallback(resolve, { timeout: 55 });
+		else setTimeout(resolve, 4);
+	});
+}
+function freeTextures(entry) {
+	entry.cancelled = true;
+	for (const t of entry.textures) {
+		try { t.dispose(); } catch {}
+	}
+	entry.textures.length = 0;
+}
+function releaseUnused() {
+	releaseTimer = 0;
+	const used = new Set();
+	for (const state of mounted.values()) if (state.inst || state.loading) used.add(state.cfg.dir);
+	if (full) used.add(BONES[SUN].dir);
+	if (flight) used.add(BONES[PUNI].dir);
+	for (const [key, entry] of materialCache) {
+		if (!used.has(entry.dir)) {
+			materialCache.delete(key);
+			freeTextures(entry);
 		}
 	}
-	if (!CORE.live.size) stopCoreIfIdle();
+	if (!materialCache.size && !live.size && !full && !flight) disposeCore();
 }
-
-function startCore() {
-	if (CORE.raf || !CORE.gl || !CORE.live.size) return;
-	CORE.lastDraw = 0;
-	CORE.raf = requestAnimationFrame(coreTick);
+function releaseLater() {
+	if (!session || releaseTimer) return;
+	releaseTimer = setTimeout(releaseUnused, 10000);
 }
-
-function stopCoreIfIdle() {
-	if (CORE.live.size || !CORE.raf) return;
-	cancelAnimationFrame(CORE.raf);
-	CORE.raf = 0;
+async function decodePage(blob, width, height, pma) {
+	if (typeof createImageBitmap === "function") {
+		try {
+			return await createImageBitmap(blob, {
+				resizeWidth: width, resizeHeight: height, resizeQuality: "medium",
+				premultiplyAlpha: pma ? "premultiply" : "none",
+			});
+		} catch {}
+	}
+	const img = new Image();
+	const url = URL.createObjectURL(blob);
+	try {
+		await new Promise((ok, fail) => {
+			img.onload = ok;
+			img.onerror = () => fail(new Error("图集解码失败"));
+			img.src = url;
+		});
+		if (img.naturalWidth === width && img.naturalHeight === height) return img;
+		const reduced = document.createElement("canvas");
+		reduced.width = width;
+		reduced.height = height;
+		reduced.getContext("2d").drawImage(img, 0, 0, width, height);
+		return reduced;
+	} finally { URL.revokeObjectURL(url); }
 }
-
-/** 取（并缓存）一套骨架材质：atlas + 解析后的 SkeletonData，同骨骼多实例复用 */
-async function getMaterials(sp, cfg) {
-	const key = cfg.dir + "/" + cfg.name;
-	const hit = DATA_CACHE.get(key);
-	if (hit) return hit;
-	const base = lib.assetURL + cfg.dir;
-	const atlasText = await cachedFetchText(base + "/" + cfg.name + ".atlas");
-	const pages = atlasPages(atlasText);
-	if (!pages.length) throw new Error("atlas 里没解析到贴图页");
-	const images = {};
-	await Promise.all(
-		pages.map(page =>
-			cachedLoadImage(lib.assetURL + cfg.dir + "/" + page).then(img => {
-				images[page] = img;
-			})
-		)
-	);
-	const gl = CORE.gl;
-	const atlas = new sp.TextureAtlas(atlasText, arg => {
-		const page = typeof arg === "string" ? arg : (arg && arg.name) || "";
-		const url = lib.assetURL + cfg.dir + "/" + page;
-		let tex = TEX_CACHE.get(url);
-		if (!tex && images[page]) {
-			tex = new sp.webgl.GLTexture(gl, images[page]);
-			TEX_CACHE.set(url, tex);
+// 孙寒华一帧要在十四张图之间来回切换上百次。逐页直接上传到同一张纹理，
+// 不做大尺寸的中间画布。只映射 UV，保留骨架的坐标、皮肤、混合模式与绘制顺序。
+function combinedSheet(gl, edge) {
+	const target = gl.TEXTURE_2D;
+	const texture = gl.createTexture();
+	if (!texture) return null;
+	const bind = () => {
+		gl.activeTexture(gl.TEXTURE0);
+		gl.bindTexture(target, texture);
+	};
+	const dispose = () => gl.deleteTexture(texture);
+	bind();
+	gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+	gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+	gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+	gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+	gl.texImage2D(target, 0, gl.RGBA, edge, edge, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+	if (gl.getError() !== gl.NO_ERROR) { dispose(); return null; }
+	return { bind, dispose, edge, getImage: () => ({ width: edge, height: edge }) };
+}
+async function readMaterials(entry, name, token, renderer) {
+	const { sp, gl } = renderer;
+	const prefix = entry.dir + "/" + name;
+	const verify = () => {
+		check(token);
+		if (renderer !== core || entry.cancelled) throw new Error("材质已释放");
+	};
+	const [text, raw] = await Promise.all([
+		request(prefix + ".atlas", "text", token),
+		request(prefix + ".skel", "arraybuffer", token),
+	]);
+	verify();
+	const pages = [...text.matchAll(/^([^\s/\\]+\.(?:png|webp|jpe?g))\s*\r?\nsize:\s*(\d+),\s*(\d+)/gmi)];
+	if (!pages.length) throw new Error("图集缺少尺寸 " + prefix);
+	const textures = new Map();
+	const pma = entry.dir === BONES[PUNI].dir;
+	// 孙寒华的 14 张原图近 216 MiB。按比例降采样，UV 始终按原始图集尺寸计算。
+	const cap = Math.min(renderer.limit, pma ? (token.low ? 1024 : token.mobile ? 1344 : 2048)
+		: token.low ? 512 : token.mobile ? 672 : 896);
+	let sheet;
+	const side = Math.ceil(Math.sqrt(pages.length)), cell = Math.min(cap, Math.floor(renderer.limit / side));
+	if (!pma && pages.length > 1 && cell >= 512 && !/^repeat: (?!none)/mi.test(text)) {
+		await idleWork();
+		verify();
+		sheet = combinedSheet(gl, cell * side);
+		if (sheet) entry.textures.push(sheet);
+	}
+	for (const [, page, w, h] of pages) {
+		const size = { width: +w, height: +h };
+		const ratio = Math.min(1, (sheet ? cell - 2 : cap) / Math.max(+w, +h));
+		const blob = await request(entry.dir + "/" + page, "blob", token);
+		verify();
+		const source = await decodePage(blob, Math.max(1, Math.round(w * ratio)), Math.max(1, Math.round(h * ratio)), pma);
+		try {
+			if (pages.length > 1) await idleWork();
+			verify();
+			gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, pma);
+			if (sheet) {
+				const x = 1 + (textures.size % side) * cell;
+				const y = 1 + Math.floor(textures.size / side) * cell;
+				sheet.bind();
+				gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, source);
+				textures.set(page, {
+					x, y, w: source.width, h: source.height,
+					getImage: () => size, setFilters() {}, setWraps() {},
+				});
+				continue;
+			}
+			const tex = new sp.webgl.GLTexture(gl, source);
+			entry.textures.push(tex);
+			// 释放上传用的临时位图。上下文丢失时会整套重建。
+			tex._image = size;
+			textures.set(page, tex);
+		} finally { source.close?.(); }
+	}
+	await idleWork();
+	verify();
+	const atlas = new sp.TextureAtlas(text, path => textures.get(path));
+	if (sheet) {
+		for (const r of atlas.regions) {
+			const { x, y, w, h } = r.texture;
+			r.u = (x + r.u * w) / sheet.edge;
+			r.u2 = (x + r.u2 * w) / sheet.edge;
+			r.v = (y + r.v * h) / sheet.edge;
+			r.v2 = (y + r.v2 * h) / sheet.edge;
+			r.texture = sheet;
 		}
-		return tex;
+		for (const p of atlas.pages) p.texture = sheet;
+	}
+	const data = new sp.SkeletonBinary(new sp.AtlasAttachmentLoader(atlas)).readSkeletonData(new Uint8Array(raw));
+	return { atlas, data };
+}
+function getMaterials(cfg, name, token, renderer) {
+	const key = cfg.dir + "/" + name;
+	if (materialCache.has(key)) return materialCache.get(key).promise;
+	const entry = { dir: cfg.dir, textures: [], cancelled: false };
+	materialCache.set(key, entry);
+	entry.promise = readMaterials(entry, name, token, renderer).catch(error => {
+		if (materialCache.get(key) === entry) materialCache.delete(key);
+		freeTextures(entry);
+		throw error;
 	});
-	const bytes = await cachedFetchBinary(base + "/" + cfg.name + ".skel");
-	if (!bytes || !bytes.length) throw new Error("skel 为空");
-	const data = new sp.SkeletonBinary(new sp.AtlasAttachmentLoader(atlas)).readSkeletonData(bytes);
-	const made = { atlas, data };
-	DATA_CACHE.set(key, made);
-	return made;
+	return entry.promise;
+}
+async function createInstance(cfg, canvas) {
+	const token = session;
+	check(token);
+	const sp = await loadRuntime(token);
+	if (!core) await idleWork();
+	check(token);
+	const renderer = ensureCore(sp);
+	const [materials, bg] = await Promise.all([
+		getMaterials(cfg, cfg.name, token, renderer),
+		cfg.bg ? getMaterials(cfg, cfg.bg.name, token, renderer) : null,
+	]);
+	check(token);
+	if (core !== renderer || !canvas.isConnected) return null;
+	return new BoneInstance(sp, cfg, materials, canvas, bg);
 }
 
 /** 每个武将的骨骼参数 */
 const BONES = {
+	shuoye_puni: {
+		dir: SPINE_ROOT + "/puni",
+		name: "XingXiang",
+		idle: "DaiJi",
+		attack: "GongJi",
+		entrance: "ChuChang",
+		// 按牌框高度取景，以待机时双眼的中点为中线，允许触须和下缘封印自然出框。
+		box: { x0: -172, x1: 188, y0: -216, y1: 236 },
+		fitMode: "height",
+		avScale: 1.46, offsetX: 0, offsetY: .005,
+		puni: true,
+	},
 	shuoye_sunhanhua: {
 		dir: SPINE_ROOT + "/sunhanhua",
 		name: "XingXiang",
@@ -294,784 +429,741 @@ for (const id in BONES) {
 	};
 }
 
-const CLS_BOX = "shuoye-bone-box";
-const CLS_FULL = "shuoye-bone-full";
-
-let installed = false;
-let runtimePromise = null;
-let warned = false;
-
-function warnOnce(msg, err) {
-	if (warned) return;
-	warned = true;
-	console.warn("[朔夜·骨骼] " + msg, err || "");
+// 普通杀只播牌框内的短动作，魔闪光、千烈和降临单独出框。
+const SHORT = {
+	sha: ["PuSha", 580, 2],
+	hurt: ["ShouJi", 650, 3],
+	gate: ["ShengTang", 1320, 4],
+	rebirth: ["LunHui", 1610, 5],
+	seal: ["FengYin", 810, 1],
+	swap: ["FengYin", 810, 1],
+};
+const MARKS = [["aL"], ["bL"], ["cL"], ["dL", "dR"], ["cR"], ["bR"], ["aR"]];
+const MARK_COLOR = ["#9a87ff", "#ff692e", "#ff4962", "#56f8bd", "#ba8bff", "#70dbff", "#fff4c0"];
+const clamp = x => Math.max(0, Math.min(1, x));
+function envelope(t, a, b) {
+	return Math.min(clamp(t / a), clamp((1 - t) / (1 - b)));
 }
-
-/* ---------------- 运行时 ---------------- */
-
-function loadRuntime() {
-	if (runtimePromise) return runtimePromise;
-	runtimePromise = loadRuntimeFrom(0);
-	return runtimePromise;
+function setup(sp, materials, skin, clip) {
+	const sk = new sp.Skeleton(materials.data);
+	if (skin) sk.setSkinByName(skin);
+	sk.setToSetupPose();
+	sk.updateWorldTransform();
+	const state = new sp.AnimationState(new sp.AnimationStateData(materials.data));
+	state.setAnimation(0, clip, true);
+	return { sk, state, mvp: new sp.webgl.Matrix4() };
 }
-
-function loadRuntimeFrom(index) {
-	if (index >= RUNTIME_CANDIDATES.length) {
-		return Promise.reject(new Error("找不到 spine 3.6 运行时"));
-	}
-	return new Promise((resolve, reject) => {
-		const xhr = new XMLHttpRequest();
-		xhr.open("GET", lib.assetURL + RUNTIME_CANDIDATES[index], true);
-		xhr.onload = () => {
-			try {
-				if (xhr.status !== 200 && xhr.status !== 0) throw new Error("HTTP " + xhr.status);
-				const code = xhr.responseText;
-				// SkinEntry 只在 spine3.6 的 Skin.getAttachments 里用，库里没有定义，这里补一个。
-				class SkinEntry {
-					constructor(slotIndex, name, attachment) {
-						this.slotIndex = slotIndex;
-						this.name = name;
-						this.attachment = attachment;
-					}
-				}
-				const factory = new Function(
-					"window",
-					"document",
-					"self",
-					"SkinEntry",
-					code + "\n;return typeof spine === \"undefined\" ? null : spine;"
-				);
-				const sp = factory(window, document, window, SkinEntry);
-				if (!sp || !sp.SkeletonBinary) throw new Error("运行时未导出 spine");
-				resolve(sp);
-			} catch (e) {
-				resolve(loadRuntimeFrom(index + 1));
-			}
-		};
-		xhr.onerror = () => resolve(loadRuntimeFrom(index + 1));
-		xhr.send();
-	});
+function pose(sp, sk, clip, t, alpha = 1) {
+	const anim = sk.data.findAnimation(clip);
+	if (anim) anim.apply(sk, -1, clamp(t) * anim.duration, false, null, alpha,
+		alpha === 1 ? sp.MixPose.setup : sp.MixPose.current, sp.MixDirection.in);
 }
-
-/* ---------------- 素材 ---------------- */
-
-function fetchText(url) {
-	return new Promise((resolve, reject) => {
-		const xhr = new XMLHttpRequest();
-		xhr.open("GET", url, true);
-		xhr.onload = () => (xhr.status === 200 || xhr.status === 0 ? resolve(xhr.responseText) : reject(new Error("HTTP " + xhr.status)));
-		xhr.onerror = () => reject(new Error("读取失败 " + url));
-		xhr.send();
-	});
-}
-
-function fetchBinary(url) {
-	return new Promise((resolve, reject) => {
-		const xhr = new XMLHttpRequest();
-		xhr.open("GET", url, true);
-		xhr.responseType = "arraybuffer";
-		xhr.onload = () => {
-			if (xhr.status !== 200 && xhr.status !== 0) return reject(new Error("HTTP " + xhr.status));
-			resolve(new Uint8Array(xhr.response));
-		};
-		xhr.onerror = () => reject(new Error("读取失败 " + url));
-		xhr.send();
-	});
-}
-
-function loadImage(url) {
-	return new Promise((resolve, reject) => {
-		const img = new Image();
-		img.onload = () => resolve(img);
-		img.onerror = () => reject(new Error("图片加载失败 " + url));
-		img.src = url;
-	});
-}
-
-/** 从 atlas 文本里取出贴图页文件名（页名是顶格行且带图片后缀） */
-function atlasPages(text) {
-	const out = [];
-	for (const raw of String(text).split(/\r?\n/)) {
-		if (!raw || raw !== raw.trim()) continue; // 只认顶格行
-		const line = raw.trim();
-		if (/\.(png|jpe?g|webp)$/i.test(line) && out.indexOf(line) < 0) out.push(line);
-	}
-	return out;
-}
-
-/* ---------------- 渲染实例 ---------------- */
-
 class BoneInstance {
 	constructor(sp, cfg, materials, canvas, bg) {
 		this.sp = sp;
 		this.cfg = cfg;
 		this.canvas = canvas;
-		// 头像本身是便宜的 2D canvas，每帧从共享离屏 buffer blit 回来
-		this.ctx2d = canvas.getContext("2d");
-		this.bg = null;
-		this.mvp = new sp.webgl.Matrix4();
-		this.atlas = materials.atlas;
-		this.skeleton = new sp.Skeleton(materials.data);
-		this.gen = CORE.gen;
-		try {
-			if (cfg.skin) this.skeleton.setSkinByName(cfg.skin);
-		} catch (e) {}
-		this.skeleton.setToSetupPose();
-		this.skeleton.updateWorldTransform();
-		this.state = new sp.AnimationState(new sp.AnimationStateData(materials.data));
-		this.state.addListener({
-			complete: () => {
-				if (this.onceDone) {
-					const f = this.onceDone;
-					this.onceDone = null;
-					f();
-				}
-			},
-		});
-		this.raf = 0;
-		this.lastTime = 0;
-		this.lastDraw = 0;
-		this.disposed = false;
-		this.wantRun = false;
-		this.cssW = 0;
-		this.cssH = 0;
-		this.lastMeasure = 0;
-		this.pixelCap = PIXEL_CAP;
-		this.mbg = new sp.webgl.Matrix4(); // 背景层矩阵复用，避免每帧 new
-		// 不再每个实例一条 RAF：统一交给 coreTick（单条循环 + 30fps 限帧）
-		this._observeSize();
-		LIVE_INSTANCES.add(this);
-		this.fit = cfg.box || cfg.focus ? null : this._calcFit();
-		if (bg && bg.data) {
-			const bsk = new sp.Skeleton(bg.data);
-			bsk.setToSetupPose();
-			bsk.updateWorldTransform();
-			const off = new sp.Vector2(),
-				size = new sp.Vector2();
-			let fit = null;
-			try {
-				bsk.getBounds(off, size, []);
-				if (size.x > 1 && size.y > 1) fit = { ox: off.x, oy: off.y, w: size.x, h: size.y };
-			} catch (e) {}
-			this.bg = {
-				skeleton: bsk,
-				state: new sp.AnimationState(new sp.AnimationStateData(bg.data)),
-				fit: fit,
-			};
-			try {
-				this.bg.state.setAnimation(0, (cfg.bg && cfg.bg.clip) || "BeiJing", true);
-			} catch (e) {}
+		if (core.canvas.transferToImageBitmap) {
+			try { this.bitmap = canvas.getContext("bitmaprenderer"); } catch {}
+		}
+		if (!this.bitmap) this.ctx = canvas.getContext("2d");
+		if (!this.bitmap && !this.ctx) throw new Error("无法创建头像画布");
+		this.main = setup(sp, materials, cfg.skin, cfg.idle);
+		if (cfg.puni && !cfg.full) this.main.gaze = this.main.sk.findBone("gaze");
+		if (bg) {
+			const b = this.bg = setup(sp, bg, null, cfg.bg.clip);
+			const off = new sp.Vector2(), size = new sp.Vector2();
+			b.sk.getBounds(off, size, []);
+			b.box = { x0: off.x, y0: off.y, x1: off.x + size.x, y1: off.y + size.y };
+		}
+		this.cssW = this.cssH = this.lastTime = this.lastMeasure = this.next = 0;
+		this.action = null;
+		this.seal = null;
+		this.fail = e => { warnOnce("绘制失败", e); this.dispose(); };
+		if (typeof ResizeObserver !== "undefined") {
+			this.resize = new ResizeObserver(() => {
+				if (this.disposed || !live.has(this)) return;
+				this.measure();
+			});
+			this.resize.observe(canvas.parentElement);
 		}
 	}
-
-	_calcFit() {
-		const sp = this.sp;
-		const sk = this.skeleton;
-		try {
-			const offset = new sp.Vector2();
-			const size = new sp.Vector2();
-			sk.getBounds(offset, size, []);
-			if (size.x > 1 && size.y > 1) return { ox: offset.x, oy: offset.y, w: size.x, h: size.y };
-		} catch (e) {}
-		return null;
-	}
-
-	play(clip, loop, onDone) {
-		const names = (this.skeleton.data.animations || []).map(a => a.name);
-		const name = names.indexOf(clip) >= 0 ? clip : names[0];
-		if (!name) return;
-		this.onceDone = onDone || null;
-		this.state.setAnimation(0, name, !!loop);
-		this.state.update(0);
-		this.state.apply(this.skeleton);
-		this.start();
-	}
-
-	/**
-	 * 记录“实际显示尺寸”（含 #window 的 CSS 缩放）。
-	 * 它很贵（会强制同步布局），所以只在挂载/尺寸变化（ResizeObserver）和每秒一次的低频补量时调，
-	 * 不再像原来那样每帧都调。
-	 */
-	_measure() {
-		let w = 0,
-			h = 0;
-		try {
-			if (this.canvas.getBoundingClientRect) {
-				const r = this.canvas.getBoundingClientRect();
-				w = r.width;
-				h = r.height;
-			}
-		} catch (e) {}
-		if ((!w || !h) && this.canvas.clientWidth) {
-			w = this.canvas.clientWidth;
-			h = this.canvas.clientHeight;
-		}
-		if (w && h) {
-			this.cssW = w;
-			this.cssH = h;
-		}
-	}
-
-	_observeSize() {
-		try {
-			if (typeof ResizeObserver !== "undefined" && !this._ro) {
-				this._ro = new ResizeObserver(() => this._measure());
-				this._ro.observe(this.canvas);
-				return;
-			}
-		} catch (e) {}
-		this._measure();
-	}
-
-	start() {
-		if (this.disposed) return;
-		this.wantRun = true;
-		this.lastTime = 0;
-		this._measure();
-		CORE.live.add(this);
-		startCore();
-	}
-
-	stop() {
-		this.wantRun = false;
-		CORE.live.delete(this);
-		stopCoreIfIdle();
-	}
-
-	_cancel() {
-		CORE.live.delete(this);
-		stopCoreIfIdle();
-	}
-
-	/** 页面切到后台：只从渲染集合里摘掉，不改 wantRun，回前台自动继续 */
-	pauseForHidden() {
-		CORE.live.delete(this);
-		stopCoreIfIdle();
-	}
-
-	resumeIfWanted() {
-		if (this.wantRun && !this.disposed) {
-			CORE.live.add(this);
-			startCore();
-		}
-	}
-
-	frame(now) {
-		const sp = this.sp;
-		const canvas = this.canvas;
-		// 共享上下文被重建（极罕见）：本实例材质已作废，报错让上层回落静态图
-		if (this.gen !== CORE.gen) {
-			this.stop();
-			if (this.onError) this.onError(new Error("共享 WebGL 上下文已重建，需要重新挂载"));
+	measure() {
+		if (this.flight) {
+			this.cssW = this.cssH = this.flight.size;
+			this.lastMeasure = performance.now();
 			return;
 		}
-		// 像素倍率封顶：3 倍屏上少画 4 倍像素（全屏出框尤其明显）
-		const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), this.pixelCap || PIXEL_CAP);
-		// 尺寸低频补量（每秒最多一次，ResizeObserver 抓不到的纯 transform 缩放也能跟上）；
-		// 还没布局好就先不画（避免拿 8×8 误判首帧成功）
-		if (now - this.lastMeasure > 1000) {
-			this.lastMeasure = now;
-			this._measure();
-		}
-		if (!this.cssW || !this.cssH) return;
-		const cw = Math.max(Math.round(this.cssW), 8);
-		const ch = Math.max(Math.round(this.cssH), 8);
-		// 输出位图（便宜的 2D canvas，直接贴在头像上）
-		const pxw = Math.round(cw * dpr),
-			pxh = Math.round(ch * dpr);
-		if (canvas.width !== pxw || canvas.height !== pxh) {
-			canvas.width = pxw;
-			canvas.height = pxh;
-		}
-		// 共享离屏 buffer 里自己那块渲染区域（超采样，受 MAXBUF 限制）。
-		// 大画布（出框全屏、选将大预览）不做超采样：本来就是放大显示，再超采样只是白烧
-		const big = cw * ch > 360 * 360;
-		const ss = big ? dpr : Math.max(dpr, RENDER_SS);
-		let rw = Math.max(8, Math.round(cw * ss));
-		let rh = Math.max(8, Math.round(ch * ss));
-		const fitK = Math.min(1, MAXBUF / rw, MAXBUF / rh);
-		rw = Math.max(2, Math.round(rw * fitK));
-		rh = Math.max(2, Math.round(rh * fitK));
-		ensureBuf(rw, rh);
-		let dt = this.lastTime ? (now - this.lastTime) / 1000 : 0;
-		this.lastTime = now;
-		if (dt > 0.1) dt = 0.1;
-
-		const gl = CORE.gl;
-		// 只清自己这块区域（scissor），渲染完再 blit 回自己的 2D canvas
-		gl.viewport(0, CORE.bufH - rh, rw, rh);
-		gl.enable(gl.SCISSOR_TEST);
-		gl.scissor(0, CORE.bufH - rh, rw, rh);
-		gl.clear(gl.COLOR_BUFFER_BIT);
-		gl.disable(gl.SCISSOR_TEST);
-
-		this.state.update(dt);
-		this.state.apply(this.skeleton);
-		this.skeleton.opacity = 1;
-		this.skeleton.updateWorldTransform();
-
-		const W = rw;
-		const H = rh;
-		const cfg = this.cfg;
-		const box = cfg.box;
-		let scale, camX, camY;
-		if (box) {
-			const bw = Math.max(box.x1 - box.x0, 1);
-			const bh = Math.max(box.y1 - box.y0, 1);
-			scale = (cfg.fitMode === "width" ? W / bw : Math.min(W / bw, H / bh)) * (cfg.avScale || 1);
-			camX = W / 2 - scale * ((box.x0 + box.x1) / 2) + (cfg.offsetX || 0) * W;
-			camY = H / 2 - scale * ((box.y0 + box.y1) / 2) - (cfg.offsetY || 0) * H;
-		} else {
-			const focus = cfg.focus || { x: 0, top: 1000, span: 2000 };
-			const span = Math.max(focus.span || 1000, 1);
-			scale = (H / span) * (cfg.avScale || 1);
-			camX = W / 2 - scale * (focus.x || 0) + (cfg.offsetX || 0) * W;
-			camY = H - scale * (focus.top || 0) - (cfg.offsetY || 0) * H;
-		}
-		this.mvp.ortho2d(0, 0, W, H);
-		this.mvp.translate(camX, camY, 0);
-		this.mvp.scale(scale, scale, 0);
-
-		if (this.bg) {
-			try {
-				this.bg.state.update(dt);
-				this.bg.state.apply(this.bg.skeleton);
-				this.bg.skeleton.opacity = 1;
-				this.bg.skeleton.updateWorldTransform();
-				const bgCfg = this.cfg.bg || {};
-				const bf = this.bg.fit;
-				const mbg = this.mbg;
-				mbg.ortho2d(0, 0, W, H);
-				const bbox =
-					bgCfg.box ||
-					(bf ? { x0: bf.ox, x1: bf.ox + bf.w, y0: bf.oy, y1: bf.oy + bf.h } : null);
-				if (bbox) {
-					const bw = Math.max(bbox.x1 - bbox.x0, 1);
-					const bh = Math.max(bbox.y1 - bbox.y0, 1);
-					// 背景用 cover（铺满，多余部分裁掉），不再留黑边
-					const bs = Math.max(W / bw, H / bh) * (bgCfg.avScale || 1);
-					mbg.translate(
-						W / 2 - bs * ((bbox.x0 + bbox.x1) / 2) + (bgCfg.offsetX || 0) * W,
-						H / 2 - bs * ((bbox.y0 + bbox.y1) / 2) - (bgCfg.offsetY || 0) * H,
-						0
-					);
-					mbg.scale(bs, bs, 0);
-				}
-				this._draw(mbg, this.bg.skeleton);
-			} catch (e) {
-				this.bg = null;
-			}
-		}
-		this._draw(this.mvp, this.skeleton);
-		// blit：离屏 buffer 里这块区域 → 自己的 2D canvas
-		const ctx2d = this.ctx2d;
-		if (ctx2d) {
-			try {
-				ctx2d.imageSmoothingEnabled = true;
-				try {
-					ctx2d.imageSmoothingQuality = "high";
-				} catch (e) {}
-				ctx2d.clearRect(0, 0, pxw, pxh);
-				ctx2d.drawImage(CORE.canvas, 0, 0, rw, rh, 0, 0, pxw, pxh);
-			} catch (e) {}
-		}
-		if (!this.drewAny) {
-			this.drewAny = true;
-			if (this.onFirstFrame) this.onFirstFrame();
-			const err = gl.getError();
-			console.log(
-				"[朔夜·骨骼] 首帧 输出=" + pxw + "x" + pxh +
-				" 渲染=" + rw + "x" + rh +
-				" client=" + canvas.clientWidth + "x" + canvas.clientHeight +
-				" scale=" + scale.toFixed(4) +
-				" drawOrder=" + ((this.skeleton && this.skeleton.drawOrder) || []).length +
-				" bounds=" + (this.fit ? Math.round(this.fit.w) + "x" + Math.round(this.fit.h) : "focus") +
-				" glError=" + err
-			);
-		}
+		const r = this.canvas.parentElement.getBoundingClientRect();
+		this.cssW = Math.round(r.width);
+		this.cssH = Math.round(r.height);
+		this.lastMeasure = performance.now();
 	}
-
-	_draw(mvp, skeleton) {
-		const sp = this.sp;
-		const shader = CORE.shader;
-		shader.bind();
-		shader.setUniformi(sp.webgl.Shader.SAMPLER, 0);
-		shader.setUniform4x4f(sp.webgl.Shader.MVP_MATRIX, mvp.values);
-		CORE.batcher.begin(shader);
-		CORE.renderer.draw(CORE.batcher, skeleton);
-		CORE.batcher.end();
+	start() {
+		if (this.disposed || !canPlay()) return;
+		if (!live.has(this)) {
+			this.lastTime = 0;
+			this.measure();
+			live.add(this);
+		}
+		this.next = 0;
+		schedule();
 	}
-
+	stop() {
+		live.delete(this);
+		if (!live.size) stopTick();
+	}
 	dispose() {
+		if (this.disposed) return;
 		this.disposed = true;
-		this.wantRun = false;
-		this._cancel();
-		LIVE_INSTANCES.delete(this);
-		try {
-			if (this._ro) this._ro.disconnect();
-		} catch (e) {}
-		this._ro = null;
-		// 注意：上下文是共享的，绝对不能在这里 loseContext，否则所有头像一起死
-		try {
-			if (this.ctx2d) this.ctx2d.clearRect(0, 0, this.canvas.width, this.canvas.height);
-		} catch (e) {}
-		this.skeleton = null;
-		this.atlas = null;
+		this.stop();
+		this.resize?.disconnect();
+		this.canvas.width = this.canvas.height = 1;
+		this.glow?.remove();
+		this.bg = this.main = this.ctx = this.bitmap = this.glow = null;
 	}
-}
-
-/* ---------------- 创建实例 ---------------- */
-
-async function createInstance(cfg, canvas, options) {
-	let step = "运行时";
-	try {
-		const sp = await loadRuntime();
-		step = "渲染核心";
-		// 全局只有一个 GL 上下文（照鸽府）：头像/副将/选将/出框全部共用这一个
-		ensureCore(sp);
-		step = "读素材";
-		const materials = await getMaterials(sp, cfg);
-		// 背景层（同名目录下的另一份骨骼，比如 BeiJing）
-		let bg = null;
-		if (cfg.bg && cfg.bg.name) {
-			step = "背景素材";
-			const bgMaterials = await getMaterials(sp, Object.assign({}, cfg, { name: cfg.bg.name }));
-			bg = { data: bgMaterials.data, atlas: bgMaterials.atlas };
-		}
-		step = "建实例";
-		const inst = new BoneInstance(sp, cfg, materials, canvas, bg);
-		inst.pixelCap = (options && options.pixelCap) || PIXEL_CAP;
-		return inst;
-	} catch (e) {
-		throw new Error("[" + step + "] " + (e && e.message ? e.message : e));
-	}
-}
-
-/* ---------------- 头像挂载 ---------------- */
-
-const mounted = new Map();
-
-function targetId(player) {
-	if (!player) return null;
-	for (const id of [player.name1, player.name2, player.name]) {
-		if (id && BONES[id]) return id;
-	}
-	return null;
-}
-
-function mount(player) {
-	const id = targetId(player);
-	if (!id || !player.node || !player.node.avatar) return;
-	const avatar = player.node.avatar;
-	if (mounted.has(avatar)) return;
-	const cfg = BONES[id];
-
-	const box = document.createElement("div");
-	box.className = CLS_BOX;
-	box.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden;pointer-events:none;z-index:1;";
-	const canvas = document.createElement("canvas");
-	canvas.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;display:block;";
-	box.appendChild(canvas);
-
-	const state = { box, canvas, inst: null, prevBg: avatar.style.backgroundImage, avatar, hidden: false };
-	mounted.set(avatar, state);
-	try {
-		if (getComputedStyle(avatar).position === "static") avatar.style.position = "relative";
-	} catch (e) {}
-	avatar.appendChild(box);
-	// 注意：不在这里藏原图，等骨骼真的画出第一帧再藏（否则骨骼一失败头像就是全空）
-
-	createInstance(cfg, canvas)
-		.then(inst => {
-			if (!mounted.has(avatar)) {
-				inst.dispose();
-				return;
+	react(key, value) {
+		const recipe = SHORT[key];
+		if (!recipe) return;
+		const now = performance.now();
+		if (key === "seal") {
+			const index = value % 10;
+			this.seal = MARKS[index] ? { index, time: now } : null;
+			if (!this.seal && this.glow) {
+				this.glow.remove();
+				this.glow = null;
 			}
-			state.inst = inst;
-			player.__shuoyeBone = state;
-			inst.onError = err => {
-				const msg = "[朔夜·骨骼] 渲染失败：" + (err && err.message ? err.message : err);
-				warnOnce(msg, err);
-				try {
-					ui.create.toast(msg.slice(0, 90));
-				} catch (e) {}
-				unmount(avatar);
-			};
-			inst.onFirstFrame = () => {
-				if (mounted.has(avatar) && !state.hidden) {
-					state.hidden = true;
-					avatar.style.backgroundImage = "none";
-				}
-			};
-			inst.play(cfg.idle, true);
-			console.log(
-				"[朔夜·骨骼] 已挂载 " + id + "，动作：" + (inst.skeleton.data.animations || []).map(a => a.name).join("/")
-			);
-		})
-		.catch(err => {
-			const msg = "[朔夜·骨骼] 加载失败：" + (err && err.message ? err.message : err);
-			warnOnce(msg, err);
-			try {
-				ui.create.toast(msg.slice(0, 90));
-			} catch (e) {}
-			unmount(avatar);
-		});
-}
-
-function unmount(avatar) {
-	const state = mounted.get(avatar);
-	if (!state) return;
-	mounted.delete(avatar);
-	if (state.inst) state.inst.dispose();
-	try {
-		if (state.prevBg) state.avatar.style.backgroundImage = state.prevBg;
-	} catch (e) {}
-	for (const pair of state.hiddenImgs || []) {
-		try {
-			pair[0].style.display = pair[1] || "";
-		} catch (e) {}
+		}
+		const [clip, length, priority] = recipe;
+		const prev = this.action;
+		if (prev && (prev.priority > priority && now < prev.time + prev.length * .73 ||
+			prev.clip === clip && now - prev.time < 160)) return;
+		this.action = { clip, length, priority, time: now };
+		this.next = 0;
+		if (live.has(this)) schedule();
 	}
-	try {
-		if (state.box.parentNode) state.box.parentNode.removeChild(state.box);
-	} catch (e) {}
-}
-
-function refreshAll() {
-	const players = (game.players || []).concat(game.dead || []);
-	for (const p of players) {
-		if (!p || !p.node) continue;
-		if (targetId(p)) {
-			mount(p);
-			if (p.node.avatar2) mount2(p);
+	advance(dt, now) {
+		const { main, bg, sp, action } = this;
+		if (bg) {
+			bg.state.update(dt);
+			bg.state.apply(bg.sk);
+			bg.sk.opacity = 1;
+			bg.sk.updateWorldTransform();
+		}
+		if (this.cfg.puni) main.sk.setToSetupPose();
+		main.state.update(dt);
+		main.state.apply(main.sk);
+		main.sk.opacity = 1;
+		if (this.flight) {
+			const { clip, progress, weight } = this.flight;
+			pose(sp, main.sk, clip, progress, weight);
+		} else if (action) {
+			const t = (now - action.time) / action.length;
+			if (t >= 1) this.action = null;
+			else {
+				pose(sp, main.sk, action.clip, t, envelope(t, .09, .86));
+				if (action.clip === "LunHui") {
+					const fade = Math.max(0, Math.min(1, (t - .05) / .24, (.71 - t) / .24));
+					for (const slot of main.sk.slots) {
+						if (!/^[abcd][LR]$/.test(slot.data.name)) slot.color.a *= 1 - fade * .96;
+					}
+				}
+			}
+		}
+		main.sk.updateWorldTransform();
+	}
+	project(layer, cfg, box, w, h, cover) {
+		const bw = Math.max(box.x1 - box.x0, 1), bh = Math.max(box.y1 - box.y0, 1);
+		const scale = (cover ? Math.max(w / bw, h / bh) : cfg.fitMode === "width" ?
+			w / bw : cfg.fitMode === "height" ? h / bh : Math.min(w / bw, h / bh)) * (cfg.avScale || 1);
+		// 牌框跟随双眼中点的小幅位移。突进超过待机范围时，保留动作本身的横移。
+		let center = (box.x0 + box.x1) * .5;
+		if (layer.gaze) center += Math.max(-8, Math.min(8, (layer.gaze.worldX - center) * .9));
+		const x = w * (.5 + (cfg.offsetX || 0)) - scale * center;
+		const y = h * (.5 - (cfg.offsetY || 0)) - scale * ((box.y0 + box.y1) * .5);
+		layer.mvp.ortho2d(0, 0, w, h);
+		layer.mvp.translate(x, y, 0);
+		layer.mvp.scale(scale, scale, 0);
+		layer.x = x;
+		layer.y = y;
+		layer.scale = scale;
+		drawLayer(layer.mvp, layer.sk, !!cfg.puni);
+	}
+	lightSeal(now, w, h) {
+		const { index, time } = this.seal;
+		const t = (now - time) / 810;
+		if (t >= 1) {
+			this.glow?.remove();
+			this.glow = this.seal = null;
+			return;
+		}
+		const { main, canvas } = this;
+		if (!this.glow) {
+			const el = this.glow = document.createElement("canvas");
+			el.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;mix-blend-mode:screen;";
+			canvas.parentElement.appendChild(el);
+		}
+		if (this.glow.width !== w) this.glow.width = w;
+		if (this.glow.height !== h) this.glow.height = h;
+		const ctx = this.glow.getContext("2d");
+		if (!ctx) return;
+		ctx.clearRect(0, 0, w, h);
+		const radius = main.scale * (22 + 20 * clamp(t * 2));
+		ctx.save();
+		ctx.globalAlpha = .88 * Math.sin(Math.PI * clamp(t));
+		ctx.globalCompositeOperation = "lighter";
+		for (const id of MARKS[index]) {
+			const bone = main.sk.findBone(id);
+			const x = main.x + bone.worldX * main.scale;
+			const y = h - main.y - bone.worldY * main.scale;
+			const g = ctx.createRadialGradient(x, y, 0, x, y, radius);
+			g.addColorStop(0, "#ffffef");
+			g.addColorStop(.33, MARK_COLOR[index]);
+			g.addColorStop(1, MARK_COLOR[index] + "00");
+			ctx.fillStyle = g;
+			ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+		}
+		ctx.restore();
+	}
+	frame(now) {
+		const { canvas, cfg, bg, main, ctx } = this;
+		if (!canvas.isConnected) { this.fail(); return; }
+		if (this.flight && !updateFlight(this.flight, now)) return;
+		const underLoad = session.low || now < slowUntil;
+		const active = cfg.full || this.action || this.seal;
+		// 武将页的两张动皮优先用 60 帧。低配或同屏较多时，以每两次刷新画一帧为主。
+		const fps = !underLoad && (active || (this.surface && live.size <= 2)) ? 60 : 30;
+		const step = 1000 / fps;
+		this.next = (this.next && now - this.next < step ? this.next : now) + step;
+		if (!this.resize && now - this.lastMeasure > 1200) this.measure();
+		if (this.cssW < 2 || this.cssH < 2) return;
+		const cap = cfg.full ? (session.mobile ? 1 : 1.25) : (session.low ? 1 : session.mobile ? 1.25 : 1.55);
+		const budget = cfg.full ? (session.low ? 280000 : session.mobile ? 420000 : 780000)
+			: session.low ? 78000 : session.mobile ? 125000 : 216000;
+		const ratio = Math.min(cap, Math.max(window.devicePixelRatio || 1, cfg.full ? 1 : cap),
+			Math.sqrt(budget / (this.cssW * this.cssH)), MAXBUF / this.cssW, MAXBUF / this.cssH);
+		const w = Math.max(2, Math.round(this.cssW * ratio)), h = Math.max(2, Math.round(this.cssH * ratio));
+		const dt = this.lastTime ? Math.max(0, Math.min(.18, (now - this.lastTime) / 1000)) : 0;
+		this.lastTime = now;
+		this.advance(dt, now);
+		beginDraw(w, h);
+		if (bg) this.project(bg, cfg.bg, cfg.bg.box || bg.box, w, h, true);
+		this.project(main, cfg, cfg.box, w, h, false);
+		if (this.bitmap) {
+			const buffer = core.canvas;
+			if (canvas.width !== buffer.width || canvas.height !== buffer.height || this.outW !== w || this.outH !== h) {
+				canvas.width = buffer.width;
+				canvas.height = buffer.height;
+				this.outW = w;
+				this.outH = h;
+				canvas.style.width = (100 * buffer.width / w) + "%";
+				canvas.style.height = (100 * buffer.height / h) + "%";
+			}
+			this.bitmap.transferFromImageBitmap(buffer.transferToImageBitmap());
 		} else {
-			if (p.node.avatar) unmount(p.node.avatar);
-			if (p.node.avatar2) unmount(p.node.avatar2);
+			if (canvas.width !== w) canvas.width = w;
+			if (canvas.height !== h) canvas.height = h;
+			ctx.clearRect(0, 0, w, h);
+			ctx.drawImage(core.canvas, 0, 0, w, h, 0, 0, w, h);
+		}
+		if (this.seal) this.lightSeal(now, w, h);
+		if (this.onFirstFrame) {
+			const done = this.onFirstFrame;
+			this.onFirstFrame = null;
+			done();
 		}
 	}
 }
 
-/** 副将头像（双将）单独挂一份 */
-function mount2(player) {
-	const id = player.name2;
-	if (!id || !BONES[id] || !player.node || !player.node.avatar2) return;
-	const avatar = player.node.avatar2;
-	if (mounted.has(avatar)) return;
-	const cfg = BONES[id];
-	const box = document.createElement("div");
-	box.className = CLS_BOX;
-	box.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden;pointer-events:none;z-index:1;";
-	const canvas = document.createElement("canvas");
-	canvas.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;display:block;";
-	box.appendChild(canvas);
-	const state = { box, canvas, inst: null, prevBg: avatar.style.backgroundImage, avatar };
-	mounted.set(avatar, state);
-	avatar.appendChild(box);
-	avatar.style.backgroundImage = "none";
-	createInstance(cfg, canvas)
-		.then(inst => {
-			if (!mounted.has(avatar)) {
-				inst.dispose();
-				return;
-			}
-			state.inst = inst;
-			inst.play(cfg.idle, true);
-		})
-		.catch(() => unmount(avatar));
+/* ---------------- 头像与选将页 ---------------- */
+const surfaceSelector = '[style*="shuoye_sunhanhua."],[style*="shuoye_puni."],img[src*="shuoye_sunhanhua."],img[src*="shuoye_puni."]';
+function surfaceId(node) {
+	const url = node.tagName === "IMG" ? node.getAttribute("src") : node.style?.backgroundImage;
+	return /(?:^|[\/"'])(shuoye_puni|shuoye_sunhanhua)\.(?:jpe?g|png|webp)(?:[?#"')]|$)/i.exec(url || "")?.[1];
 }
-
-/* ---------------- 任意界面元素（选将/详情/介绍）挂载 ---------------- */
-
-function mountHost(host, cfg) {
-	if (!host || mounted.has(host)) return null;
-	// 头像之外的挂载（选将/大厅/详情页）设上限，避免一次开好几个 GL 上下文
-	if (mounted.size >= MAX_SURFACE_MOUNTS) return null;
-	const box = document.createElement("div");
+function playerId(p, sub) {
+	return sub ? p.name2 : p.name1 || p.name;
+}
+function revealed(p, sub) {
+	const list = p.classList, suffix = sub ? "2" : "";
+	return p.isConnected && !list.contains("dead") && !list.contains("out") &&
+		!list.contains("unseen" + suffix) && !list.contains("unseen" + suffix + "_v");
+}
+function ownerOf(p, id) {
+	if (!p?.node) return null;
+	const sub = playerId(p, false) !== id;
+	if (playerId(p, sub) !== id || !revealed(p, sub)) return null;
+	return sub ? p.node.avatar2 : p.node.avatar;
+}
+function visible(state) {
+	if (!canPlay() || !state.seen || !state.host.isConnected) return false;
+	const p = state.player;
+	if (p && (!revealed(p, state.sub) || playerId(p, state.sub) !== state.id)) return false;
+	for (const el of [state.host, state.player]) {
+		if (!el) continue;
+		if (el.hidden || el.classList.contains("hidden") || el.style.display === "none" || el.style.visibility === "hidden") return false;
+	}
+	return true;
+}
+function foreground(p, id) {
+	const host = ownerOf(p, id);
+	if (!host || !canPlay()) return null;
+	const state = mounted.get(host);
+	if (state && state.id === id && state.player === p) return state;
+	return mount(host, id, p, host === p.node.avatar2);
+}
+function dropView(s) {
+	if (full?.state === s) endAttack();
+	if (s.effect) s.effect.close();
+	if (s.inst) {
+		s.inst.dispose();
+		s.inst = null;
+	}
+	s.pending = null;
+	s.box?.remove();
+	s.box = s.canvas = null;
+	if (s.positioned && s.host.style.position === "relative") s.host.style.position = s.previousPosition;
+	s.positioned = false;
+	if (s.isolated && s.host.style.isolation === "isolate") s.host.style.isolation = s.previousIsolation;
+	s.isolated = false;
+	if (s.player?.__shuoyeBone === s) delete s.player.__shuoyeBone;
+	releaseLater();
+}
+function unmount(s) {
+	if (!s || mounted.get(s.host) !== s) return;
+	mounted.delete(s.host);
+	s.observer?.disconnect();
+	session?.io?.unobserve(s.host);
+	clearTimeout(s.cooldown);
+	dropView(s);
+}
+function failView(s, error) {
+	if (mounted.get(s.host) !== s) return;
+	if (error) warnOnce("已回落至静态头像", error);
+	s.failed = true;
+	dropView(s);
+}
+function startView(s) {
+	const { host, cfg } = s;
+	if (s.failed || s.loading || s.inst || !visible(s)) return;
+	const token = session;
+	const box = s.box = document.createElement("div");
 	box.className = CLS_BOX;
-	box.style.cssText =
-		"position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden;pointer-events:none;z-index:2;";
-	const canvas = document.createElement("canvas");
-	canvas.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;display:block;";
+	box.dataset.bone = s.id;
+	box.setAttribute("aria-hidden", "true");
+	box.style.cssText = "position:absolute;inset:0;width:100%;height:100%;overflow:hidden;pointer-events:none;z-index:1;opacity:0;transition:none;background:#142138;";
+	if (cfg.puni) {
+		box.style.backgroundImage = 'url("' + lib.assetURL + cfg.dir + '/sky.webp?v=2")';
+		box.style.backgroundSize = "cover";
+		box.style.backgroundPosition = "center 28%";
+	}
+	const canvas = s.canvas = document.createElement("canvas");
+	canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;transition:none;";
 	box.appendChild(canvas);
-	const state = {
-		box,
-		canvas,
-		inst: null,
-		prevBg: host.style.backgroundImage,
-		avatar: host,
-		hidden: false,
-		hiddenImgs: [],
-	};
-	mounted.set(host, state);
-	try {
-		if (getComputedStyle(host).position === "static") host.style.position = "relative";
-	} catch (e) {}
-	// 联机/选将里常是 <img> 立绘，直接盖上去会透出来，这里一并隐起来（卸下时恢复）
-	try {
-		for (const ch of Array.from(host.children)) {
-			if (ch === box || ch.tagName !== "IMG") continue;
-			state.hiddenImgs.push([ch, ch.style.display]);
-			ch.style.display = "none";
+	if (getComputedStyle(host).position === "static") {
+		s.previousPosition = host.style.position;
+		s.positioned = true;
+		host.style.position = "relative";
+	}
+	// 武将列表上的姓名、体力和阵营都是按钮的子节点，要留在动画前面。
+	const portrait = !s.player && host.matches(".button.character") && host.querySelector(":scope > .character");
+	if (portrait) {
+		// 十周年 UI 把立绘复制到单独的 .character 子层，名字和体力在它的上方。
+		box.style.borderRadius = "inherit";
+		box.style.zIndex = "auto";
+		box.style.isolation = "isolate";
+	} else if (!s.player && s.node === host) {
+		s.previousIsolation = host.style.isolation;
+		host.style.isolation = "isolate";
+		s.isolated = true;
+		box.style.zIndex = "-1";
+		box.style.borderRadius = "inherit";
+	}
+	(portrait || host).appendChild(box);
+	const current = () => valid(token) && mounted.get(host) === s && s.canvas === canvas;
+	s.loading = true;
+	createInstance(cfg, canvas).then(inst => {
+		if (!current()) { inst?.dispose(); return; }
+		if (!inst) { unmount(s); return; }
+		s.inst = inst;
+		inst.surface = !s.player;
+		if (s.player && !s.sub) s.player.__shuoyeBone = s;
+		inst.fail = err => failView(s, err);
+		inst.onFirstFrame = () => {
+			// 原图保留在底层。关开关或加载失败时，只需撤掉遮罩，不改换肤数据。
+			if (current()) box.style.opacity = "1";
+		};
+		if (s.pending && performance.now() - s.pending.time < 280) inst.react(s.pending.key, s.pending.value);
+		s.pending = null;
+		sync(s);
+	}).catch(err => {
+		if (current()) failView(s, err);
+	}).finally(() => {
+		s.loading = false;
+		if (valid(token) && !s.inst) releaseLater();
+	});
+}
+function sync(s) {
+	if (mounted.get(s.host) !== s || s.failed) return;
+	if (!visible(s)) {
+		if (s.inst) s.inst.stop();
+		if (s.box) s.box.style.visibility = "hidden";
+		if (!s.cooldown && s.box) {
+			s.cooldown = setTimeout(() => {
+				s.cooldown = 0;
+				if (!visible(s) && !s.loading) dropView(s);
+			}, 3500);
 		}
-	} catch (e) {}
-	host.appendChild(box);
-	createInstance(cfg, canvas)
-		.then(inst => {
-			if (!mounted.has(host)) {
-				inst.dispose();
-				return;
-			}
-			state.inst = inst;
-			inst.onError = err => {
-				warnOnce("[朔夜·骨骼] 渲染失败：" + (err && err.message ? err.message : err), err);
-				unmount(host);
-			};
-			inst.onFirstFrame = () => {
-				if (mounted.has(host) && !state.hidden) {
-					state.hidden = true;
-					host.style.backgroundImage = "none";
-				}
-			};
-			inst.play(cfg.idle, true);
-		})
-		.catch(() => unmount(host));
-	return state;
-}
-
-/** 扫一遍界面里引用了该武将的立绘节点（选将卡、详情页、武将介绍等），把骨骼盖上去 */
-function scanSurfaces() {
-	const cfg = BONES.shuoye_sunhanhua;
-	if (!cfg) return;
-	let list;
-	try {
-		list = document.querySelectorAll('[style*="shuoye_sunhanhua"],img[src*="shuoye_sunhanhua"]');
-	} catch (e) {
 		return;
 	}
-	for (const el of list) {
-		if (!el.isConnected) continue;
-		// 联机大厅/选将的座位也是这类节点，不排除 .player，只是已经挂过的跳过
-		const host = el.tagName === "IMG" ? el.parentElement || el : el;
-		if (!host || mounted.has(host)) continue;
-		mountHost(host, cfg);
-	}
-}
-
-/** 清理已经从 DOM 上移除的挂载（避免 GL 上下文泄漏） */
-function hostStillOurs(el, state) {
-	let hay = "";
-	try {
-		hay += (el.getAttribute && el.getAttribute("style")) || "";
-		hay += " " + ((el.getAttribute && el.getAttribute("src")) || "");
-	} catch (e) {}
-	try {
-		const img = el.querySelector && el.querySelector("img");
-		if (img) hay += " " + (img.getAttribute("src") || "");
-	} catch (e) {}
-	if (hay.indexOf("shuoye_sunhanhua") >= 0) return true;
-	// 背景已经被我们隐藏时，只要没换成别的武将立绘就继续保留
-	if (state && state.hidden) {
-		const m = hay.match(/image\/(?:character\/)?([A-Za-z0-9_]+)\.(?:jpg|jpeg|png)/);
-		if (m && m[1] !== "shuoye_sunhanhua") return false;
-		return true;
-	}
-	return false;
-}
-
-function pruneMounts() {
-	const dead = [];
-	for (const [el, st] of mounted) {
-		if (!el.isConnected) dead.push(el);
-		else if (!hostStillOurs(el, st)) dead.push(el);
-	}
-	for (const el of dead) unmount(el);
-}
-
-/* ---------------- 出框攻击 ---------------- */
-
-let fullBox = null;
-let fullInst = null;
-let fullBusy = false;
-// 每次攻击一个编号：上一次的「4 秒兜底」不会误停下一次的动画
-let fullPlayId = 0;
-
-async function playAttack(player) {
-	const id = targetId(player);
-	if (!id || fullBusy) return;
-	const cfg = BONES[id];
-	fullBusy = true;
-	try {
-		if (!fullBox) {
-			fullBox = document.createElement("div");
-			fullBox.className = CLS_FULL;
-			// 挂到游戏主容器（手机端会把 #window 整体缩放，挂在 body 上会偏移/变小）
-			fullBox.style.cssText =
-				"position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:2147482000;overflow:hidden;";
-			const cv = document.createElement("canvas");
-			cv.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;display:block;";
-			fullBox.appendChild(cv);
-			const host = (ui && ui.window) || document.body;
-			host.appendChild(fullBox);
-			// 出框：不带背景层，人物本体包围盒居中于屏幕
-			const atk = cfg.atk || {};
-			fullInst = await createInstance(
-				Object.assign({}, cfg, {
-					bg: null,
-					fitMode: "width", // 手机竖屏下按宽度铺满，否则会缩得很小
-					avScale: atk.avScale != null ? atk.avScale : 0.75,
-					offsetX: atk.offsetX || 0,
-					offsetY: atk.offsetY || 0,
-				}),
-				cv,
-				// 全屏画布像素再降半档，手机上一帧少画一半以上
-				{ pixelCap: Math.max(1, PIXEL_CAP - 0.5) }
-			);
-			fullInst.canvas.style.visibility = "hidden";
+	clearTimeout(s.cooldown);
+	s.cooldown = 0;
+	if (!s.player && !s.inst && !s.loading) {
+		let count = 0;
+		for (const other of mounted.values()) {
+			if (!other.player && (other.inst || other.loading) && other.seen) count++;
 		}
-		if (!fullInst) throw new Error("出框实例创建失败");
-		fullInst.canvas.style.visibility = "visible";
-		// 骨骼攻击音效：和攻击动画同生共死，一次攻击只播一次
-		try {
-			game.playAudio(lib.shuoyeSh && lib.shuoyeSh.attackAudio ? lib.shuoyeSh.attackAudio : "ext:朔夜/audio/skill/shuoye_sunhanhua_attack1.mp3");
-		} catch (e) {}
-		const playId = ++fullPlayId;
-		// 播完立刻停循环：全屏 canvas 一直重绘是手机上最伤的一条
-		const finish = () => {
-			if (playId !== fullPlayId || !fullInst) return;
-			fullInst.canvas.style.visibility = "hidden";
-			fullInst.stop();
-			fullBusy = false;
-		};
-		fullInst.play(cfg.attack, false, finish);
-		// 兜底：动作播完但没触发 complete 时也放行
-		setTimeout(finish, 4000);
-	} catch (e) {
-		warnOnce("出框动画失败", e);
-		fullBusy = false;
-		if (fullBox) {
-			try {
-				// 容器挂在 ui.window 上（手机端），不能写死 body，否则移除失败、GL 上下文会残留
-				if (fullBox.parentNode) fullBox.parentNode.removeChild(fullBox);
-			} catch (err) {}
-			fullBox = null;
-			fullInst = null;
-		}
+		if (count >= (session.low || session.mobile ? 2 : 3)) return;
+	}
+	if (!s.inst) return startView(s);
+	s.box.style.visibility = "";
+	if (!s.effect?.started && !(full?.state === s && full.inst) && !live.has(s.inst)) s.inst.start();
+}
+function mount(host, id, player = null, sub = false, node = host) {
+	if (!session || !host?.isConnected || !BONES[id]) return null;
+	const prev = mounted.get(host);
+	if (prev?.id === id && prev.player === player) return prev;
+	if (prev) unmount(prev);
+	const s = { id, cfg: BONES[id], host, node, player, sub, seen: !session.io };
+	mounted.set(host, s);
+	if (typeof MutationObserver !== "undefined") {
+		s.observer = new MutationObserver(() => {
+			if (mounted.get(host) !== s) return;
+			if (player && playerId(player, sub) !== id) {
+				unmount(s);
+				refreshPlayer(player);
+			} else if (!player && surfaceId(node) !== id) {
+				unmount(s);
+				discover(node);
+			} else sync(s);
+		});
+		const options = { attributes: true, attributeFilter: ["class", "style", "hidden", "src"] };
+		s.observer.observe(host, options);
+		if (node !== host) s.observer.observe(node, options);
+		if (player) s.observer.observe(player, { attributes: true, attributeFilter: ["class", "hidden"] });
+	}
+	if (session.io) session.io.observe(host);
+	else sync(s);
+	return s;
+}
+function refreshPlayer(p) {
+	if (!p?.node || !session) return;
+	for (const sub of [false, true]) {
+		const host = sub ? p.node.avatar2 : p.node.avatar;
+		if (!host) continue;
+		const id = playerId(p, sub), state = mounted.get(host);
+		if (state && (!host.isConnected || state.id !== id || state.player !== p)) unmount(state);
+		if (BONES[id] && host.isConnected) mount(host, id, p, sub);
 	}
 }
-
-/* ---------------- 游戏内实时调节面板 ---------------- */
-
-function tunerTarget() {
-	const cands = [];
-	try {
-		if (game.me) cands.push(game.me);
-	} catch (e) {}
-	try {
-		for (const p of (game.players || []).concat(game.dead || [])) cands.push(p);
-	} catch (e) {}
-	for (const p of cands) {
-		if (p && p.__shuoyeBone && p.__shuoyeBone.inst) return p.__shuoyeBone.inst;
+function refreshPlayers() {
+	for (const p of game.players || []) refreshPlayer(p);
+	for (const p of game.dead || []) refreshPlayer(p);
+}
+function discover(node) {
+	const id = surfaceId(node);
+	if (!id || !node.isConnected) return;
+	const host = node.tagName === "IMG" ? node.parentElement : node;
+	if (!host || host === document.body || host === document.documentElement || mounted.has(host)) return;
+	const seat = host.closest(".player");
+	if (seat?.node && (host === seat.node.avatar || host === seat.node.avatar2) && seat.name1) {
+		refreshPlayer(seat);
+		return;
 	}
+	mount(host, id, null, false, node);
+}
+function sweep(token) {
+	if (!valid(token)) return;
+	token.scan = 0;
+	if (!canPlay()) return;
+	for (const s of mounted.values()) {
+		if (!s.host.isConnected || !s.node.isConnected || (s.box && !s.host.contains(s.box))) unmount(s);
+	}
+	if (token.players) {
+		token.players = false;
+		refreshPlayers();
+	}
+	for (const root of token.roots) {
+		if (!root.isConnected) continue;
+		if (root.nodeType === 1) discover(root);
+		for (const el of root.querySelectorAll(surfaceSelector)) discover(el);
+	}
+	token.roots.clear();
+	for (const s of mounted.values()) if (!s.player && s.seen && !s.inst) sync(s);
+}
+function queueSweep(root, players = false) {
+	const token = session;
+	if (!token || document.hidden) return;
+	if (root && !token.roots.has(document)) token.roots.add(root);
+	if (players) token.players = true;
+	if (!token.scan) token.scan = setTimeout(() => sweep(token), 45);
+}
+function watch(token) {
+	if (typeof IntersectionObserver !== "undefined") {
+		token.io = new IntersectionObserver(entries => {
+			if (!valid(token)) return;
+			for (const entry of entries) {
+				const s = mounted.get(entry.target);
+				if (!s) continue;
+				s.seen = entry.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0;
+				sync(s);
+			}
+			for (const s of mounted.values()) if (!s.player && s.seen && !s.inst) sync(s);
+		});
+	}
+	if (typeof MutationObserver !== "undefined") {
+		// 只查新增子树。牌的位移、文字、特效画布和每帧样式变化都不触发全局扫描。
+		token.mo = new MutationObserver(records => {
+			if (!valid(token) || document.hidden) return;
+			let prune = false;
+			for (const record of records) {
+				if (mounted.size && record.removedNodes.length) prune = true;
+				for (const node of record.addedNodes) {
+					if (node.nodeType !== 1 || node.tagName === "CANVAS" || node.classList.contains(CLS_BOX) ||
+						node.classList.contains("card") || node.classList.contains(CLS_FULL)) continue;
+					if (node.childElementCount || node.tagName === "IMG" || node.style?.backgroundImage || node.classList.contains("button")) {
+						queueSweep(node, node.classList.contains("player"));
+					}
+				}
+			}
+			if (prune && !token.scan) {
+				for (const s of mounted.values()) {
+					if (!s.host.isConnected || !s.node.isConnected || (s.box && !s.box.isConnected)) { queueSweep(); break; }
+				}
+			}
+		});
+		token.mo.observe(document.documentElement, { childList: true, subtree: true });
+	}
+	queueSweep(document, true);
+}
+
+/* 谱尼使用独立的顶层画布。准星和光束仍由原来的技能特效绘制。 */
+function react(p, key, value = 0) {
+	if (!canPlay() || !SHORT[key]) return;
+	const state = foreground(p, PUNI);
+	if (!state || state.failed) return;
+	if (!state.inst) state.pending = { key, value, time: performance.now() };
+	else if (visible(state)) state.inst.react(key, value);
+}
+const smooth = v => { v = clamp(v); return v * v * (3 - 2 * v); };
+function endFlight(item = flight, error) {
+	if (!item || flight !== item) return;
+	flight = null;
+	item.closed = true;
+	if (error) {
+		item.failed = true;
+		warnOnce("谱尼出框失败", error);
+	}
+	clearTimeout(item.timeout);
+	item.inst?.dispose();
+	item.layer.remove();
+	const s = item.state;
+	if (s.effect === item) {
+		s.effect = null;
+		if (s.canvas) s.canvas.style.opacity = "";
+		if (mounted.get(s.host) === s && session) sync(s);
+	}
+	releaseLater();
+}
+function updateFlight(item, now) {
+	const { state: s, key, inst, start, length } = item;
+	const t = (now - start) / length;
+	if (flight !== item || t >= 1 || !revealed(s.player, s.sub) ||
+		!s.host.isConnected || playerId(s.player, s.sub) !== PUNI) {
+		endFlight(item);
+		return false;
+	}
+	if (t < 0) { inst.next = start; return false; }
+	if (!item.started) {
+		item.started = true;
+		s.inst?.stop();
+		const idle = s.inst?.main?.state.getCurrent(0);
+		if (idle) inst.main.state.getCurrent(0).trackTime = idle.trackTime;
+	}
+	const beam = key === "beam";
+	const rise = key === "arrival";
+	const up = smooth(t / (beam ? .114 : rise ? .265 : .205));
+	const back = smooth((1 - t) / (beam ? .246 : .21));
+	const move = up * back;
+	const alpha = smooth(t / .076) * smooth((1 - t) / .089);
+	// 从武将位置向场内升起，完成动作后收回。移动外层，不逐帧改变绘图缓冲区大小。
+	const x = (item.fromX - item.x) * (1 - move);
+	const y = (item.fromY - item.y) * (1 - move);
+	const scale = item.initial + (1 - item.initial) * move;
+	const transform = "translate3d(" + x.toFixed(2) + "px," + y.toFixed(2) + "px,0) scale(" + scale.toFixed(4) + ")";
+	if (item.transform !== transform) {
+		item.stage.style.transform = item.transform = transform;
+	}
+	if (item.alpha !== alpha) {
+		item.alpha = alpha;
+		item.stage.style.opacity = String(alpha);
+		if (s.canvas) s.canvas.style.opacity = String(1 - alpha);
+	}
+	// 魔闪光的蓄力点与旧弹道对齐，其余动作按自身时长采样。
+	item.progress = beam ? (t < .134 ? t / .134 * .42 : .42 + (t - .134) / .866 * .58) : t;
+	item.weight = smooth(t / .12) * smooth((1 - t) / .14);
+	return true;
+}
+function launchPuni(player, key, value = 0, target, clock) {
+	if (!canPlay()) return null;
+	const state = foreground(player, PUNI);
+	if (!state || state.failed) return null;
+	const avatar = state.host.getBoundingClientRect();
+	const a = avatar.width >= 2 && avatar.height >= 2 ? avatar : player.getBoundingClientRect();
+	if (a.width < 2 || a.height < 2 || a.right <= 0 || a.bottom <= 0 || a.left >= innerWidth || a.top >= innerHeight) return null;
+	const token = session, cfg = BONES[PUNI];
+	const now = performance.now();
+	const rise = key === "arrival", beam = key === "beam", rain = key === "rain";
+	const clip = rise ? (value === 7 ? "TeShu" : cfg.entrance) : rain ? "QianLie" : cfg.attack;
+	if (flight) {
+		// 多目标、魔闪光联动千烈虚光闪时只保留一个真身，各目标的弹道仍然播放。
+		const same = flight.state === state;
+		if (same && ((flight.key === key && now - flight.start < 135 && !rise) ||
+			(flight.key === "beam" && rain && now - flight.start < 570))) {
+			return { x: flight.x, y: flight.y, replacesSprite: () => valid(token), close() {} };
+		}
+		endFlight();
+	}
+	const layer = document.createElement("div");
+	layer.className = CLS_FULL;
+	layer.dataset.bone = PUNI;
+	layer.dataset.action = key;
+	layer.setAttribute("aria-hidden", "true");
+	layer.style.cssText = "position:fixed;inset:0;pointer-events:none;overflow:hidden;transition:none;z-index:2147481999;";
+	// 挂在页面根部，绕过玩家、手牌区、缩放后的 arena 和各种皮肤的 overflow 裁切。
+	document.documentElement.appendChild(layer);
+	const view = layer.getBoundingClientRect();
+	const w = view.width || innerWidth, h = view.height || innerHeight;
+	const size = Math.max(2, Math.round(Math.min(w * .98, h * .99,
+		Math.max(a.height * 2.8, h * (rise ? .92 : .77)))));
+	const cx = a.left + a.width / 2, cy = a.top + a.height / 2;
+	let reach = rise ? .82 : .32;
+	if ((beam || rain) && target && target !== player) {
+		const dest = target.getBoundingClientRect();
+		if (Math.hypot(dest.left + dest.width / 2 - cx, dest.top + dest.height / 2 - cy) < size * .54) reach = .1;
+	}
+	const inside = (v, min, max) => Math.max(min, Math.min(max, v));
+	const x = inside(cx + (w * .5 - cx) * reach, size * .5, w - size * .5);
+	const y = inside(cy + (h * .48 - cy) * reach, size * .5, h - size * .5);
+	const stage = document.createElement("div");
+	stage.style.cssText = "position:absolute;overflow:hidden;pointer-events:none;opacity:0;transition:none;transform-origin:center;" +
+		"background:radial-gradient(ellipse at 50% 51%,#fff1a62b 2%,#07173566 35%,transparent 66%);";
+	stage.style.left = (x - view.left - size / 2) + "px";
+	stage.style.top = (y - view.top - size / 2) + "px";
+	stage.style.width = stage.style.height = size + "px";
+	const canvas = document.createElement("canvas");
+	canvas.style.cssText = "position:absolute;inset:0;display:block;pointer-events:none;transition:none;width:100%;height:100%";
+	stage.appendChild(canvas);
+	layer.appendChild(stage);
+	// 与降临法阵的显形区间对齐，尤其是圣堂之门把体力抬到八点的连播。
+	const start = clock ? clock.start + (rise ? clock.span * .066 : 0) : now;
+	const length = clock ? clock.span * (rise ? .925 : 1) : rise ? 2080 : rain ? 1290 : 1150;
+	const item = flight = state.effect = {
+		key, state, clip, layer, stage, size, start, length, x, y,
+		fromX: cx, fromY: cy - a.height * .06, initial: inside(a.height * 1.78 / size, .19, .76),
+		replacesSprite: () => valid(token) && !item.failed && !!(item.inst || item.closed),
+		close: () => endFlight(item),
+	};
+	item.timeout = setTimeout(item.close, Math.max(0, start - now) + length + 1700);
+	const profile = { ...cfg, full: true, avScale: 1, offsetX: 0, offsetY: 0,
+		box: { x0: -284, x1: 284, y0: -250, y1: 318 } };
+	createInstance(profile, canvas).then(inst => {
+		if (!inst || flight !== item || !valid(token)) {
+			inst?.dispose();
+			endFlight(item);
+			return;
+		}
+		item.inst = inst;
+		inst.flight = item;
+		inst.fail = err => endFlight(item, err);
+		if (!clock) item.start = performance.now();
+		inst.start();
+	}).catch(error => { if (valid(token)) endFlight(item, error); });
+	return item;
+}
+function effect(player, key, value, target, clock) {
+	if (!canPlay()) return null;
+	if (key === "arrival" || key === "beam" || key === "rain") return launchPuni(player, key, value, target, clock);
+	if (SHORT[key]) react(player, key, value);
 	return null;
+}
+
+/* ---------------- 孙寒华出框：独立短画布，仍共用同一个 GL 上下文 ---------------- */
+function endAttack(item = full) {
+	if (!item || full !== item) return;
+	full = null;
+	clearTimeout(item.timeout);
+	item.inst?.dispose();
+	item.box.remove();
+	const s = item.state;
+	if (s && mounted.get(s.host) === s) sync(s);
+	releaseLater();
+}
+async function playAttack(player) {
+	if (!canPlay() || full) return;
+	const state = foreground(player, SUN);
+	if (!state || state.failed || !visible(state)) return;
+	const cfg = BONES[SUN], atk = cfg.atk;
+	const box = document.createElement("div");
+	box.className = CLS_FULL;
+	box.setAttribute("aria-hidden", "true");
+	box.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2147482000;overflow:hidden;";
+	const canvas = document.createElement("canvas");
+	canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;";
+	box.appendChild(canvas);
+	(ui.window || document.body).appendChild(box);
+	const item = full = { box, state };
+	const token = session;
+	item.timeout = setTimeout(() => endAttack(item), 4000);
+	try {
+		const inst = await createInstance({ ...cfg, ...atk, bg: null, full: true, fitMode: "width" }, canvas);
+		if (!inst || full !== item || !valid(token) || !visible(state) || mounted.get(state.host) !== state) {
+			inst?.dispose();
+			endAttack(item);
+			return;
+		}
+		item.inst = inst;
+		// 只在出框时暂停原头像，保留最后一帧。
+		state.inst?.stop();
+		inst.fail = () => endAttack(item);
+		inst.main.state.addListener({ complete: () => queueMicrotask(() => endAttack(item)) });
+		inst.main.state.setAnimation(0, cfg.attack, false);
+		inst.onFirstFrame = () => {
+			try { game.playAudio(lib.shuoyeSh?.attackAudio || "ext:朔夜/audio/skill/shuoye_sunhanhua_attack1.mp3"); } catch {}
+		};
+		inst.start();
+	} catch (err) {
+		if (valid(token)) warnOnce("出框动画失败", err);
+		endAttack(item);
+	}
+}
+function attack(player) {
+	if (!canPlay()) return;
+	if (ownerOf(player, PUNI)) react(player, "sha");
+	if (ownerOf(player, SUN)) playAttack(player);
+}
+// 房主即使自己关了骨骼，仍转发必要事件。每个客户端独立判断本地开关。
+function signal(player, key) {
+	if (game.online || _status.video || (!session && !_status.connectMode)) return;
+	try {
+		game.broadcastAll(function (who, action) {
+			if (action === "sha") lib.shuoyeSpine?.attack(who);
+			else lib.shuoyeSpine?.react(who, action);
+		}, player, key);
+	} catch {
+		if (key === "sha") attack(player);
+		else react(player, key);
+	}
 }
 
 /** 打开实时调节面板：控制台运行 shuoyeTuneBone() */
@@ -1203,206 +1295,99 @@ export function openTuner() {
 		ui.create.toast("骨骼调节已开启，看 Console");
 	} catch (e) {}
 	return cfg;
-
-	// ↓ 旧的面板写法（已废弃，保留仅为对照）
-	const wrap = document.createElement("div");
-	window.__shuoyeTuner = wrap;
-	wrap.style.cssText =
-		"position:fixed !important;left:12px !important;top:12px !important;z-index:2147483000 !important;" +
-		"background:rgba(18,18,22,.94) !important;color:#eee !important;box-sizing:border-box !important;" +
-		"font-family:monospace !important;font-size:12px !important;line-height:1.5 !important;letter-spacing:normal !important;" +
-		"padding:12px 14px !important;border-radius:10px !important;width:320px !important;max-width:80vw !important;" +
-		"pointer-events:auto !important;box-shadow:0 6px 20px #000c !important;zoom:.8 !important;text-align:left !important;";
-
-	const rows = [
-		["avScale", "大小", 0.3, 8, 0.05],
-		["offsetX", "左右", -1, 1, 0.01],
-		["offsetY", "上下", -1, 1, 0.01],
-	];
-	const vals = {};
-	const title = document.createElement("div");
-	title.textContent = "孙寒华骨骼微调（实时生效）";
-	title.style.cssText = "font-weight:700;margin-bottom:6px;color:#8fd";
-	wrap.appendChild(title);
-
-	for (const [key, label, min, max, step] of rows) {
-		const row = document.createElement("div");
-		row.style.cssText = "margin-top:10px !important;display:block !important;";
-		const head = document.createElement("div");
-		head.style.cssText = "display:flex !important;justify-content:space-between !important;font-size:12px !important;";
-		const lab = document.createElement("span");
-		lab.textContent = label + " · " + key;
-		lab.style.cssText = "color:#9cf !important;";
-		const val = document.createElement("span");
-		val.textContent = Number(cfg[key] != null ? cfg[key] : key === "avScale" ? 1 : 0).toFixed(2);
-		val.style.cssText = "color:#ffd !important;";
-		head.appendChild(lab);
-		head.appendChild(val);
-		const inp = document.createElement("input");
-		inp.type = "range";
-		inp.min = min;
-		inp.max = max;
-		inp.step = step;
-		inp.value = cfg[key] != null ? cfg[key] : key === "avScale" ? 1 : 0;
-		inp.style.cssText = "display:block !important;width:100% !important;margin:4px 0 0 !important;height:18px !important;";
-		vals[key] = val;
-		inp.oninput = () => {
-			const v = Number(inp.value);
-			cfg[key] = v;
-			val.textContent = v.toFixed(2);
-		};
-		row.appendChild(head);
-		row.appendChild(inp);
-		wrap.appendChild(row);
-	}
-
-	const out = document.createElement("div");
-	out.style.cssText = "margin-top:6px;color:#9cf;word-break:break-all";
-	out.textContent =
-		"avScale=" + (cfg.avScale || 1) + "  offsetX=" + (cfg.offsetX || 0) + "  offsetY=" + (cfg.offsetY || 0);
-	wrap.appendChild(out);
-
-	const btns = document.createElement("div");
-	btns.style.cssText = "display:flex !important;flex-direction:column !important;gap:6px !important;margin-top:12px !important;";
-	const mk = (txt, fn) => {
-		const b = document.createElement("button");
-		b.textContent = txt;
-		b.style.cssText =
-			"display:block !important;width:100% !important;box-sizing:border-box !important;" +
-			"padding:7px 8px !important;border:0 !important;border-radius:6px !important;" +
-			"background:#2a7 !important;color:#fff !important;cursor:pointer !important;" +
-			"font-size:12px !important;line-height:1.2 !important;white-space:nowrap !important;letter-spacing:normal !important;";
-		b.onclick = fn;
-		btns.appendChild(b);
-		return b;
-	};
-	mk("打印当前值", () => {
-		const o = { avScale: cfg.avScale, offsetX: cfg.offsetX, offsetY: cfg.offsetY };
-		out.textContent = JSON.stringify(o);
-		console.log("[朔夜·骨骼] 当前参数：", JSON.stringify(o));
-		try {
-			ui.create.toast(JSON.stringify(o));
-		} catch (e) {}
-	});
-	mk("关闭", () => {
-		try {
-			wrap.remove();
-		} catch (e) {}
-		window.__shuoyeTuner = null;
-	});
-	wrap.appendChild(btns);
-	document.body.appendChild(wrap);
-	return cfg;
 }
 
-/* ---------------- 安装 ---------------- */
-
+/* ---------------- 安装与本地开关 ---------------- */
+function visibilityChanged() {
+	if (!session) return;
+	if (document.hidden) {
+		endFlight();
+		endAttack();
+		stopTick();
+		session.roots.clear();
+		for (const s of mounted.values()) {
+			s.effect?.close();
+			sync(s);
+		}
+	} else {
+		for (const s of mounted.values()) sync(s);
+		queueSweep(document, true);
+	}
+}
+function shutdown() {
+	const token = session;
+	if (!token) return;
+	session = null;
+	token.controller.abort();
+	token.io?.disconnect();
+	token.mo?.disconnect();
+	clearTimeout(token.scan);
+	token.roots.clear();
+	document.removeEventListener("visibilitychange", visibilityChanged);
+	window.removeEventListener("pagehide", shutdown);
+	endFlight();
+	endAttack();
+	for (const s of mounted.values()) unmount(s);
+	live.clear();
+	stopTick();
+	clearTimeout(releaseTimer);
+	releaseTimer = slowUntil = 0;
+	disposeCore();
+	runtimePromise = null;
+}
+function setEnabled(on) {
+	if (!on) { shutdown(); return; }
+	if (session || typeof document === "undefined") return;
+	const controller = new AbortController();
+	const token = session = {
+		controller, signal: controller.signal, roots: new Set(), scan: 0, players: false,
+		mobile: mobile(), low: !!lib.config?.low_performance || !!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches,
+	};
+	warned = false;
+	document.addEventListener("visibilitychange", visibilityChanged);
+	window.addEventListener("pagehide", shutdown);
+	watch(token);
+}
+let patched = false;
+function patchPlayer() {
+	const proto = lib.element?.Player?.prototype || lib.element?.player;
+	if (!proto || patched) return;
+	patched = true;
+	for (const name of ["$init", "initOL", "reinit", "uninit", "revive"]) {
+		const prev = proto[name];
+		if (typeof prev !== "function") continue;
+		proto[name] = function (...args) {
+			const result = prev.apply(this, args);
+			if (session) queueSweep(null, true);
+			return result;
+		};
+	}
+	const use = proto.useCard;
+	if (typeof use !== "function") return;
+	proto.useCard = function (...args) {
+		// 引擎同时支持单对象和位置参数，始终保留原参数、返回值和次数规则。
+		const event = use.apply(this, args);
+		if ((session || _status.connectMode) && (BONES[this.name1 || this.name] || BONES[this.name2])) {
+			try {
+				const card = event?.card;
+				if (card && !card.storage?.shuoye_pn_moshan && event.skill !== "shuoye_pn_moshan" &&
+					get.type(card) === "basic" && get.name(card) === "sha") signal(this, "sha");
+			} catch {}
+		}
+		return event;
+	};
+}
 export function installSpineAvatar() {
 	if (installed) return;
 	installed = true;
-	try {
-		window.shuoyeTuneBone = openTuner;
-	} catch (e) {}
-	// 出框攻击的播放入口挂到全局：广播下发到客机时，闭包里只能引用全局（lib），拿不到本模块闭包
-	try {
-		if (!lib.shuoyeSpine) lib.shuoyeSpine = {};
-		lib.shuoyeSpine.attack = playAttack;
-		window.shuoyeSpineAttack = playAttack;
-	} catch (e) {}
-	const patchPlayer = () => {
-	const proto = lib.element && lib.element.player;
-	if (proto) {
-		for (const fn of ["$init", "initOL"]) {
-			const orig = proto[fn];
-			if (typeof orig !== "function") continue;
-			proto[fn] = function () {
-				const r = orig.apply(this, arguments);
-				try {
-					setTimeout(refreshAll, 80);
-				} catch (e) {}
-				return r;
-			};
-		}
-		const useCard = proto.useCard;
-		if (typeof useCard === "function") {
-			// 参数必须原样转发：引擎的 useCard 同时支持「位置参数」和「单个对象」两种写法
-			// （player.useCard({ card, targets, addCount, ... })，靠 arguments.length == 1 走 Object.assign）。
-			// 旧写法 function (card, targets, ...rest) 会把单对象调用变成 (对象, undefined)，
-			// 引擎按位置参数解析 → 牌和目标全丢，在 get.info(next.card).noai 处抛错，
-			// 留下一个没有 content 的 useCard 事件，父事件之后执行它就会报 this.content is not a function
-			// （崔格【维特鲁姆撕裂】「然后你对其使用一张牌」正是单对象调用）。
-			proto.useCard = function (...args) {
-				const r = useCard.apply(this, args);
-				// 真实牌以返回的事件为准：单对象写法里 args[0] 只是参数包（没有 name）
-				const card = r && r.card;
-				try {
-					if (targetId(this) && card && get.type2 && get.type2(card) === "trick") {
-						/* 锦囊不算攻击，交给下面的 damage 判定 */
-					}
-					if (targetId(this) && card && get.type && get.type(card) === "basic" && get.name && get.name(card) === "sha") {
-						// 出框攻击要三端都出：主机广播一次，各端本地播放
-						// （playAttack 内有 fullBusy 去重，自己那端重复触发也不会重播）
-						try {
-							game.broadcastAll(function (p) {
-								if (lib && lib.shuoyeSpine && lib.shuoyeSpine.attack) lib.shuoyeSpine.attack(p);
-							}, this);
-						} catch (e) {
-							playAttack(this);
-						}
-					}
-				} catch (e) {}
-				return r;
-			};
-		}
-	}
-	};
+	Object.assign(lib.shuoyeSpine ||= {}, { attack, setEnabled, signal, react, effect });
+	window.shuoyeTuneBone = openTuner;
+	window.shuoyeSpineAttack = attack;
 	patchPlayer();
-	// lib.element.player 还没就绪时（极端情况）在 arenaReady 再补一次
-	if (!lib.element || !lib.element.player) {
-		if (lib.arenaReady) lib.arenaReady.push(patchPlayer);
-	}
-	if (lib.arenaReady) lib.arenaReady.push(() => setTimeout(refreshAll, 200));
-	if (typeof game.on === "function") {
-		try {
-			game.on("gameStart", () => setTimeout(refreshAll, 300));
-		} catch (e) {}
-	}
-	// 页面切到后台就停掉所有骨骼循环，回前台自动恢复（省电，避免后台白烧）
-	try {
-		if (typeof document !== "undefined" && document.addEventListener && !document.__shuoyeBoneVis) {
-			document.__shuoyeBoneVis = true;
-			document.addEventListener("visibilitychange", () => {
-				const hidden = !!document.hidden;
-				for (const inst of LIVE_INSTANCES) {
-					try {
-						if (hidden) inst.pauseForHidden();
-						else inst.resumeIfWanted();
-					} catch (e) {}
-				}
-			});
-		}
-	} catch (e) {}
-	// 兜底轮询：换皮 / 复活 / 重新初始化后补挂。
-	// 全文档属性扫描很贵，降到每 4 个 tick（约 2.4s）扫一次；pruneMounts 每 2 个 tick 一次
-	let ticks = 0, scanQueued = false;
-	function scanWhenFree() {
-		scanQueued = false;
-		if (document.hidden) return;
-		try { scanSurfaces(); } catch (e) {}
-	}
-	const timer = setInterval(() => {
-		if (typeof document === "undefined" || document.hidden) return;
-		ticks++;
-		try {
-			if (ticks % 2 === 0) pruneMounts();
-			if (ticks <= 60) refreshAll();
-			if (ticks % 4 === 0 && !scanQueued) {
-				scanQueued = true;
-				if (window.requestIdleCallback) window.requestIdleCallback(scanWhenFree, {timeout: 1200});
-				else setTimeout(scanWhenFree, 50);
-			}
-		} catch (e) {}
-	}, 600);
+	lib.arenaReady?.push(() => { patchPlayer(); queueSweep(document, true); });
+	window.addEventListener("pageshow", event => {
+		if (event.persisted) setEnabled(lib.config?.extension_朔夜_spine_enabled !== false);
+	});
+	setEnabled(lib.config?.extension_朔夜_spine_enabled !== false);
 }
-
 export default installSpineAvatar;

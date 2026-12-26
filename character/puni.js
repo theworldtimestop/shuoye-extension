@@ -246,6 +246,10 @@ export const skills = {
             }
             const entering = event.triggername === "gameStart" || event.triggername === "enterGame";
             pn.align(player, entering);
+            // 伤害经护甲抵扣且真正扣血后才表现受击。魔闪光的体力消耗走 loseHp。
+            if (event.triggername === "changeHp" && trigger.num < 0 && trigger.getParent?.()?.name === "damage") {
+                lib.shuoyeSpine?.signal?.(player, "hurt");
+            }
             if (entering) {
                 pn.remember(player,pn.state(player));
                 pn.fx(player, "arrival", player, pn.state(player).order[player.hp - 1] ?? 7);
@@ -286,6 +290,7 @@ export const skills = {
         forced:true, popup:false,
         trigger:{source:"damage"},
         filter(e) {
+            if (e.shuoyePnElementFx) return false;
             const use = e.getParent("useCard");
             return !e.unreal && e.num > 0 && e.card?.name === "sha" && use?.skill === "shuoye_pn_moshan"
                 && use.card === e.card && use.targets?.includes(e.player);
@@ -401,6 +406,8 @@ export const skills = {
         async content(event,trigger,player) {
             if (event.triggername === "damageBegin4") trigger.cancel();
             else trigger.num++;
+            // 标记在本次伤害上，避免魔闪光再叠一层普通命中，不影响其他目标。
+            trigger.shuoyePnElementFx = true;
             lib.shuoyePuni.fx(player, "element", trigger.player);
         },
         ai:{nofire:true,nothunder:true},

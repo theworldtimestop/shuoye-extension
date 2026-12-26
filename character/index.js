@@ -245,11 +245,11 @@ game.import("character", function () {
             if (!debugOn && idx >= 0) wjChar.skills.splice(idx, 1);
         }
     } catch (e) {}
-    // 【孙寒华】骨骼头像：spine 3.6 运行时挂在 player.node.avatar 上，失败自动回落静态立绘
+    // 谱尼、孙寒华共享骨骼渲染器，未启用时保留静态立绘。
     try {
         installSpineAvatar();
     } catch (e) {
-        console.warn("[朔夜] 孙寒华骨骼初始化失败", e);
+        console.warn("[朔夜] 骨骼头像初始化失败", e);
     }
     return shuoye;
 });

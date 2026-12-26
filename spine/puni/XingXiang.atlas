@@ -1,0 +1,160 @@
+
+XingXiang.png
+size: 1248, 1688
+format: RGBA8888
+filter: Linear,Linear
+repeat: none
+torso
+  rotate: false
+  xy: 4, 4
+  size: 270, 882
+  orig: 270, 882
+  offset: 0, 0
+  index: -1
+cL
+  rotate: false
+  xy: 282, 4
+  size: 123, 382
+  orig: 123, 382
+  offset: 0, 0
+  index: -1
+cR
+  rotate: false
+  xy: 413, 4
+  size: 134, 382
+  orig: 134, 382
+  offset: 0, 0
+  index: -1
+crest0
+  rotate: false
+  xy: 555, 4
+  size: 160, 378
+  orig: 160, 378
+  offset: 0, 0
+  index: -1
+crest2
+  rotate: false
+  xy: 723, 4
+  size: 160, 378
+  orig: 160, 378
+  offset: 0, 0
+  index: -1
+crest1
+  rotate: false
+  xy: 891, 4
+  size: 160, 378
+  orig: 160, 378
+  offset: 0, 0
+  index: -1
+crestTurn
+  rotate: false
+  xy: 1059, 4
+  size: 160, 378
+  orig: 160, 378
+  offset: 0, 0
+  index: -1
+aL
+  rotate: false
+  xy: 4, 894
+  size: 134, 333
+  orig: 134, 333
+  offset: 0, 0
+  index: -1
+aR
+  rotate: false
+  xy: 146, 894
+  size: 140, 331
+  orig: 140, 331
+  offset: 0, 0
+  index: -1
+tuL
+  rotate: false
+  xy: 294, 894
+  size: 395, 282
+  orig: 395, 282
+  offset: 0, 0
+  index: -1
+tlL
+  rotate: false
+  xy: 697, 894
+  size: 348, 250
+  orig: 348, 250
+  offset: 0, 0
+  index: -1
+tuR
+  rotate: false
+  xy: 1053, 894
+  size: 191, 235
+  orig: 191, 235
+  offset: 0, 0
+  index: -1
+face
+  rotate: false
+  xy: 4, 1235
+  size: 155, 195
+  orig: 155, 195
+  offset: 0, 0
+  index: -1
+dL
+  rotate: false
+  xy: 167, 1235
+  size: 121, 193
+  orig: 121, 193
+  offset: 0, 0
+  index: -1
+dR
+  rotate: false
+  xy: 296, 1235
+  size: 126, 193
+  orig: 126, 193
+  offset: 0, 0
+  index: -1
+bL
+  rotate: false
+  xy: 430, 1235
+  size: 105, 187
+  orig: 105, 187
+  offset: 0, 0
+  index: -1
+bR
+  rotate: false
+  xy: 543, 1235
+  size: 103, 185
+  orig: 103, 185
+  offset: 0, 0
+  index: -1
+ringFar
+  rotate: false
+  xy: 654, 1235
+  size: 489, 150
+  orig: 489, 150
+  offset: 0, 0
+  index: -1
+ringNear
+  rotate: false
+  xy: 4, 1438
+  size: 489, 150
+  orig: 489, 150
+  offset: 0, 0
+  index: -1
+tmR
+  rotate: false
+  xy: 501, 1438
+  size: 177, 141
+  orig: 177, 141
+  offset: 0, 0
+  index: -1
+tmL
+  rotate: false
+  xy: 686, 1438
+  size: 414, 102
+  orig: 414, 102
+  offset: 0, 0
+  index: -1
+tlR
+  rotate: false
+  xy: 4, 1596
+  size: 203, 85
+  orig: 203, 85
+  offset: 0, 0
+  index: -1

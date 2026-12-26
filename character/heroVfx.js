@@ -23,6 +23,13 @@ lib.shuoyeArtReady = import("./sceneArt.js")
     .catch(err => console.warn("[朔夜] 精修绘制模块未加载", err))
     .finally(() => { waitingForArt = false; });
 
+// 只在各端本地载入画法，首个事件可先到。失败也不影响其他演出。
+let waitingForSkills = true;
+lib.shuoyeSkillArtReady = Promise.all([lib.shuoyeArtReady, import("./skillArt.js")])
+    .then(([, module]) => lib.shuoyeArt?.registerSkillArt(module))
+    .catch(err => console.warn("[朔夜] 技能画法未加载", err))
+    .finally(() => { waitingForSkills = false; });
+
 // 共用名字的效果来自不同入口，不能把卫岳的「潇湘」或无极圣武的「威怯」替换成其他武将的技能。
 function refinedKey(kind) {
     if (kind === "breaker") return "waveEdge";
@@ -36,9 +43,34 @@ let slowSkyUntil = 0;
 const rimKeys = new Set(["ishGleam", "ishGuard", "ishRefill"]);
 const ishtarKey = key => key === "orbit" || key === "nova" || key.startsWith("ish");
 const paths = new Map();
+// 显示偏好只在本地读取。房主关闭时仍要让其他客户端收到技能事件。
+const extraFxEnabled = () => lib.config?.extension_朔夜_extra_effects === true;
+let extraFxGeneration = 0;
+lib.shuoyeStopExtraFx = function () {
+    extraFxGeneration++;
+    // 新特效只用主体层。原有演出可能在排队等待接续一个新图案。
+    for (const canvas of document.querySelectorAll("canvas[data-shuoye-fx]")) {
+        const item = active.get(canvas.parentNode);
+        if (item?.canvas !== canvas) continue;
+        if (item.kind.startsWith("sy:")) item.stop();
+        else if (item.next?.kind.startsWith("sy:")) delete item.next;
+    }
+};
 lib.shuoyePlayHeroFx = function (targets, kind, ticks, source) {
     if (!targets || typeof kind !== "string" || typeof document === "undefined" || document.hidden || lib.config?.animation === false ||
         window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (kind.startsWith("sy:")) {
+        if (!extraFxEnabled()) return;
+        if (waitingForSkills) {
+            const generation = extraFxGeneration;
+            lib.shuoyeSkillArtReady.then(() => {
+                if (generation === extraFxGeneration) lib.shuoyePlayHeroFx(targets, kind, ticks, source);
+            })
+                .catch(err => console.warn("[朔夜] 技能绘制失败", kind, err));
+            return;
+        }
+        if (!lib.shuoyeArt?.duration(kind)) return;
+    }
     if (waitingForArt && ishtarKey(kind)) {
         lib.shuoyeArtReady.then(() => lib.shuoyePlayHeroFx(targets, kind, ticks, source))
             .catch(err => console.warn("[朔夜] 星核特效载入失败", kind, err));
@@ -78,6 +110,7 @@ function play(entry, kind, ticks, light) {
     const {seat, side, angle, sharedSky} = entry;
     const art = lib.shuoyeArt, key = refinedKey(kind);
     const refinedMs = art?.duration(key);
+    const skillArt = kind.startsWith("sy:");
     const cosmic = ishtarKey(kind), raster = !!art?.localRaster?.(key);
     const fallback = kind.startsWith("ish") ? "orbit" : kind;
     // 闪耀补牌、皇冠补牌和护甲只占牌面边缘。同时至多一个主体和一个边缘层。
@@ -87,9 +120,14 @@ function play(entry, kind, ticks, light) {
     if (previous && (!previous.canvas.isConnected || previous.canvas.parentNode !== seat)) previous.stop();
     else if (previous) {
         // 密集触发沿用当前画布，不积压一串动画。最新点数和入射角立即生效。
-        if (cosmic && previous.kind === kind && start - previous.start < 170) {
+        if ((cosmic || skillArt) && previous.kind === kind && start - previous.start < 170) {
             previous.ticks = ticks;
             previous.angle = angle;
+            return;
+        }
+        // 同一击连带发动多个技能时，先让上一张图案显形。只接续最后一次，不打断原有长演出。
+        if (skillArt && start < previous.hold) {
+            if (!previous.next || previous.next.kind.startsWith("sy:")) previous.next = {entry, kind, ticks, light};
             return;
         }
         // 定名和入环、转化和沉寂、失去牌补牌和加甲都可能同帧发生。每层只保留一个接续动作。
@@ -111,7 +149,10 @@ function play(entry, kind, ticks, light) {
     light ||= crowded;
     const span = side * (refinedMs ? 2 : 2.3);
     const ratio = light ? 1 : Math.min(2, Math.max(refinedMs ? 1.35 : 1, window.devicePixelRatio || 1));
-    let size = Math.min(light ? 280 : (refinedMs ? 640 : 480), Math.ceil(span * ratio));
+    const eco = skillArt && (lib.config?.low_performance || art?.lightSkills?.());
+    if (eco) light = true;
+    const small = eco ? 184 : 280;
+    let size = Math.min(light ? small : (refinedMs ? 640 : 480), Math.ceil(span * ratio));
     const canvas = recycled || document.createElement("canvas");
     if (canvas.width !== size || canvas.height !== size) canvas.width = canvas.height = size;
     // 多层齐发时先让浏览器加速合成边缘光效。星空主体连续两帧耗时过长才跟进，单播和同批共用的星图照旧。
@@ -125,7 +166,7 @@ function play(entry, kind, ticks, light) {
     const duration = refinedMs || ((kind === "purple" || kind === "nova" || kind === "wish" || ticks === 12) ? 1100 :
         ["book", "rift", "stone", "kurikara"].includes(kind) ? 980 : 760);
     if (!recycled) seat.appendChild(canvas);
-    const hold = start + duration * (kind === "nova" ? .84 : .65);
+    const hold = start + duration * (skillArt ? .4 : kind === "nova" ? .84 : .65);
     const item = {kind, ticks, angle, light, start, hold, stop, canvas, raster};
     let frame, cancel, last = -Infinity, wasSlow = false;
     function stop(reuse = false) {
@@ -138,19 +179,23 @@ function play(entry, kind, ticks, light) {
     }
     lane.set(seat, item);
     const timer = setTimeout(stop, duration + 200);
-    function tick(now, busy, compact) {
-        if (compact && !item.light) {
+    function tick(now, busy, compact, slow) {
+        const limit = skillArt && slow ? 184 : small;
+        if ((compact && !item.light) || (skillArt && slow && size > limit)) {
             light = item.light = true;
-            size = Math.min(280, Math.ceil(span));
+            size = Math.min(limit, Math.ceil(span));
             if (canvas.width !== size) canvas.width = canvas.height = size;
         }
         const t = Math.max(0, (now - start) / duration);
         if (!canvas.isConnected || canvas.parentNode !== seat || document.hidden || lib.config?.animation === false) return stop();
+        if (skillArt && !extraFxEnabled()) return stop();
+        if (item.next?.kind.startsWith("sy:") && !extraFxEnabled()) delete item.next;
         if (item.next && now >= hold) {
             const next = item.next;
-            stop();
+            delete item.next;
+            // 由 play 回收同层画布，接续时不反复拆装 DOM。
             try { play(next.entry, next.kind, next.ticks, next.light); }
-            catch (err) { console.warn("[朔夜] 接续特效失败", next.kind, err); }
+            catch (err) { stop(); console.warn("[朔夜] 接续特效失败", next.kind, err); }
             return;
         }
         if (t >= 1) return stop();
@@ -195,7 +240,7 @@ function play(entry, kind, ticks, light) {
         }
         if (!cancel) frame = requestAnimationFrame(tick);
     }
-    if (art?.schedule) cancel = art.schedule(tick, stop, light);
+    if (art?.schedule) cancel = art.schedule(tick, stop, light, skillArt ? (eco ? 2 : 1) : 0);
     else frame = requestAnimationFrame(tick);
 }
 function draw(c, kind, t, ticks, angle) {

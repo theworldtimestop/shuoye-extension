@@ -34,6 +34,7 @@ const skills = {
             },
         },
         async content(event, trigger, player) {
+            lib.shuoyeHeroFx?.(player, "sy:shuoye_wj_nashou");
             let total = 0;
             const targets = game.players.slice();
             for (const target of targets) {
@@ -104,6 +105,7 @@ const skills = {
                 !player.storage.shuoye_wj_nashou_started && player.isIn();
         },
         async content(event, trigger, player) {
+            lib.shuoyeHeroFx?.(player, "sy:shuoye_wj_nashou");
             player.storage.shuoye_wj_nashou_started = true;
             const skill = lib.skill.shuoye_wj_nashou;
             const names = [];
@@ -178,6 +180,7 @@ const skills = {
                 player,
                 count,
             );
+            lib.shuoyeHeroFx?.(player, "sy:shuoye_wj_jizhong");
             await player.draw();
             player.addMark("shuoye_wj_jizhong_power", 1);
             game.log(player, "发动了", "#g【集中】", "，摸一张牌并使下一张使用的牌无限制且伤害/回复量+1");
@@ -280,6 +283,7 @@ const skills = {
             const next = player.addToExpansion(cards, player, "give");
             next.gaintag.add("shuoye_wj_zhenmoren");
             await next;
+            if (player.getExpansions("shuoye_wj_zhenmoren").length<player.maxHp) lib.shuoyeHeroFx?.(player, "sy:shuoye_wj_zhenmoren");
             await player.draw(cards.length);
             game.log(player, "将所有可用手牌置于武将牌上称为", "#y【能】", "并摸了等量牌");
             lib.shuoyeWj.zhenCheck(player);
@@ -433,6 +437,7 @@ const skills = {
             if (!cards.length) return;
             const num = cards.length;
             await player.discard(cards);
+            lib.shuoyeHeroFx?.(player, "sy:shuoye_wj_moying");
             await lib.shuoyeWj.summonCreate(player, lib.shuoyeWj.moyingId, { hp: num, hand: num, tag: "moying" });
         },
         // 主动技必须写 ai，否则 AI 永远不会用（技能规范）；这里只用全局 lib/game，不引用闭包。
@@ -540,6 +545,19 @@ const skills = {
         },
         log: true,
         group: ["shuoye_wj_shunshan_draw"],
+        ai: {
+            order: 9,
+            respondShan: true,
+            respondSha: true,
+            skillTagFilter(player, tag) {
+                const choices = tag === "respondShan" ? ["sha", "wanjian"] : ["nanman", "juedou"];
+                const evt = get.event();
+                // skip_shan 在生成询问前先查 hasShan，此时还没有 respondTo。
+                const name = evt?.respondTo?.[1]?.name || evt?.card?.name;
+                const names = choices.includes(name) ? [name] : choices;
+                return player.hasCard(card => names.includes(get.name(card, player)), "hes");
+            },
+        },
     },
     //#noname-kit-end skill:shuoye_wj_shunshan
 //#noname-kit-begin skill:shuoye_wj_shunshan_draw
@@ -555,6 +573,7 @@ const skills = {
             return !!(event.card && event.card.shuoyeWjShunshan);
         },
         async content(event, trigger, player) {
+            lib.shuoyeHeroFx?.(player, "sy:shuoye_wj_shunshan");
             await player.draw();
             game.log(player, "发动了", "#g【瞬闪】", "，摸了", "#y1", "张牌");
         },
@@ -604,7 +623,7 @@ const skills = {
             playerEnabled(card, player, target) {
                 try {
                     const pid = player && player.storage && player.storage.shuoye_master_pid;
-                    if (pid == null || !target || typeof target.playerid != "number") return;
+                    if (pid == null || !target || target.playerid == null) return;
                     if (target.playerid != pid) return;
                     if (get.name(card) == "tao") {
                         // 只用于救濒死的主人（isDying：_status.dying 含它且 hp<=0，player.js:12670-12672）
@@ -629,6 +648,7 @@ const skills = {
             return type != "equip" && type != "delay";
         },
         async content(event, trigger, player) {
+            lib.shuoyeHeroFx?.(player, "sy:shuoye_wj_moneng");
             trigger.effectCount = (trigger.effectCount || 1) + 1;
             game.log(player, "发动了", "#g【魔能】", "，令", trigger.player, "的", trigger.card, "额外结算一次");
         },
@@ -656,6 +676,7 @@ const skills = {
                 .concat(game.dead)
                 .find((p) => p && p.playerid == player.storage.shuoye_master_pid);
             if (!master || !master.isAlive()) return;
+            lib.shuoyeHeroFx?.(master, "sy:shuoye_wj_yingliu");
             const num = Math.max(1, player.maxHp);
             await master.gainMaxHp(num);
             if (master.hp < master.maxHp) await master.recover(Math.min(num, master.maxHp - master.hp));
@@ -685,6 +706,7 @@ const skills = {
         async content(event, trigger, player) {
             const target = trigger.target;
             if (!target || !target.isAlive()) return;
+            lib.shuoyeHeroFx?.(target, "sy:shuoye_wjv_shouzhang", 0, player);
             target.addTempSkill("qinggang2");
             if (!target.storage.qinggang2) target.storage.qinggang2 = [];
             target.storage.qinggang2.add(trigger.card);
@@ -714,6 +736,7 @@ const skills = {
             const linked = game.players.filter((current) => current.isAlive() && current.isLinked());
             const judgeTarget = (linked.length ? linked : game.players.filter((p) => p.isAlive())).randomGet();
             if (!judgeTarget) return;
+            lib.shuoyeHeroFx?.(judgeTarget, "sy:shuoye_wjv_griffon", 0, player);
             const card = game.createCard("fulei", "spade", 1);
             await judgeTarget.addJudge(card);
             game.log(player, "令", judgeTarget, "进行了", "#y【浮雷】", "判定");
@@ -735,6 +758,7 @@ const skills = {
             const num = (trigger.cards || []).filter((card) => card && get.name(card) !== "ying").length;
             const list = [];
             for (let i = 0; i < num; i++) list.push(game.createCard("ying", "spade", 1));
+            if (num>0) lib.shuoyeHeroFx?.(player, "sy:shuoye_wjv_heibao");
             await player.gain(list, "gain2");
             game.log(player, "发动了", "#g【暗影黑豹】", "，获得了", get.cnNumber(num), "张", "#y【影】");
         },
@@ -746,6 +770,20 @@ const skills = {
         // “将两张【影】当做任意非因此法使用过的牌使用或打出”
         // 写法参考不死者之王【武库】：chooseButton 选牌名，backup 里把牌当作该牌名用。
         enable: ["chooseToUse", "chooseToRespond"],
+        record(player, name) {
+            if (!name) return;
+            lib.shuoyeHeroFx?.(player, "sy:shuoye_wjv_heibao");
+            const used = (player.storage.shuoye_wjv_heibao_used || []).slice(0);
+            if (!used.includes(name)) used.push(name);
+            lib.shuoyeWj.syncState(
+                (p, list) => {
+                    if (!p.storage) p.storage = {};
+                    p.storage.shuoye_wjv_heibao_used = list;
+                },
+                player,
+                used,
+            );
+        },
         filter(event, player) {
             if (player.getCards("hes").filter((card) => get.name(card) === "ying").length < 2) return false;
             const used = player.storage.shuoye_wjv_heibao_used || [];
@@ -787,19 +825,10 @@ const skills = {
                     viewAs: { name: links[0][2] },
                     popname: true,
                     onuse(result, player) {
-                        // 不引用 links（会被下发到客机），直接用实际使用的牌名记账
-                        const name = result && result.card ? result.card.name : null;
-                        if (!name) return;
-                        const used = (player.storage.shuoye_wjv_heibao_used || []).slice(0);
-                        if (!used.includes(name)) used.push(name);
-                        lib.shuoyeWj.syncState(
-                            (p, list) => {
-                                if (!p.storage) p.storage = {};
-                                p.storage.shuoye_wjv_heibao_used = list;
-                            },
-                            player,
-                            used,
-                        );
+                        lib.skill.shuoye_wjv_heibao_use.record(player, result.card?.name);
+                    },
+                    onrespond(event, player) {
+                        lib.skill.shuoye_wjv_heibao_use.record(player, event.card?.name);
                     },
                 };
             },
@@ -843,6 +872,7 @@ const skills = {
             return !inRange;
         },
         async content(event, trigger, player) {
+            lib.shuoyeHeroFx?.(trigger.player, "sy:shuoye_wjv_emeng", 0, player);
             trigger.num += 1;
             game.log(player, "发动了", "#g【噩梦石头人】", "，对", trigger.player, "造成的伤害+1");
         },
@@ -884,6 +914,7 @@ const skills = {
                     if (p.storage) p.storage.shuoye_wjv_morenxin_done = true;
                 }, source);
             }
+            lib.shuoyeHeroFx?.(player, "sy:shuoye_wjv_morenxin");
             trigger.source = player;
             game.log(player, "发动了", "#g【魔人之心】", "，", source || "该角色", "本次伤害的来源视为", player);
         },

@@ -74,6 +74,7 @@ export default {
             return event.skill === "shuoye_v_heibao_use_backup" && !!event.card?.name;
         },
         async content(event, trigger, player) {
+            lib.shuoyeHeroFx?.(player, "sy:shuoye_v_heibao");
             const names = (player.storage.shuoye_v_names || []).slice();
             if (!names.includes(trigger.card.name)) names.push(trigger.card.name);
             lib.shuoyeWj.syncState((p, list) => {
@@ -102,6 +103,7 @@ export default {
             Object.defineProperty(trigger.getParent("phase"), "shuoyeVFirst", {
                 configurable: true, value: trigger,
             });
+            lib.shuoyeHeroFx?.(player, "sy:shuoye_v_heart");
             trigger.source = player;
         },
         group: ["shuoye_v_heart_kill", "shuoye_v_heart_return"],

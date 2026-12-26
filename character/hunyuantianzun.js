@@ -212,6 +212,47 @@ lib.shuoyeHytz = {
         } catch (e) {}
         return list;
     },
+    applyDiaoliState(seat, state) {
+        if (!seat) return;
+        if (!state) {
+            delete seat.storage.shuoye_hytz_diaoli_left;
+            delete seat.storage.shuoye_hytz_diaoli_pending;
+            seat.classList.remove("out");
+            return;
+        }
+        seat.storage.shuoye_hytz_diaoli_left = state[0];
+        if (state[1]) seat.storage.shuoye_hytz_diaoli_pending = true;
+        else {
+            delete seat.storage.shuoye_hytz_diaoli_pending;
+            seat.classList.add("out");
+        }
+        seat.skills.add("shuoye_hytz_diaoli");
+        seat.markSkill("shuoye_hytz_diaoli", null, null, true);
+    },
+    syncDiaoli(target, clear = false) {
+        const state = clear ? null : [target.storage.shuoye_hytz_diaoli_left, !!target.storage.shuoye_hytz_diaoli_pending];
+        if (clear) lib.shuoyeHytz.applyDiaoliState(target, null);
+        if (game.online) return;
+        if (_status.connectMode && _status.postReconnect && target.playerid) {
+            const data = _status.postReconnect.shuoyeDiaoli ??= [
+                function (rows) {
+                    // reinit 还原牌局前调用此函数。只在客机建座后补状态，不重放判定。
+                    queueMicrotask(() => {
+                        for (const [id, status] of Object.entries(rows)) {
+                            lib.shuoyeHytz.applyDiaoliState(lib.playerOL?.[id], status);
+                        }
+                    });
+                },
+                {},
+            ];
+            if (clear) delete data[1][target.playerid];
+            else data[1][target.playerid] = state;
+            if (!Object.keys(data[1]).length) delete _status.postReconnect.shuoyeDiaoli;
+        }
+        game.broadcast(function (seat, status) {
+            lib.shuoyeHytz.applyDiaoliState(seat, status);
+        }, target, state);
+    },
     async diaoli(target) {
         if (!target || !target.isIn()) return;
         const turns = lib.shuoyeHytz.diaoliTurns();
@@ -235,6 +276,7 @@ lib.shuoyeHytz = {
             target.markSkill("shuoye_hytz_diaoli");
         } catch (e) {}
         lib.shuoyeHytz.doDiaoliOut(target);
+        if (target.storage?.shuoye_hytz_diaoli_pending) lib.shuoyeHytz.syncDiaoli(target);
     },
     // 真正把被调离者移出游戏（开局发牌前会延迟到 gameDrawEnd 再执行）
     doDiaoliOut(target) {
@@ -253,11 +295,7 @@ lib.shuoyeHytz = {
                     game.log(target, "移出了游戏");
                 }
             } catch (e) {}
-            game.broadcastAll(function (p) {
-                try {
-                    if (p && p.classList) p.classList.add("out");
-                } catch (e) {}
-            }, target);
+            lib.shuoyeHytz.syncDiaoli(target);
         } catch (e) {}
     },
     // 调离倒计时归零：回到游戏并清掉标记技能
@@ -277,20 +315,12 @@ lib.shuoyeHytz = {
             }
         } catch (e) {}
         try {
-            // 联机：把“移回游戏”广播给客机（onremove 里也会去一次 out 类）
-            game.broadcastAll(function (p) {
-                try {
-                    if (p && p.classList) p.classList.remove("out");
-                } catch (e) {}
-            }, target);
-        } catch (e) {}
-        try {
             target.removeSkill("shuoye_hytz_diaoli");
         } catch (e) {}
     },
     // 每个角色回合开始时，给被调离者倒计时 -1
-    async tickDiaoli() {
-        const list = lib.shuoyeHytz.diaoliTargets();
+    async tickDiaoli(target) {
+        const list = target ? [target] : lib.shuoyeHytz.diaoliTargets();
         for (let i = 0; i < list.length; i++) {
             const t = list[i];
             let left = Number(t.storage && t.storage.shuoye_hytz_diaoli_left) || 0;
@@ -303,6 +333,7 @@ lib.shuoyeHytz = {
                 if (!t.storage) t.storage = {};
                 t.storage.shuoye_hytz_diaoli_left = left;
                 if (typeof t.syncStorage == "function") t.syncStorage("shuoye_hytz_diaoli_left");
+                lib.shuoyeHytz.syncDiaoli(t);
             } catch (e) {}
             // 减到 0 的这一回合仍保持调离，不立刻放回；
             // 等下一个角色回合开始时的归零分支再回场（补上被调离者自己的那一回合）
@@ -1348,7 +1379,6 @@ const skills = {
     shuoye_hytz_huangshen: {
         trigger: { global: "gameStart" },
         forced: true,
-        group: ["shuoye_hytz_diaoli_timer"],
         async content(event, trigger, player) {
             if (!player.hasSkill("shuoye_hytz_huangshen")) return;
             await lib.shuoyeHytz.gainXin(player);
@@ -1494,6 +1524,7 @@ const skills = {
             if (event.triggername == "damageBegin4") {
                 const excess = Number(trigger.num) - 1;
                 if (!(excess > 0)) return;
+                lib.shuoyeHeroFx?.(player, "sy:shuoye_hytz_shenqi");
                 trigger.num = 1;
                 trigger.shuoye_hytz_shenqi_excess = excess;
                 game.log(player, "的", "#g神泣", "将", "#y" + get.cnNumber(excess), "点伤害改为体力流失");
@@ -1814,7 +1845,7 @@ const skills = {
     },
     //#noname-kit-end skill:shuoye_hytz_nogain
     //#noname-kit-begin skill:shuoye_hytz_diaoli_timer
-    // 调离倒计时（荒神附带）：任一角色回合开始时，被调离者剩余回合 -1，到 0 回场
+    // 计时跟随被调离角色。多个荒神各自触发会重复扣时，发动者离场也不应中断计时。
     shuoye_hytz_diaoli_timer: {
         charlotte: true,
         nopop: true,
@@ -1825,10 +1856,10 @@ const skills = {
         forceOut: true,
         trigger: { global: "phaseBegin" },
         filter(event, player) {
-            return lib.shuoyeHytz.diaoliTargets().length > 0;
+            return player.hasSkill("shuoye_hytz_diaoli");
         },
         async content(event, trigger, player) {
-            await lib.shuoyeHytz.tickDiaoli();
+            await lib.shuoyeHytz.tickDiaoli(player);
         },
     },
     //#noname-kit-end skill:shuoye_hytz_diaoli_timer
@@ -1844,8 +1875,10 @@ const skills = {
         forceDie: true,
         // 开局被调离时：发初始手牌阶段不能 out()（会导致所有人没初始手牌），
         // 等发牌结束(gameDrawEnd) / 进入第一阶段(phaseBefore)时再补做“移出游戏”
-        trigger: { global: ["gameDrawEnd", "phaseBefore"] },
+        group: ["shuoye_hytz_diaoli_timer"],
+        trigger: { global: ["gameDrawEnd", "phaseBefore"], player: ["chooseToRespondBefore", "chooseToUseBefore"] },
         filter(event, player, triggerName) {
+            if (event.name === "chooseToRespond" || event.name === "chooseToUse") return player.isOut() && !event.includeOut;
             if (!(player.storage && player.storage.shuoye_hytz_diaoli_pending)) return false;
             // 联机：发完初始手牌后还有换手气卡流程(replaceHandcardsOL)，等进入第一个回合(phaseBefore)再移出游戏。
             // 注意 filter 的第三个参数才是触发时机名（第二个 event 是触发它的 gameDraw 事件本身）
@@ -1853,6 +1886,12 @@ const skills = {
             return true;
         },
         async content(event, trigger, player) {
+            // 激将等技能按座次逐人询问。引擎会跳过离场者的选择，需给发起方返回明确的未响应。
+            if (trigger.name === "chooseToRespond" || trigger.name === "chooseToUse") {
+                trigger.result = { bool: false };
+                trigger.finish();
+                return;
+            }
             lib.shuoyeHytz.doDiaoliOut(player);
         },
         mark: true,
@@ -1868,16 +1907,7 @@ const skills = {
             },
         },
         onremove(player) {
-            try {
-                // 条件写错（!player.isOut()）时永远不触发，导致客机残留 out 类；被调离者正是 out 状态
-                if (player && player.isOut && player.isOut()) {
-                    game.broadcastAll(function (p) {
-                        try {
-                            if (p && p.classList) p.classList.remove("out");
-                        } catch (e) {}
-                    }, player);
-                }
-            } catch (e) {}
+            lib.shuoyeHytz.syncDiaoli(player, true);
         },
     },
     //#noname-kit-end skill:shuoye_hytz_diaoli

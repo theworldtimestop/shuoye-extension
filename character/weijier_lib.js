@@ -613,6 +613,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 if (master && master.isAlive() && typeof master.gainMaxHp == "function") {
                     const isV = tag === "v";
                     if (tag === "moying" && summon.hasSkill("shuoye_wj_yingliu")) {
+                        lib.shuoyeHeroFx?.(master, "sy:shuoye_wj_yingliu");
                         await master.gainMaxHp(hpBarMax);
                         if (master.hp < master.maxHp) await master.recover(Math.min(hpBarMax, master.maxHp - master.hp));
                         game.log(master, "因", "#g【影流】", "获得了", summon, "的体力上限并回复体力");
@@ -1089,6 +1090,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                             // 不排除自己：描述是“一名角色移出游戏时取消之”，与上面 proto.out 的旧行为保持一致
                             const owner = (game.players || []).concat(game.dead || []).find((p) => p && p.isAlive && p.isAlive() && p.hasSkill("shuoye_wj_bw_rilun"));
                             if (owner) {
+                                lib.shuoyeHeroFx?.(owner, "sy:shuoye_wj_bw_rilun");
                                 game.log(player, "因", owner, "的", "#g【日轮踢】", "未被移出游戏");
                                 return;
                             }
@@ -1623,6 +1625,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                         }
                         const owner = (game.players || []).concat(game.dead || []).find((p) => p && p.isAlive && p.isAlive() && p.hasSkill("shuoye_wj_bw_rilun"));
                         if (owner) {
+                            lib.shuoyeHeroFx?.(owner, "sy:shuoye_wj_bw_rilun");
                             game.log(this, "因", owner, "的", "#g【日轮踢】", "未被移出游戏");
                             return;
                         }
@@ -1710,6 +1713,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                         if (player && !(config && config.shuoyeWjForce)) {
                             const owner = (game.players || []).concat(game.dead || []).find((p) => p && p.isAlive && p.isAlive() && p.hasSkill("shuoye_wj_bw_rilun"));
                             if (owner) {
+                                lib.shuoyeHeroFx?.(owner, "sy:shuoye_wj_bw_rilun");
                                 game.log(player, "因", owner, "的", "#g【日轮踢】", "未被移出游戏");
                                 return player;
                             }
@@ -1859,6 +1863,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                             .concat(game.dead || [])
                             .find((p) => p && p.isAlive && p.isAlive() && p.hasSkill && p.hasSkill("shuoye_wj_bw_yuelun"));
                         if (!owner || owner === master) return false;
+                        lib.shuoyeHeroFx?.(owner, "sy:shuoye_wj_bw_yuelun");
                         await owner.gainMaxHp(1);
                         if (owner.hp < owner.maxHp) await owner.recover(1);
                         game.log(owner, "的", "#g【月轮踢】", "将", summon, "的召唤改为增加一点体力上限并回复一点体力");
@@ -2393,6 +2398,7 @@ if (lib.shuoyeWj) {
             await player.die(reason);
             return;
         }
+        lib.shuoyeHeroFx?.(player, "sy:shuoye_wj_shijie");
         player.storage.shuoye_wj_shijie_used = true;
         player.storage.shuoye_wj_shijie_alive = true;
         player.storage.shuoye_wj_identity_base = player.storage.shuoye_wj_identity_base || player.identity;

@@ -21,6 +21,10 @@ function register(times,draw,glowCache=glows){
     for(const [key,duration] of Object.entries(times))
         registry.set(key,{duration,draw,glowCache:localRaster(key)?rasterGlows:glowCache});
 }
+// 可选的技能图案和原有演出共用画笔、贴图缓存与帧调度。
+export function registerSkillArt({durations,drawSkill}){
+    register(durations,drawSkill);
+}
 function curvePath(d){
     if(typeof d!=='string')return d;
     if(!contours.has(d)){
@@ -163,27 +167,31 @@ export function paint(c,key,t,opt={}){
 // 全部卡面演出共用一个本机帧循环。只轮换绘制顺序，绝不排队等待游戏事件。
 // 以真实经过时间取样。拥挤或刚掉帧时错开各张牌的绘制，避免在下一帧补画积压的帧。
 const drawings=new Set();
-let frameId=0,lastFrame=0,backoffUntil=0;
+let frameId=0,lastFrame=0,backoffUntil=0,skillBackoff=0;
 function drawFrame(now){
     frameId=0;
     const count=drawings.size;
     if(!count)return;
     if(lastFrame && now-lastFrame>24)backoffUntil=now+340;
+    if(count>=5 && lastFrame && now-lastFrame>24)skillBackoff=now+1000;
     lastFrame=now;
     const busy=count>8||now<backoffUntil;
     const step=1000/(count>16?30:busy?40:60);
     const begin=performance.now();
-    let painted=0;
+    let painted=0, sigils=0;
     for(const job of [...drawings]){
         if(!drawings.has(job)||(!document.hidden&&now+.95<job.next))continue;
         if(!document.hidden && painted>=2 && (painted>=10||performance.now()-begin>5))break;
+        // 多人连发时轮换绘制新技能。低性能模式留出更多时间给交互和牌局结算。
+        if(job.skill && count>=5 && !document.hidden && sigils>=(job.skill===2||now<skillBackoff?2:7))continue;
+        if(job.skill)sigils++;
         // 已绘制的放到最后。即使某一张特别耗时，下一帧也先轮到其余的牌。
         drawings.delete(job);drawings.add(job);
         // 等到首帧才确定同一批的规模，避免最先登记的几张卡吃掉整批的绘制时间。
         if(!job.next && count>=6)job.light=true;
         const interval=job.light?1000/30:step;
         job.next=(now-job.next<interval*.6?job.next:now)+interval;
-        try{job.draw(now,busy,job.light)}catch(err){
+        try{job.draw(now,busy,job.light,now<skillBackoff)}catch(err){
             job.stop();drawings.delete(job);
             console.warn('[朔夜] 单层绘制中断',err);
         }
@@ -191,16 +199,17 @@ function drawFrame(now){
     }
     if(drawings.size&&!frameId)frameId=requestAnimationFrame(drawFrame);
 }
-export function schedule(draw,stop,light){
-    const job={draw,stop,light,next:0};
+export function schedule(draw,stop,light,skill=0){
+    const job={draw,stop,light,skill,next:0};
     drawings.add(job);
     if(!frameId)frameId=requestAnimationFrame(drawFrame);
     return ()=>{
         if(!drawings.delete(job)||drawings.size)return;
         cancelAnimationFrame(frameId);
-        frameId=lastFrame=backoffUntil=0;
+        frameId=lastFrame=backoffUntil=skillBackoff=0;
     };
 }
+export function lightSkills(){return performance.now()<skillBackoff}
 export function crowded(){return drawings.size>=6}
 
 // 短时间内只做一次全场舞台。后续各座位仍有精修主体，不反复叠满屏闪光和数十个光点。

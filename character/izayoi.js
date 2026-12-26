@@ -2552,6 +2552,7 @@ const skills = {
 						}
 					} catch (e) {}
 					try {
+						lib.shuoyeHeroFx?.(trigger.player, "sy:shuoye_izayoi_dmgbuff", 0, player);
 						if (cancelled) {
 							game.log(player, "令此伤害-1，该伤害被抵消");
 						} else {

@@ -46,6 +46,24 @@ export const config = {
             }, 2000);
         },
     },
+    spine_enabled: {
+        name: "骨骼动画",
+        init: true,
+        intro: "同时控制谱尼与孙寒华的动态头像和骨骼出框。关闭后恢复静态立绘，原有技能特效保留。仅本机生效，可在对局中切换。",
+        onclick: function (enabled) {
+            game.saveExtensionConfig("朔夜", "spine_enabled", enabled);
+            lib.shuoyeSpine?.setEnabled?.(enabled);
+        },
+    },
+    extra_effects: {
+        name: "额外特效",
+        init: false,
+        intro: "显示武将技能和装备的新增特效。可在对局中随时切换，仅影响本机。原有演出和骨骼动画不受此开关影响。",
+        onclick: function (enabled) {
+            game.saveExtensionConfig("朔夜", "extra_effects", enabled);
+            if (!enabled) lib.shuoyeStopExtraFx?.();
+        },
+    },
     jinmiao: {
         name: "禁顶阴",
         init: false,
