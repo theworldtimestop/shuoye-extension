@@ -15,14 +15,14 @@ export const translates = {
     shuoye_pn_qianlie: "千烈虚光闪",
     shuoye_pn_qianlie_info: "你每回合首次使用牌后，可令一名角色重铸其手牌和装备区内所有与此牌类别不同的牌。若其手牌类别数因此变化，其恢复1点体力，弃置一张牌。",
     shuoye_pn_shengtang: "圣堂之门",
-    shuoye_pn_shengtang_info: "持恒技，你每回合首次受到伤害时，若体力不满，改为回复1点体力并令下次受到伤害+1（可累积，直到实际受到伤害）。",
+    shuoye_pn_shengtang_info: "持恒技，你每回合首次受到伤害时，若体力不满，改为回复1点体力并令下次受到伤害+1。",
     shuoye_pn_xuwu_info: "你每回合首次成为可响应牌的目标时，视为响应之。",
     shuoye_pn_yuansu_info: "你免疫属性伤害，造成属性伤害+1。",
     shuoye_pn_nengliang_info: "你受到大于1点的伤害后，令来源受到等量伤害，若其未因此死亡，其回复1点体力。",
     shuoye_pn_shengming_info: "你回复体力与失去体力可以互相转化。",
     shuoye_pn_lunhui_info: "出牌阶段限一次，你可调换两道封印的位置。限定技，你的体力减少时，若本次减少会令你进入濒死状态，你免疫之。",
     shuoye_pn_yongheng_info: "你的手牌数不低于已损体力值。",
-    shuoye_pn_shengjie_info: get.poptip("shuoye_wj_xujie_term") + "（除去不可失去效果），你免疫非因使用而失去牌。",
+    shuoye_pn_shengjie_info: get.poptip("shuoye_wj_xujie_term") + "（除去不可失去效果），你免疫非因使用而失去牌。你的牌不可被响应。",
     shuoye_pn_reverse: "轮回",
     shuoye_pn_return: "能量",
 };
@@ -31,7 +31,7 @@ seals.forEach((id, i) => { translates[id] = names[i]; });
 for (const id of ["shuoye_pn_zhenshen", "shuoye_pn_moshan", "shuoye_pn_qianlie", "shuoye_pn_shengtang", ...seals]) {
     translates[id + "_ab"] = translates[id];
 }
-translates.shuoye_pn_zhenshen_info = "你于体力值为1～7的时候分别拥有技能" + seals.map(id => get.poptip(id)).join("、") + "。";
+translates.shuoye_pn_zhenshen_info = "持恒技，你于体力值为1～7的时候分别拥有技能" + seals.map(id => get.poptip(id)).join("、") + "。";
 export const dynamicTranslates = {
     shuoye_pn_zhenshen(p) {
         const state = p?.storage?.shuoye_pn_zhenshen;
@@ -40,7 +40,7 @@ export const dynamicTranslates = {
             const name = get.poptip(lib.skill.shuoye_pn_zhenshen.derivation[index]);
             return slot === state.slot ? '<span class="bluetext">' + name + '</span>' : name;
         });
-        return "你于体力值为1～7的时候分别拥有技能" + links.join("、") + "。";
+        return "持恒技，你于体力值为1～7的时候分别拥有技能" + links.join("、") + "。";
     },
 };
 
@@ -170,10 +170,11 @@ const P = lib.shuoyePuni = {
     },
     // 对已经进入结算的单体牌效判定，直击、禁响、不可无懈均不消耗虚无。
     answer(e, p) {
-        if (this.state(p).voidUsed || e.responded) return;
+        if (this.state(p).voidUsed || e.responded || e.finished || e._cancelled || e._neutralized) return;
         const ask = e.name === "chooseToUse" || e.name === "chooseToRespond";
         const eff = ask ? e.getParent() : e;
         if (!eff?.card || eff.type !== "card" || eff.target !== p || eff.directHit || eff.directHit2) return;
+        if (ask && (eff.finished || eff._cancelled || eff._neutralized)) return;
         const card = eff.card, name = card.name;
         if (ask) {
             if (eff.turn && eff.turn !== p) return;
@@ -218,7 +219,7 @@ if (lib.hooks?.checkUpdate && !lib.hooks.checkUpdate.some(f => f.name === "shuoy
 
 export const skills = {
     shuoye_pn_zhenshen: {
-        mark: true, marktext: "封", locked: true,
+        mark: true, marktext: "封", locked: true, persevereSkill: true,
         intro: {
             markcount(storage, p) { return lib.shuoyePuni.state(p).pending || 0; },
             content(storage, p) { return lib.shuoyePuni.intro(p); },
@@ -365,7 +366,8 @@ export const skills = {
         },
     },
     shuoye_pn_xuwu: {
-        trigger: {player:["chooseToRespondBegin","chooseToUseBegin"], target:"useCardToBegin"},
+        // 原版 _wuxie 在 useCardToBegin 按座次询问。先结算谱尼这一个目标的虚无。
+        trigger: {player:["chooseToRespondBegin","chooseToUseBegin"], target:"useCardToBefore"},
         forced:true, priority:18,
         filter(e,p) { return !!lib.shuoyePuni.answer(e,p); },
         async content(event,trigger,player) {
@@ -378,7 +380,8 @@ export const skills = {
                 const r = player.respond({card:{name:"wuxie",isCard:true},cards:[],source:trigger.player,
                     respondTo:[trigger.player,trigger.card]});
                 await r;
-                await trigger.neutralize(r);
+                // 和原版无懈一致，抵消事件排在父牌效的队列里，子技能等待它会造成循环等待。
+                if (!trigger.finished && !trigger._cancelled && !trigger._neutralized) trigger.neutralize(r);
             } else {
                 // 和八卦阵相同的响应入口。交给 chooseToUse / chooseToRespond 消耗一张响应。
                 trigger.untrigger();
@@ -484,6 +487,7 @@ export const skills = {
     },
     shuoye_pn_shengjie: {
         shuoyeXujie:true, persevereSkill:true, forced:true, firstDo:true, priority:10000,
+        group: "shuoye_pn_shengjie_direct",
         onremove(p) {
             game.broadcastAll(function(who) { lib.shuoyePuni?.control(who); }, p);
         },
@@ -502,6 +506,21 @@ export const skills = {
             canBeGained(card,source,target) { if (lib.shuoyePuni.holy(target)) return false; },
             canBeDiscarded(card,source,target) { if (lib.shuoyePuni.holy(target)) return false; },
             cardDiscardable(card,p) { if (lib.shuoyePuni.holy(p)) return false; },
+        },
+        ai: {
+            directHit_ai: true,
+            skillTagFilter(p, tag, arg) {
+                if (tag === "directHit_ai" && (!lib.shuoyePuni.holy(p) || lib.shuoyeWj.isXujie(arg?.target))) return false;
+            },
+        },
+    },
+    shuoye_pn_shengjie_direct: {
+        charlotte: true, silent: true, forced: true, firstDo: true,
+        trigger: { player: "useCard0" },
+        filter(e, p) { return lib.shuoyePuni.holy(p); },
+        async content(event, trigger) {
+            // 只标记本次用牌，覆盖目标和场外无懈。其他虚界持有者由原有全局技恢复响应权。
+            trigger.directHit.addArray(game.players);
         },
     },
 };
