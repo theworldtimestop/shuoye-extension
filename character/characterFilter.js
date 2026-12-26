@@ -100,6 +100,7 @@ const quModeAllow = [
 	"shuoye_huangquan",
 	// 【混元天尊】赛尔号（阳间模式白名单；本角色在阳间模式下技能效果与描述都不改）
 	"shuoye_hunyuantianzun",
+	"shuoye_puni",
 	// 【春野樱】忍界大战（阳间模式白名单；本角色在阳间模式下技能效果与描述都不改）
 	"shuoye_chunyeying",
 ];

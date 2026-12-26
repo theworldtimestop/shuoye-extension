@@ -1,4 +1,5 @@
 import { lib, game, ui, get, ai, _status } from "noname";
+import * as puni from "./puni.js";
 import * as syd from "./syd.js";
 import * as lsj from "./lusijian.js";
 import characters from "./character.js";
@@ -31,7 +32,7 @@ game.import("character", function () {
 			shuoye: characterSort,
 		},
 		characterFilter: { ...characterFilters },
-		characterTitle: {...characterTitles, ...epicTitles, ...wjTitles, ...izTitles, ...hyTitles, ...syd.titles, ...lsj.titles},
+		characterTitle: {...characterTitles, ...epicTitles, ...wjTitles, ...izTitles, ...hyTitles, ...syd.titles, ...lsj.titles, ...puni.titles},
 		characterSubstitute: {
 			shuoye_sp_diyabolo: [["shuoye_sp_diyabolo_boss", ["ext:朔夜/image/shuoye_sp_diyabolo_boss.webp", "die:ext:朔夜/audio/die/shuoye_sp_diyabolo1.mp3"]]],
 			// 【十六夜咲夜】时停立绘（只在【时间操控】发动期间由 izayoi.js 切换）
@@ -77,12 +78,12 @@ game.import("character", function () {
 				["shuoye_chanliuzi_skin_kuangbao", ["ext:朔夜/image/shuoye_chanliuzi_skin_kuangbao.jpg"]],
 			],
 		},
-		dynamicTranslate: { ...dynamicTranslates },
-		characterIntro: { ...characterIntros, ...wjIntros, ...izIntros, ...hyIntros, ...syd.intros, ...lsj.intros },
+		dynamicTranslate: { ...dynamicTranslates, ...puni.dynamicTranslates },
+		characterIntro: { ...characterIntros, ...wjIntros, ...izIntros, ...hyIntros, ...syd.intros, ...lsj.intros, ...puni.intros },
 		characterReplace: { ...characterReplaces },
 		card: { ...cards, ...wjCards, ...izCards },
-		skill: { ...skills, ...epicSkills, ...wjSkills, ...izSkills, ...hySkills, ...syd.skills, ...lsj.skills },
-		translate: { ...translates, ...epicTranslates, ...wjTranslates, ...voices, ...characterSortTranslate, ...izTranslates, ...hyTranslates, ...syd.translates, ...lsj.translates },
+		skill: { ...skills, ...epicSkills, ...wjSkills, ...izSkills, ...hySkills, ...syd.skills, ...lsj.skills, ...puni.skills },
+		translate: { ...translates, ...epicTranslates, ...wjTranslates, ...voices, ...characterSortTranslate, ...izTranslates, ...hyTranslates, ...syd.translates, ...lsj.translates, ...puni.translates },
 		pinyins: { ...pinyins },
 	};
     // 原文从未覆盖的翻译表读取，房主/客机配置不一致时也能双向切换。

@@ -55,6 +55,8 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             if (player.storage && (player.storage.shuoye_summon || player.storage.shuoyeBossMinion)) return false;
             // 缓存到角色身上（O(1)）：mod / filter 会在每次用牌判定时被调用，
             // 不能每次都扫一遗技能表，否则多人局会明显卡。
+            // 谱尼的圣洁只在真身对应的附加技能槽中生效。不写常驻缓存，离开封印即撤销。
+            if (player.additionalSkills?.shuoye_pn_zhenshen && lib.shuoyePuni?.holy(player)) return true;
             if (typeof player._shuoyeXujie == "boolean") return player._shuoyeXujie;
             const check = (list) =>
                 Array.isArray(list) &&
@@ -907,6 +909,8 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                         } catch (e) {}
                     },
                 });
+                // 只允许退出临时虚界时移除本函数安装的访问器，保留其他扩展的控制属性。
+                Object.getOwnPropertyDescriptor(player, "_trueMe").get._shuoyeWjControlGuard = true;
             } catch (e) {}
         },
         installNotMeGuard() {
@@ -1137,7 +1141,8 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                             };
                             const own1 = ownSkillsOf(this.name1);
                             const own2 = ownSkillsOf(this.name2);
-                            if (!own1.includes(skill) && !own2.includes(skill)) {
+                            const seal = skill === "shuoye_pn_shengjie" && addToSkills === true && lib.shuoyePuni?.holy(this);
+                            if (!seal && !own1.includes(skill) && !own2.includes(skill)) {
                                 wjLogOnce(this, "no-xujie:" + skill, [this, "无法获得虚界技", "#y【" + (get.translation(skill) || skill) + "】"]);
                                 return;
                             }
@@ -1151,7 +1156,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                     try {
                         if (typeof skill == "string") {
                             const info = lib.skill[skill];
-                            if (info && info.shuoyeXujie) this._shuoyeXujie = true;
+                            if (info && info.shuoyeXujie && skill !== "shuoye_pn_shengjie") this._shuoyeXujie = true;
                         }
                     } catch (e) {}
                     return result;

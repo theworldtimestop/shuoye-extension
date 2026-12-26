@@ -94,6 +94,18 @@ const characters = {
         trashBin: [],
     },
 //#noname-kit-end character:shuoye_u_aoerjiamali
+//#noname-kit-begin character:shuoye_puni
+    shuoye_puni: {
+        sex: "none",
+        hp: 1,
+        maxHp: 8,
+        hujia: 0,
+        group: "shen",
+        skills: ["shuoye_pn_zhenshen", "shuoye_pn_moshan", "shuoye_pn_qianlie", "shuoye_pn_shengtang"],
+        img: "extension/朔夜/image/shuoye_puni.jpg",
+        trashBin: [],
+    },
+//#noname-kit-end character:shuoye_puni
 //#noname-kit-begin character:shuoye_tianqixinghun
     shuoye_tianqixinghun: {
         sex: "female",
