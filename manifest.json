@@ -1,5 +1,5 @@
 {
-  "version": "0.1.71",
+  "version": "0.1.73",
   "update": "新增谱尼",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
@@ -711,7 +711,7 @@
     "image/syd_fx1-1.webp": "5faf9c411a113dd11ec32dd565d6150743f634a8",
     "image/syd_starfield.gif": "5199e21e77b0fa6947e8dd668908a5a9f9e2a9d8",
     "image/szs_jade.webp": "b51a8475615b2be64d623153699a72d8514c726f",
-    "info.json": "b2bfb3498304ec045da18593bf900baf9e144348",
+    "info.json": "b34509ca213fdf4001ee58f532a5d669b42ecd8b",
     "LICENSE": "7713a1753ce88f2c7e6b054ecc8e4c786df76300",
     "main/config.js": "99eac440709b5a2db6d044050c5d6322f0fbe11b",
     "main/content.js": "d2c3a8ee8261836119cc944fc54411959ddf475d",
@@ -761,7 +761,7 @@
     "spine/sunhanhua/XingXiang8.png": "0bbfd6a6db11bb0e2f6415ef7cf268619caac113",
     "spine/sunhanhua/XingXiang9.png": "d486a3621fa752276a5beab6b91eaa38ca2f6046",
     "update.js": "a61ad3aa513e907fe426a5ef3fe599b8e18fd017",
-    "version.js": "d13ed62c792259e0ce6140d30ce4531275030a83",
+    "version.js": "675b6cab8f1d9631785d377143cfe361475f0a94",
     "video/shuoye_chanliuzi_gengyi.mp4": "0fce1e39632f37c6d1d062ba987d1dba7b82fa49",
     "video/shuoye_chanliuzi_jifeng.mp4": "fb355920b5a2315f8fe54818b57ef0553040602b",
     "video/shuoye_chanliuzi_kuangbao.mp4": "838649b964d860c5463f127b9276ab7aa0987d37",
