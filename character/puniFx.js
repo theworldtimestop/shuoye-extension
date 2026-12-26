@@ -868,9 +868,13 @@ function tick(now){
         if(t>=1||!p.isConnected||!q.isConnected||!el.isConnected||document.hidden||lib.config?.animation===false){
             drop(job);continue;
         }
-        if(now<job.next||(t<=0&&!job.gate))continue;
+        if(now+(job.actor?1.6:0)<job.next||(t<=0&&!job.gate))continue;
         const lite=job.lite||active.size>2||lastHeavy>now;
-        job.next=now+(job.actor||lite?31:14);
+        // 法阵和弹道跟随出框骨骼的 60 帧节奏，低画质只减少像素和装饰。
+        if(job.actor){
+            const step=1000/60;
+            job.next=(job.next&&now-job.next<step?job.next:now)+step;
+        }else job.next=now+(lite?31:14);
         try{
             c.resetTransform();c.clearRect(0,0,el.width,el.height);
             c.setTransform(size,0,0,size,ox,oy);
