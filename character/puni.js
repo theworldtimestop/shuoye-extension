@@ -13,7 +13,7 @@ export const translates = {
     shuoye_pn_moshan: "圣灵魔闪光",
     shuoye_pn_moshan_info: "每回合限一次，你可失去1点体力视为使用一张【火杀】。",
     shuoye_pn_qianlie: "千烈虚光闪",
-    shuoye_pn_qianlie_info: "你每回合首次使用牌后，可令一名角色重铸其手牌和装备区内所有与此牌类别不同的牌。若其手牌类别数因此变化，其失去1点体力，摸两张牌。",
+    shuoye_pn_qianlie_info: "你每回合首次使用牌后，可令一名角色重铸其手牌和装备区内所有与此牌类别不同的牌。若其手牌类别数因此变化，其恢复1点体力，弃置一张牌。",
     shuoye_pn_shengtang: "圣堂之门",
     shuoye_pn_shengtang_info: "持恒技，你每回合首次受到伤害时，若体力不满，改为回复1点体力并令下次受到伤害+1（可累积，直到实际受到伤害）。",
     shuoye_pn_xuwu_info: "你每回合首次成为可响应牌的目标时，视为响应之。",
@@ -256,7 +256,12 @@ export const skills = {
     shuoye_pn_moshan: {
         enable: "chooseToUse", selectCard: -1, filterCard: () => false,
         group:"shuoye_pn_impact",
-        viewAs: { name: "sha", nature: "fire", isCard: true },
+        viewAs: { name: "sha", nature: "fire", isCard: true, storage: { shuoye_pn_moshan: true } },
+        mod: {
+            cardUsable(card) {
+                if (card.name === "sha" && card.storage?.shuoye_pn_moshan) return Infinity;
+            },
+        },
         viewAsFilter(player) { return !lib.shuoyePuni.state(player).shot && player.hp > 0; },
         prompt: "失去1点体力，视为使用一张火杀",
         async precontent(event, trigger, player) {
@@ -264,6 +269,8 @@ export const skills = {
             pn.save(player, {shot:true});
             if (!lib.shuoyeWj.isXujie(player)) await player.loseHp();
             if (!player.isIn()) { event.result.bool = false; return; }
+            // 只让本次视为使用的火杀不计次数，保留使用历史和技能本身的回合限制。
+            event.result._apply_args = { ...event.result._apply_args, addCount: false };
             for (const t of event.result.targets || []) pn.fx(player, "beam", t);
         },
         ai: {
@@ -300,8 +307,11 @@ export const skills = {
                     const p = get.player(), type = get.event().pnType;
                     if (lib.shuoyeWj.isXujie(t)) return 0;
                     const equips = t.countCards("e", c => get.type2(c,t) !== type);
-                    if (get.attitude(p,t) < 0) return equips * 2 + (t.hp <= 1 ? 3 : 0.3);
-                    return t === p && p.hp > 2 && !equips && p.countCards("h") >= 3 ? 1 : 0;
+                    if (!equips && t.countCards("h") < 2) return 0;
+                    const attitude = get.attitude(p,t);
+                    if (attitude < 0) return t.isDamaged() ? 0 : equips * 2 + 0.3;
+                    if (attitude > 0 && t.isDamaged()) return (t.hp <= 1 ? 4 : 1.5) - equips;
+                    return 0;
                 }).forResult();
             if (res.bool) event.result = { bool:true, targets:res.targets, cost_data:type };
         },
@@ -313,8 +323,10 @@ export const skills = {
             pn.fx(player, "rain", t, cards.length);
             await t.recast(cards);
             if (!t.isIn() || before === pn.kinds(t)) return;
-            await t.loseHp();
-            if (t.isIn()) await t.draw(2);
+            await t.recover(1);
+            if (t.isIn() && t.hasCard(c => lib.filter.cardDiscardable(c, t, event.name), "he")) {
+                await t.chooseToDiscard("he", 1, true);
+            }
         },
     },
     shuoye_pn_shengtang: {
