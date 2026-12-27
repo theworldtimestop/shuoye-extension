@@ -23,6 +23,10 @@ const PUNI = "shuoye_puni";
 const CLS_BOX = "shuoye-bone-box";
 const CLS_FULL = "shuoye-bone-full";
 const MAXBUF = 1536;
+const PREVIEW_TTL = 45000;
+const PREVIEW_STEP = 1000 / 120;
+const FRAME_TOLERANCE = 1.6; // 毫秒，容许屏幕刷新时间戳略早于目标帧。
+const DESKTOP_CLIENT = typeof navigator !== "undefined" && /Electron\//i.test(navigator.userAgent);
 const mounted = new Map();
 const materialCache = new Map();
 const live = new Set();
@@ -131,6 +135,7 @@ function ensureCore(sp) {
 	const w = sp.webgl;
 	const result = {
 		sp, canvas, gl, shader: w.Shader.newTwoColoredTextured(gl),
+		previewNext: 0, lastRefresh: -Infinity, extraRefreshAt: -Infinity,
 		batcher: new w.PolygonBatcher(gl), renderer: new w.SkeletonRenderer(gl),
 		limit: gl.getParameter(gl.MAX_TEXTURE_SIZE),
 	};
@@ -184,6 +189,10 @@ function stopTick() {
 	if (timer) clearTimeout(timer);
 	if (raf) cancelAnimationFrame(raf);
 	raf = timer = 0;
+	if (core) {
+		core.previewNext = 0;
+		core.lastRefresh = core.extraRefreshAt = -Infinity;
+	}
 }
 function schedule(delay = 0) {
 	if (!live.size || !canPlay() || raf) return;
@@ -197,25 +206,53 @@ function schedule(delay = 0) {
 		timer = setTimeout(() => { timer = 0; schedule(); }, delay - 20);
 	} else raf = requestAnimationFrame(tick);
 }
-function tick(now) {
+function tickPreview() {
+	timer = 0;
+	if (raf) cancelAnimationFrame(raf);
+	tick(performance.now(), true);
+}
+function tick(now, timed = false) {
 	raf = 0;
 	if (!canPlay() || !core) return;
 	const playing = full?.inst || flight?.started;
+	// 高刷屏上两张图的解码结束时间不同。共用同一个提交时刻，避免交错刷新两次界面。
+	const previewNext = core.previewNext || 0;
 	let next = Infinity;
+	let previewsOnly = DESKTOP_CLIENT && !playing;
 	for (const inst of live) {
+		if (!inst.fastPreview) previewsOnly = false;
 		// 出框占用大缓冲时，预览保持最后一帧，避免每张选将卡都传递整屏位图。
 		if (playing && inst.surface) {
 			inst.lastTime = inst.next = 0;
 			next = 0;
 			continue;
 		}
-		if (now + 1.6 >= inst.next) {
+		if (inst.fastPreview) inst.next = previewNext;
+		if (now + FRAME_TOLERANCE >= inst.next) {
 			try { inst.frame(now); }
 			catch (err) { inst.fail(err); }
+			if (inst.fastPreview && core && live.has(inst)) core.previewNext = inst.next;
 		}
 		if (live.has(inst)) next = Math.min(next, inst.next);
 	}
-	if (live.size) schedule(next - performance.now());
+	if (!live.size || raf) return;
+	// 只用窗口相邻两次刷新判断高刷屏。定时补帧不能算作刷新，否则在 60Hz 上
+	// 一次偶发的提前回调就可能让补帧一直持续。
+	if (previewsOnly && !timed) {
+		const gap = now - core.lastRefresh;
+		if (gap > 0 && gap < PREVIEW_STEP - 0.5) core.extraRefreshAt = now;
+		core.lastRefresh = now;
+	}
+	// 高刷屏共用一个超时回调，正常绘制后取消，避免同一帧画两遍。
+	const guard = previewsOnly && now - core.extraRefreshAt < 250;
+	if (timer && (!guard || next !== previewNext)) {
+		clearTimeout(timer);
+		timer = 0;
+	}
+	if (guard) {
+		raf = requestAnimationFrame(tick);
+		if (!timer) timer = setTimeout(tickPreview, Math.max(0, next + FRAME_TOLERANCE - performance.now()));
+	} else schedule(next - performance.now());
 }
 function idleWork() {
 	// 逐页让出主线程，避免一次解码和上传十四张孙寒华的图。
@@ -236,7 +273,16 @@ function mainAtlas(cfg, menu, token) {
 }
 function releaseUnused() {
 	releaseTimer = 0;
+	if (!session) return;
 	const used = new Set();
+	if (session.previewUntil > performance.now()) {
+		// 桌面端只短暂保留两张预览和背景，不保留孙寒华的对局或出框图集。
+		for (const cfg of [BONES[SUN], BONES[PUNI]]) {
+			used.add(cfg.dir + "/" + (cfg.menuAtlas || cfg.name));
+			if (cfg.bg) used.add(cfg.dir + "/" + cfg.bg.name);
+		}
+		releaseLater();
+	}
 	for (const state of mounted.values()) {
 		if (!state.inst && !state.loading) continue;
 		const { cfg } = state;
@@ -538,14 +584,18 @@ async function readMaterials(entry, name, token, renderer) {
 	}
 	return result;
 }
-function getMaterials(cfg, name, token, renderer, atlas = name) {
+function getMaterials(cfg, name, token, renderer, atlas = name, preload = false) {
 	const key = cfg.dir + "/" + atlas;
-	if (materialCache.has(key)) return materialCache.get(key).promise;
-	const entry = { dir: cfg.dir, atlas, textures: [], cancelled: false };
+	const cached = materialCache.get(key);
+	if (cached) {
+		if (!preload) cached.preload = false;
+		return cached.promise;
+	}
+	const entry = { dir: cfg.dir, atlas, textures: [], cancelled: false, preload };
 	materialCache.set(key, entry);
 	entry.promise = readMaterials(entry, name, token, renderer).catch(error => {
 		if (materialCache.get(key) === entry) materialCache.delete(key);
-		const retry = atlas !== name && !entry.cancelled && valid(token) && renderer === core;
+		const retry = !entry.preload && atlas !== name && !entry.cancelled && valid(token) && renderer === core;
 		freeTextures(entry);
 		// 老版本资源不完整时继续沿用原图集，避免反复请求。
 		if (retry) {
@@ -555,6 +605,48 @@ function getMaterials(cfg, name, token, renderer, atlas = name) {
 		throw error;
 	});
 	return entry.promise;
+}
+async function prepareDesktopPreviews(token) {
+	if (!DESKTOP_CLIENT || !token || token.preparing || token.previewUntil > performance.now() ||
+		token.noPreview || document.hidden || !lib.config?.characters?.includes("shuoye")) return;
+	// 客户端启动后尽早利用空闲时间。只创建预览材质，不挂隐藏头像、不启动动画循环。
+	let done;
+	token.preparing = new Promise(resolve => { done = resolve; });
+	try {
+		const sp = await loadRuntime(token);
+		await idleWork();
+		if (!valid(token) || document.hidden || token.noPreview || live.size) return;
+		const renderer = ensureCore(sp);
+		token.previewUntil = performance.now() + PREVIEW_TTL;
+		const sun = BONES[SUN], puni = BONES[PUNI];
+		const loaded = await Promise.allSettled([
+			getMaterials(sun, sun.name, token, renderer, sun.menuAtlas, true),
+			getMaterials(sun, sun.bg.name, token, renderer, sun.bg.name, true),
+			getMaterials(puni, puni.name, token, renderer, puni.name, true),
+		]);
+		// 驱动可能到首个 draw 才编译着色器。已有角色在画时无需额外提交。
+		await idleWork();
+		if (!valid(token) || renderer !== core || live.size || document.hidden || loaded[0].status !== "fulfilled") return;
+		const { sk, state, mvp } = setup(sp, loaded[0].value, sun.skin, sun.idle);
+		state.apply(sk);
+		sk.updateWorldTransform();
+		beginDraw(32, 32);
+		const { x0, y0, x1, y1 } = sun.box;
+		mvp.ortho2d(x0, y0, x1 - x0, y1 - y0);
+		drawLayer(mvp, sk, false);
+		renderer.gl.flush();
+		await idleWork();
+	} catch {
+		// 预加载失败不锁死本局。真正打开界面时仍可按原路径重试。
+		if (valid(token) && !core && !mounted.size) {
+			runtimePromise = null;
+			token.noGL = false;
+		}
+	} finally {
+		token.preparing = null;
+		done();
+		if (valid(token) && token.previewUntil) releaseLater();
+	}
 }
 async function createInstance(cfg, canvas, menu = false) {
 	const token = session;
@@ -567,6 +659,12 @@ async function createInstance(cfg, canvas, menu = false) {
 		getMaterials(cfg, cfg.name, token, renderer, mainAtlas(cfg, menu, token)),
 		cfg.bg ? getMaterials(cfg, cfg.bg.name, token, renderer) : null,
 	]);
+	if (menu && token.preparing && !live.size) {
+		// 首屏同时加载时，避免先出现的谱尼被另一张大图上传打断。慢盘或缺图不长等。
+		let timeout;
+		await Promise.race([token.preparing, new Promise(resolve => { timeout = setTimeout(resolve, 250); })]);
+		clearTimeout(timeout);
+	}
 	const attack = cfg.full && materials.attack ? await materials.attack : null;
 	check(token);
 	if (core !== renderer || !canvas.isConnected) return null;
@@ -700,31 +798,43 @@ class BoneInstance {
 			this.resize.observe(canvas.parentElement);
 		}
 	}
-	measure() {
+	measure(starting = false) {
 		if (this.flight) {
 			this.cssW = this.cssH = this.flight.size;
 			this.lastMeasure = performance.now();
 			return;
 		}
-		const r = this.canvas.parentElement.getBoundingClientRect();
-		this.cssW = Math.round(r.width);
-		this.cssH = Math.round(r.height);
+		const box = this.canvas.parentElement;
+		// 电脑端弹窗从半尺寸放大。入场按布局尺寸绘制，动画结束再校准自定义缩放。
+		if (DESKTOP_CLIENT && this.surface && (starting || this.settleAt)) {
+			const zoom = box.currentCSSZoom || 1;
+			this.cssW = Math.round(box.offsetWidth * zoom);
+			this.cssH = Math.round(box.offsetHeight * zoom);
+		} else {
+			const r = box.getBoundingClientRect();
+			this.cssW = Math.round(r.width);
+			this.cssH = Math.round(r.height);
+		}
 		this.lastMeasure = performance.now();
 	}
 	start() {
 		if (this.disposed || !canPlay()) return;
 		if (!live.has(this)) {
 			this.lastTime = 0;
-			this.measure();
-			// 原生资料卡入场时有 300ms 的 transform 缩放，ResizeObserver 不报告它。
-			if (this.surface) this.settleAt = this.lastMeasure + 360;
+			this.measure(true);
+			// 原生界面入场有 300～500ms 的 transform 缩放，ResizeObserver 不报告它。
+			if (this.surface) this.settleAt = this.lastMeasure + (DESKTOP_CLIENT ? 550 : 360);
 			live.add(this);
 		}
 		this.next = 0;
 		schedule();
 	}
 	stop() {
-		live.delete(this);
+		const running = live.delete(this);
+		if (running && DESKTOP_CLIENT && this.detail && core && !full && !flight) {
+			// 从资料大图切回小卡片时立即收回大缓冲，避免每张小卡继续传整幅大图。
+			core.wide = core.tall = -Infinity;
+		}
 		if (!live.size) stopTick();
 	}
 	dispose() {
@@ -845,9 +955,11 @@ class BoneInstance {
 		if (!canvas.isConnected) { this.fail(); return; }
 		if (this.flight && !updateFlight(this.flight, now)) return;
 		const active = cfg.full || this.action || this.seal;
-		// 武将列表、详情、牌桌立绘和出框统一按 60 帧调度，两档只区分画质。
-		const step = 1000 / 60;
+		// 电脑端选将、武将列表和详情最高 120 帧，牌桌、出框和移动端仍为 60 帧。
+		const step = this.fastPreview ? PREVIEW_STEP : 1000 / 60;
 		this.next = (this.next && now - this.next < step ? this.next : now) + step;
+		// 补帧刚画完时，排队的刷新时间戳可能更早。留出间隔，防止立刻再画一遍。
+		if (this.fastPreview) this.next = Math.max(this.next, now + step / 2);
 		if ((this.settleAt && now >= this.settleAt) || (!this.resize && now - this.lastMeasure > 1200)) {
 			this.settleAt = 0;
 			this.measure();
@@ -928,6 +1040,7 @@ function visible(state) {
 	if (p && (!revealed(p, state.sub) || playerId(p, state.sub) !== state.id)) return false;
 	for (const el of state.visibilityNodes) {
 		if (el.hidden || el.classList.contains("hidden") || el.style.display === "none" || el.style.visibility === "hidden") return false;
+		if (!p && DESKTOP_CLIENT && el.classList.contains("removing")) return false;
 		if (!p && (el.style.opacity === "0" || el.classList.contains("menupaused") || el.classList.contains("nodisplay"))) return false;
 	}
 	return true;
@@ -980,6 +1093,7 @@ function addPortraitToggle(s) {
 	if (s.original) sync(s);
 }
 function dropView(s) {
+	if (s.inst && !s.player && session?.previewUntil) session.previewUntil = performance.now() + PREVIEW_TTL;
 	if (full?.state === s) endAttack();
 	if (s.effect) s.effect.close();
 	if (s.inst) {
@@ -1062,6 +1176,7 @@ function startView(s) {
 		s.inst = inst;
 		inst.surface = !s.player;
 		inst.detail = s.detail;
+		inst.fastPreview = DESKTOP_CLIENT && inst.surface && (s.detail || !!host.closest(".button.character, .menu-container"));
 		if (s.player && !s.sub) s.player.__shuoyeBone = s;
 		inst.fail = err => failView(s, err);
 		inst.onFirstFrame = () => {
@@ -1085,7 +1200,8 @@ function sync(s) {
 	if (mounted.get(s.host) !== s || s.failed) return;
 	if (!visible(s)) {
 		if (s.inst) s.inst.stop();
-		if (s.box) s.box.style.visibility = "hidden";
+		// 电脑端面板淡出时停在最后一帧，避免突然切回底图。
+		if (s.box && (s.player || !DESKTOP_CLIENT)) s.box.style.visibility = "hidden";
 		if (!s.cooldown && s.box) {
 			s.cooldown = setTimeout(() => {
 				s.cooldown = 0;
@@ -1705,10 +1821,16 @@ export function installSpineAvatar() {
 	window.shuoyeTuneBone = openTuner;
 	window.shuoyeSpineAttack = attack;
 	patchPlayer();
-	lib.arenaReady?.push(() => { patchPlayer(); refreshProfile(); queueSweep(document, true); });
+	lib.arenaReady?.push(() => {
+		patchPlayer();
+		refreshProfile();
+		queueSweep(document, true);
+		prepareDesktopPreviews(session);
+	});
 	window.addEventListener("pageshow", event => {
 		if (event.persisted) setEnabled(lib.config?.extension_朔夜_spine_enabled !== false);
 	});
 	setEnabled(lib.config?.extension_朔夜_spine_enabled !== false);
+	prepareDesktopPreviews(session);
 }
 export default installSpineAvatar;

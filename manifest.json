@@ -1,6 +1,6 @@
 {
   "version": "0.1.74",
-  "update": "新增谱尼骨骼，大量特效，修复bug",
+  "update": "新增谱尼骨骼，修复bug",
   "files": {
     "audio/die/shuoye_huan_tianjiangshi1.mp3": "14690ad133e44259ee9f51d143d48317d504d36a",
     "audio/die/shuoye_leidianyayi1.mp3": "66aab7f7b989b41419e8b69be8e14413a506f74f",
@@ -476,7 +476,7 @@
     "character/skillArt.js": "f0881f7c60bd39271965a685d3295179a6d46029",
     "character/skillPatch.js": "f6b50867d3c162a8f824ef1f4b2fbed067574be2",
     "character/sort.js": "c73f890db4efe7b402729191f230be7561fd6fb0",
-    "character/spineAvatar.js": "29beee1c22f21779919e50804261c11d5bfd3924",
+    "character/spineAvatar.js": "f56acf5940f83228cef75e5245a270f015e30250",
     "character/starSoulFx.js": "572228238a9b216a17d28c11fe4bac6493e77d5f",
     "character/syd.js": "a74a6cf3ee5a0a1b1e9d2d7c7c0346c0a6cda819",
     "character/sydFx.js": "fe2b0052c822e07fe9bb9d55a2e21b7524bb06aa",
