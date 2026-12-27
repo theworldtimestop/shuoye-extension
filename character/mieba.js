@@ -1,0 +1,1376 @@
+import { lib, game, ui, get, _status } from "noname";
+import { playTitan, landStone } from "./miebaFx.js";
+import { stoneSound } from "./miebaStoneSound.js";
+import { applyScene, sceneSkill } from "./miebaScene.js";
+import { fadeTitanDead } from "./miebaAsh.js";
+import { titanAudio, titanLines, announceSnap, beginSnap, dialogue, confirmDeath, farewell, replayDialogue, replaySnap } from "./miebaVoice.js";
+import { askAs, beginControl, canControl, endControl, keepAnimationsLocal, returnSeat, routeSkill, trackStatus } from "./miebaControl.js";
+import { chooseDestination, destinations, isPaired } from "./pairedTargets.js";
+import * as titanAI from "./miebaAI.js";
+export const characters = {
+  shuoye_mieba: {
+    sex: "male",
+    group: "shen",
+    hp: 5,
+    maxHp: 5,
+    hujia: 0,
+    skills: ["shuoye_mb_tianli"],
+    dieAudios: [titanAudio(2)],
+    img: "extension/朔夜/image/shuoye_mieba.jpg",
+    trashBin: []
+  }
+};
+export const titles = {
+  shuoye_mieba: "矢志的毁灭者"
+};
+export const intros = {
+  shuoye_mieba: "没学过高中生物的偏执狂"
+};
+characters.shuoye_mieba_boss = {
+  ...characters.shuoye_mieba,
+  hp: 10,
+  maxHp: 10,
+  isUnseen: true,
+  skills: ["shuoye_mb_boss_tianli"],
+  trashBin: []
+};
+titles.shuoye_mieba_boss = titles.shuoye_mieba;
+intros.shuoye_mieba_boss = intros.shuoye_mieba;
+const ids = ["shuoye_mb_blade", "shuoye_mb_armor", "shuoye_mb_glove"];
+const bossIds = ids.map(id => id.replace("mb_", "mb_boss_"));
+const equipmentLinks = list => list.map(id => get.poptip(id)).join("");
+const suits = ["spade", "club", "diamond"];
+const tag = get.poptip("shuoye_wj_xujie_term") + "。";
+const gems = ["力量", "空间", "现实", "时间", "心灵", "灵魂"];
+const gemColors = ["#cb8bff", "#69c3ff", "#ff8084", "#69ecab", "#ffe07b", "#ffa85f"];
+const snapColor = "#ffedb1";
+const unlockNames = [...gems.map(name => "【" + name + "宝石】"), "【响指】"];
+const colored = (text, i) => `<span style="color:${gemColors[i] || snapColor}">${text}</span>`;
+const details = ["造成伤害时令其+1，受到伤害时令其-1，对一名角色使用牌时弃置其一张牌。出牌阶段限一次，你可对一名角色造成一点伤害。", "出牌阶段限一次，你可令两名角色交换位置，或移动场上一张牌。", "每回合限一次，当你成为牌的目标时，可修改其牌名。出牌阶段限一次，你可观看并修改一名角色区域内所有牌的牌名。", "限定技，出牌阶段，你可令一名角色复活。每回合限一次，你可令获得/弃置的牌+/-1。出牌阶段限一次或一名角色濒死时，你可令其恢复一点体力，你与其同时跳过下个回合。", "每轮限一次，一名角色使用非装备牌时，你可为其重新指定任意个目标。出牌阶段限一次，你可令一名角色视为对任意单目标使用一张任意牌。", "每轮限一次，你可操控一名角色进行一个额外回合。此回合内基本或普通锦囊牌均可选其自己为目标。出牌阶段限一次，你可令一名角色下次使用伤害牌目标改为自己。"];
+const snap = "限定技，出牌阶段，你可选择场上至多一半（向上取整）角色死亡，然后失去体力上限一半的体力。";
+// 只限制普通手套。挑战模式中普通灭霸与 BOSS 可以同时在场。
+const yangLimited = id => id === ids[2] && !!lib.shuoyeIf?.qumoshi?.();
+const unlockOrder = unlockNames.map(colored).join("");
+const effectLine = (effect, i) => "<br>" + colored(unlockNames[i] + "：" + effect, i);
+const gemLines = details.map(effectLine);
+const snapLine = effectLine(snap, gems.length);
+const fullPreview = { mbStones: gems.length, mbSnapUnlocked: true };
+// 卡牌、武将和天力链接默认展示全部彩色说明，局内手套传入自身的收集进度。
+function description(id, { mbStones = 0, mbSnapUnlocked = false } = fullPreview) {
+  return "每轮游戏开始时，此装备依次获得" + unlockOrder + "。" + (yangLimited(id) ? "每轮限一次，" : "") +
+    "当你需要时，可弃置至多宝石数张牌，发动等量效果。" +
+    gemLines.slice(0, mbStones).join("") + (mbSnapUnlocked ? snapLine : "");
+}
+export const translates = {
+  shuoye_mieba_boss: "灭霸",
+  shuoye_mb_boss_tianli: "天力",
+  shuoye_mb_boss_tianli_info: tag + "游戏开始时，你将" + equipmentLinks(bossIds) + "置入装备区，且这些装备不可失去。你的摸牌阶段摸牌数、手牌上限和出牌阶段使用【杀】的次数上限各增加X，X为无限手套的宝石数。",
+  shuoye_mieba: "灭霸",
+  shuoye_mb_tianli: "天力",
+  shuoye_mb_tianli_info: "首轮开始前，你获得并装备" + equipmentLinks(ids) + "。出牌阶段，若这些装备之一在牌堆或弃牌堆，你可弃置两张牌选择获得一件。",
+  shuoye_mb_blade: "暴君双刃刀",
+  shuoye_mb_blade_info: "你的伤害牌被无效，抵消，或伤害被免疫时，令其强制生效且目标本回合技能失效。",
+  shuoye_mb_armor: "泰坦战甲",
+  shuoye_mb_armor_info: "你受到牌的伤害时可弃置一张同名牌令其-1，受到非牌伤害时可令来源受到一点伤害。",
+  shuoye_mb_glove: "无限手套",
+  shuoye_mb_glove_info: description(ids[2]),
+  shuoye_mb_snap: "响指",
+  shuoye_mb_snap_info: snap,
+  shuoye_mb_revive: "时间·复生",
+  shuoye_mb_revive_info: "限定技，出牌阶段，你可令一名角色复活。",
+  shuoye_mb_return: "灵魂反噬",
+  shuoye_mb_return_info: "下次使用伤害牌时，目标改为自己。",
+  shuoye_mb_skip: "时间停滞",
+  shuoye_mb_skip_info: "跳过你的下个回合。",
+  shuoye_mb_control: "灵魂操控",
+  shuoye_mb_control_info: "此额外回合受操控，基本牌或普通锦囊牌可指定自己。"
+};
+export const dynamicTranslates = {};
+for (const [index, line] of titanLines.entries()) {
+  const suffix = index === 2 ? ":die" : "";
+  translates["#ext:朔夜/audio/" + line.file + suffix] = line.spoken || line.text;
+}
+export const cards = {};
+ids.forEach((id, i) => {
+  cards[id] = {
+    type: "equip",
+    subtype: "equip" + [1, 2, 5][i],
+    derivation: "shuoye_mieba",
+    fullskin: true,
+    image: "ext:朔夜/image/" + id + ".png",
+    skills: [id + "_skill"],
+    ai: {
+      basic: {
+        equipValue: [8, 8, 10][i]
+      }
+    },
+    ...(i ? {} : {
+      distance: {
+        attackFrom: -1
+      }
+    })
+  };
+  translates[id + "_skill"] = translates[id];
+  translates[id + "_skill_info"] = translates[id + "_info"];
+});
+playTitan.sound = stoneSound;
+function primeTitan(player) {
+  if (!game.players.includes(player)) return;
+  const play = lib.shuoyeMB?.play;
+  play?.prime?.();
+  play?.sound?.prime?.();
+}
+lib.shuoyeMB = {
+  play: playTitan,
+  ensureScheme,
+  bindRewrite,
+  scene: applyScene,
+  landStone,
+  beginSnap,
+  fadeTitanDead,
+  dialogue,
+  confirmDeath,
+  askAs,
+  returnSeat,
+  refresh() {
+    const info = description(ids[2]);
+    lib.translate.shuoye_mb_glove_use_info = lib.translate.shuoye_mb_glove_info = lib.translate.shuoye_mb_glove_skill_info = info;
+  }
+};
+game.videoContent.shuoyeMbVoice = replayDialogue;
+game.videoContent.shuoyeMbSnap = replaySnap;
+game.videoContent.shuoyeMbDust = fadeTitanDead;
+function fx(p, k, targets = [], n = 0, mask = 0, owned = (1 << count(p)) - 1, cue = 0) {
+  game.broadcastAll(function (p, k, ts, n, mask, owned, cue) {
+    try {
+      lib.shuoyeMB?.play(p, k, ts, n, mask, owned, !!lib.config.low_performance, .805, cue || null);
+    } catch (e) {
+      console.warn("朔夜·天力", e);
+    }
+  }, p, k, targets, n, mask, owned, cue);
+}
+// 主机只等抬手和飞行。命中与实际结算在同一轮事件内下发，不等客机回执或动画尾声。
+let nextCue = 0;
+async function impact(p, k, targets, mask, owned) {
+  const cue = ++nextCue;
+  fx(p, k, targets, 0, mask, owned, cue);
+  await new Promise(resolve => setTimeout(resolve, playTitan.flightMs));
+  game.broadcastAll(function (id) {
+    try {
+      lib.shuoyeMB?.landStone?.(id);
+    } catch (err) {
+      console.warn("朔夜·宝石命中", err);
+    }
+  }, cue);
+}
+// 只在发起结算的一端保留待命中的原生事件。伤害可能中途询问增减伤，
+// 移牌和弃牌也可能需要选牌，不能在玩家作出决定前就播完。
+const pendingHits = new WeakMap();
+function prepareHit(event, p, k, mask, targets) {
+  let hits = pendingHits.get(event);
+  if (!hits) pendingHits.set(event, hits = new Map());
+  const prior = hits.get(p);
+  hits.set(p, { k, mask: mask | (prior?.mask || 0), targets, owned: (1 << count(p)) - 1 });
+  return event;
+}
+function hitKey(event) {
+  if ((event.name === "equip" || event.name === "addJudge") && event.parent?.name === "moveCard") return event.parent;
+  return event;
+}
+const stoneImpact = {
+  charlotte: true,
+  silent: true,
+  forceDie: true,
+  lastDo: true,
+  priority: -1000,
+  trigger: { player: ["damageBegin4", "damageZero", "recoverBegin", "reviveBegin", "rewriteDiscardResult", "equipBefore", "addJudgeBefore"] },
+  filter(event) {
+    return pendingHits.has(hitKey(event));
+  },
+  async content(event, trigger) {
+    const key = hitKey(trigger);
+    const hits = pendingHits.get(key);
+    if (!hits) return;
+    pendingHits.delete(key);
+    const targets = key.name === "moveCard" ? key.result?.targets : [trigger.player];
+    await Promise.all(Array.from(hits, ([p, hit]) => impact(p, hit.k, hit.targets || targets, hit.mask, hit.owned)));
+  }
+};
+function salvage() {
+  return [...ui.cardPile.childNodes, ...ui.discardPile.childNodes].filter(c => ids.includes(c.name));
+}
+const glove = p => p.getEquip(bossIds[2]) || p.getEquip(ids[2]);
+const isBoss = p => !!p.getEquip(bossIds[2]);
+const gloveSkill = p => isBoss(p) ? "shuoye_mb_boss_glove_skill" : "shuoye_mb_glove_skill";
+const limit = (p, name) => (isBoss(p) ? "shuoye_mb_boss_" : "shuoye_mb_") + name;
+function useLimited(p, name) {
+  const id = limit(p, name);
+  p.awakenSkill(id);
+  trackStatus();
+  game.broadcast(function (owner, skill) {
+    if (!owner) return;
+    owner.awakenedSkills.add(skill);
+    owner.storage[skill] = true;
+  }, p, id);
+}
+const count = p => glove(p)?.storage?.mbStones || 0;
+// 「响指」是原稿列出的第七项，单独解锁，不影响付费上限和首领的三项加成。
+const snapReady = p => !!glove(p)?.storage?.mbSnapUnlocked;
+function syncStones(p, n) {
+  const card = glove(p);
+  if (!card) return;
+  game.broadcastAll(function (c, value) {
+    if (c) {
+      c.storage ??= {};
+      c.storage.mbStones = Math.min(6, value);
+      c.storage.mbSnapUnlocked = value >= 7;
+    }
+  }, card, n);
+  if (!_status.connectMode || game.online || !_status.postReconnect || !card.cardid) return;
+  trackStatus();
+  lib.shuoyeEquipSync?.track();
+  // reinit 先派发 postReconnect，后建立座位和实体牌，故在微任务中回填公开的宝石数。
+  const entry = _status.postReconnect.shuoyeMbStones ??= [function (rows) {
+    queueMicrotask(() => {
+      lib.shuoyeMB?.play?.prime?.();
+      // reinit 对实体装备也会调用 goto，留下 500ms 的 removing 状态。
+      // 只清理已回到对应装备栏的三件实体牌，不能触碰其他角色的虚拟装备材料。
+      for (const owner of Object.values(lib.playerOL || {})) {
+        const slot = owner.node?.equips;
+        if (!slot) continue;
+        for (const c of slot.children) {
+          if (!c.isViewAsCard && c.destiny === slot && /^shuoye_mb_(boss_)?(blade|armor|glove)$/.test(c.name)) c.fix();
+        }
+      }
+      for (const [id, num] of Object.entries(rows)) {
+        const c = lib.cardOL?.[id];
+        if (!c || !["shuoye_mb_glove", "shuoye_mb_boss_glove"].includes(c.name)) continue;
+        c.storage ??= {};
+        c.storage.mbStones = Math.min(6, num);
+        c.storage.mbSnapUnlocked = num >= 7;
+        const owner = Object.values(lib.playerOL || {}).find(p => p.node?.equips === c.parentNode);
+        if (owner && get.position(c) === "e") owner.markSkill(c.name + "_skill");
+      }
+    });
+  }, {}];
+  entry[1][card.cardid] = n;
+}
+const busy = new WeakSet();
+const spent = (p, k) => p.hasSkill("shuoye_mb_used_" + k);
+function mark(p, k, until = "phaseAfter") {
+  p.addTempSkill("shuoye_mb_used_" + k, {
+    global: until
+  });
+}
+const active = ["力量·造成伤害", "空间·交换座次或移动牌", "现实·重写区域牌", "时间·回复体力与跳过回合", "心灵·令其用牌", "灵魂·反噬", "时间·复活", "灵魂·操控额外回合", "响指"];
+const names = [...active, "力量·伤害+1", "力量·伤害-1", "力量·弃置目标的牌", "现实·修改来牌", "时间·调整牌数", "心灵·重选目标", "时间·救援濒死角色，双方跳过下个回合"];
+const levels = [1, 2, 3, 4, 5, 6, 4, 6, 6, 1, 1, 1, 3, 4, 5, 4];
+const skipGivenIn = new WeakMap();
+function skipNextTurn(t) {
+  if (!t?.isIn() || t.hasSkill("shuoye_mb_skip")) return;
+  skipGivenIn.set(t, _status.event.getParent("phase", true));
+  t.addSkill("shuoye_mb_skip");
+}
+function zoneCards(t) {
+  return t.getCards("hej", c => !bound(c, t));
+}
+// moveCard 会把筛选器传给选择方，所以此处不引用模块内的 bossIds。
+function movable(card) {
+  return !/^shuoye_mb_boss_(blade|armor|glove)$/.test(card.name);
+}
+function canPay(p) {
+  if (busy.has(p)) return false;
+  const card = glove(p);
+  if (!card?.storage?.mbStones || yangLimited(card.name) && spent(p, "yang")) return false;
+  return p.countCards("he", c => lib.filter.cardDiscardable(c, p, "shuoye_mb_glove_skill")) > 0;
+}
+// chooseToDiscard 的 bool 只表示按了确定。绯红之王等可以在 loseBefore
+// 减少或取消这次弃置，须按 lose 实际从手牌和装备区移出的牌结算。
+function paidCount(cost, selected) {
+  const discard = cost.name === "chooseToDiscard" ? cost.done : cost;
+  const paid = discard?.done?.cards2;
+  return selected?.some(c => paid?.includes(c)) ? new Set(paid).size : 0;
+}
+function available(p) {
+  if (!canPay(p)) return [];
+  return active.map((_, i) => i).filter(i => {
+    if (count(p) < levels[i] || spent(p, i)) return false;
+    switch (i) {
+      case 1:
+        return game.players.length > 1 || p.canMoveCard(null, false, movable);
+      case 2:
+        return game.hasPlayer(t => zoneCards(t).length);
+      case 3:
+        return game.hasPlayer(t => t.isDamaged());
+      case 6:
+        return game.dead.length && !p.awakenedSkills.includes(limit(p, "revive"));
+      case 7:
+        return game.hasPlayer(t => canControl(t, p));
+      case 8:
+        return snapReady(p) && p.isIn() && !p.awakenedSkills.includes(limit(p, "snap"));
+      default:
+        return true;
+    }
+  });
+}
+function mindTargets(e) {
+  if (isPaired(e.card)) return game.filterPlayer(t => destinations(e.card, e.player, t).length > 0);
+  // 【武圣归来】等可指定阵亡者的牌按原用牌者判断，包括双人模式的队友限制。
+  if (!get.info(e.card)?.deadTarget) return game.filterPlayer();
+  return game.filterPlayer2(t => lib.filter.targetEnabled(e.card, e.player, t));
+}
+function reaction(e, p, n) {
+  if (!canPay(p)) return [];
+  if (n === "loseBefore" && e.player === p && !p.countCards("he", c => !e.cards?.includes(c) && lib.filter.cardDiscardable(c, p, gloveSkill(p)))) return [];
+  const a = [];
+  if (n === "dying" && e.player?.isIn() && e.player.hp <= 0) a.push(15);
+  if (n === "damageBegin1" && e.num > 0) a.push(9);
+  if (n === "damageBegin4" && e.num > 0) a.push(10);
+  if (n === "useCardToPlayered" && e.targets?.length === 1 && e.target?.countDiscardableCards(p, "he")) a.push(11);
+  if (n === "useCardToTarget" && !spent(p, 12) && e.card) a.push(12);
+  const changing = n === "drawBegin" ? e.num > 0 : n === "gainBefore" ? e.getParent().name !== "draw" && e.cards?.length : n === "loseBefore" && e.type === "discard" && e.cards?.length && !e.getParent().mbCost && !e.getParent("chooseToDiscard", true)?.mbCost;
+  if (changing && !spent(p, 13) && !e.getParent("shuoye_mb_react", true) && !e.getParent("shuoye_mb_boss_react", true)) a.push(13);
+  if (n === "useCard" && e.card && get.type(e.card) !== "equip" && e.targets?.length && !spent(p, 14)) {
+    const pool = mindTargets(e);
+    if (pool.length && (e.targets.length > 1 || pool.some(t => !e.targets.includes(t)) ||
+        isPaired(e.card) && destinations(e.card, e.player, pool[0]).some(t => t !== e.addedTarget))) a.push(14);
+  }
+  return a.filter(i => levels[i] <= count(p));
+}
+async function targets(p, msg, list, min, max, effect, card) {
+  const upper = Math.min(list.length, max);
+  if (upper < min) return [];
+  const next = p.chooseTarget(msg, [min, upper], true, function (card, p, t) {
+    // 按 SP 迪亚波罗指定目标的做法，兼容选择器在子事件里重新检查目标。
+    const allowed = this?.mbList ?? _status.event?.mbList ?? _status.event?.getParent?.("chooseTarget", true, true)?.mbList;
+    return Array.isArray(allowed) && allowed.includes(t);
+  }).set("mbList", list).set("deadTarget", list.some(t => t.isDead())).set("mbHeal", effect === 3);
+  const result = await titanAI.advise(next, t => titanAI.target(p, effect, t, card), t => {
+    const e = _status.event;
+    if (e.mbHeal) return get.attitude(e.player, t) * (1 + 2 / Math.max(1, t.hp));
+    return -get.attitude(e.player, t);
+  }).forResult();
+  const picked = result?.targets;
+  if (!result?.bool || !Array.isArray(picked) || picked.length < min || picked.length > upper ||
+      new Set(picked).size !== picked.length || picked.some(t => !list.includes(t))) return [];
+  return picked;
+}
+async function chooseName(p, prompt, zone = false, actor = null, existing = null, cards = null) {
+  // 区域牌可改为任意牌名。结算中的牌保留原有主目标，不能套用无懈等专用响应流程。
+  const list = lib.inpile.filter(n => {
+    const info = lib.card[n];
+    if (!info || zone) return !!info;
+    if (info.notarget || !info.content) return false;
+    if (info.deadTarget || info.singleCard) {
+      const card = { name: n, isCard: true };
+      if (!actor || info.singleCard && !isPaired(card)) return false;
+      const pool = mindTargets({ card, player: actor });
+      return existing ? existing.length > 0 && existing.every(t => pool.includes(t)) : pool.length > 0;
+    }
+    return true;
+  });
+  if (!list.length) return;
+  const next = p.chooseButton([prompt, [list, "vcard"]], true);
+  let preferred;
+  const r = await titanAI.advise(next, b => {
+    preferred ??= titanAI.nameChoice(p, zone ? 2 : existing ? 12 : 4, list, actor, cards) || list[0];
+    return b.link[2] === preferred ? 10 : 0;
+  }).forResult();
+  const name = r.links?.[0]?.[2];
+  return list.includes(name) ? name : null;
+}
+async function assignDestinations(p, use, card, list) {
+  // 本体在 useCard 后会再按座次排序，先用相同顺序逐人配对。
+  if (list.length > 1 && !use.fixedSeat && !get.info(card, false).multitarget) list.sortBySeat(_status.currentPhase || use.player);
+  const points = [];
+  for (const first of list) {
+    const next = await chooseDestination(p, card, use.player, first);
+    if (!next) return false;
+    points.push(next);
+  }
+  use.target = list[0];
+  use.addedTarget = points[0];
+  use.addedTargets = points;
+  use._targets = list.flatMap((t, j) => [t, points[j]]);
+  return true;
+}
+// 优先使用江山如故的原生蓄谋。该武将包未加载的房间只按需补齐相同牌名的结算，
+// 不把它加入牌堆或现实宝石的改名列表。联机时各端调用本地函数。
+function ensureScheme() {
+  lib.translate.xumou_jsrg ??= "蓄谋";
+  lib.translate.xumou_jsrg_info ??= "判定阶段，你可使用此牌对应的实体牌，然后本阶段不能再以蓄谋使用同名牌。若不使用，将判定区内所有蓄谋牌置入弃牌堆。";
+  lib.card.xumou_jsrg ??= {
+    type: "special_delay", allowDuplicate: true, blankCard: true, fullimage: true, wuxieable: false,
+    async effect(event, trigger, player) {
+      const first = event.cards[0];
+      if (first) {
+        const card = get.autoViewAs(first);
+        card.storage.xumou_jsrg = true;
+        const result = await player.chooseUseTarget(card, event.cards, "蓄谋·是否使用" + get.translation(card) + "？", "若不使用，将判定区内所有蓄谋牌置入弃牌堆。").forResult();
+        if (result.bool) {
+          player.addTempSkill("xumou_jsrg_temp", "phaseChange");
+          player.markAuto("xumou_jsrg_temp", [first.name]);
+          return;
+        }
+      }
+      const rest = player.getCards("j", c => (c.viewAs || c.name) === "xumou_jsrg");
+      if (rest.length) await player.loseToDiscardpile(rest);
+    }
+  };
+  lib.skill.xumou_jsrg_temp ??= {
+    charlotte: true, onremove: true,
+    mod: {
+      cardEnabled(card, player) {
+        if (card.storage?.xumou_jsrg && player.getStorage("xumou_jsrg_temp").includes(get.name(card, false))) return false;
+      }
+    }
+  };
+}
+// 重连后本体按对象引用删除虚拟牌，改名前、改名后重连都需指回场上那张牌。
+function bindRewrite(p, v) {
+  if (!game.online || !v?.vcardID || !lib.vcardOL) return;
+  lib.vcardOL[v.vcardID] = v;
+  for (const c of v.cards || []) {
+    if (!c.isViewAsCard && c.parentNode === c.destiny &&
+        (c.destiny === p.node.equips || c.destiny === p.node.judges)) c.fix();
+  }
+}
+function prepareScheme(p, c, scheme) {
+  if (scheme) lib.shuoyeMB?.ensureScheme();
+  lib.shuoyeMB?.bindRewrite(p, c[c.cardSymbol]);
+}
+function trackRewrite(v) {
+  if (!v || !_status.connectMode || game.online || !_status.postReconnect) return;
+  v.storage.shuoyeMbRewrite = true;
+  const entry = _status.postReconnect.shuoyeMbRewrite ??= [function (scheme) {
+    if (scheme) lib.shuoyeMB?.ensureScheme();
+    // reinit 在 postReconnect 后才建立座位。
+    queueMicrotask(() => {
+      for (const p of Object.values(lib.playerOL || {})) {
+        for (const card of p.getVCards("ej")) {
+          if (card.storage?.shuoyeMbRewrite) lib.shuoyeMB?.bindRewrite(p, card);
+        }
+      }
+    });
+  }, false];
+  if (v.name === "xumou_jsrg") entry[1] = true;
+}
+function rewriteJudge(owner, card, name) {
+  const delay = ["delay", "special_delay"].includes(lib.card[name].type);
+  game.broadcastAll(prepareScheme, owner, card, !delay);
+  const index = owner.getCards("j").indexOf(card);
+  const old = card[card.cardSymbol];
+  const materials = card.isViewAsCard ? (old?.cards || card.cards || []).slice() : [card];
+  // 没有实体材料的虚拟判定牌用临时牌承载新牌名，洗牌时移除。
+  if (!materials.length) materials.push(game.createCard(name, card.suit, card.number));
+  if (old) owner.removeVirtualJudge(old);
+  // 只替换判定标记，保留实体编号、花色、点数。改名本身不触发失牌、获得牌或重新置入判定区的事件。
+  game.broadcastAll(function (c, material, n) {
+    c.fix();
+    c.remove();
+    material.fix();
+    const id = material.cardid;
+    if (material.name !== n) material.init([material.suit, material.number, n]);
+    if (id != null) material.cardid = id;
+    if (material.cardSymbol) {
+      delete material[material.cardSymbol];
+      delete material.cardSymbol;
+    }
+    delete material.destiny;
+    ui.special.appendChild(material);
+  }, card, materials[0], name);
+  const judge = get.autoViewAs({ name: delay ? name : "xumou_jsrg", isCard: true }, materials);
+  trackRewrite(judge);
+  owner.addVirtualJudge(judge, materials);
+  // addVirtualJudge 默认插到最前面，按改名前的顺序还原。
+  if (index > 0) game.broadcastAll(function (p, order) {
+    const list = p.getCards("j");
+    if (list.length > order) p.node.judges.insertBefore(list[0], list[order + 1] || null);
+    ui.updatej(p);
+  }, owner, index);
+}
+function renameCard(owner, card, name) {
+  const pos = get.position(card);
+  if (!["h", "e", "j"].includes(pos) || bound(card, owner) || card.name === name) return;
+  if (pos === "j" && (card.isViewAsCard || !["delay", "special_delay"].includes(lib.card[name].type))) {
+    return rewriteJudge(owner, card, name);
+  }
+  // 保留实体牌 id 和原来的装备栏，普通延时锦囊直接改成另一种延时锦囊。
+  game.broadcastAll(function (p, c, n, zone) {
+    if (!p || !c || !lib.card[n]) return;
+    const id = c.cardid,
+      v = c[c.cardSymbol];
+    const equip = zone === "e" && v;
+    if (zone !== "h") lib.shuoyeMB?.bindRewrite(p, v);
+    const slots = equip ? get.subtypes(v, false) : [];
+    if (equip) p.removeEquipTrigger(v, true);
+    c.init([c.suit, c.number, n]);
+    if (id) c.cardid = id;
+    if (v && zone !== "h") {
+      v.name = n;
+      delete v.nature;
+      if (equip) {
+        v.subtypes = slots;
+        delete v.skills;
+        p.addEquipTrigger(v);
+      }
+    }
+    if (c.viewAs) c.viewAs = n;
+    if (zone === "e" && c.node?.name2) c.node.name2.innerHTML = get.translation(c.suit) + get.strNumber(c.number) + " " + get.translation(n);
+    if (zone === "j") ui.updatej(p);
+  }, owner, card, name, pos);
+  if (pos !== "h") trackRewrite(card[card.cardSymbol]);
+}
+async function execute(p, i, e, mask) {
+  let pool = game.players.slice(),
+    ts = [],
+    t;
+  if (i === 2) pool = pool.filter(x => zoneCards(x).length);
+  if (i === 3) pool = pool.filter(x => x.isDamaged());
+  if (i === 7) pool = pool.filter(x => canControl(x, p));
+  if (i === 8) pool = pool.filter(x => x.isIn());
+  if (i === 1 && p.canMoveCard(null, false, movable) && (pool.length < 2 || (await titanAI.advise(
+    p.chooseControl("交换座次", "移动牌"), () => titanAI.spaceMove(p, movable)
+  ).forResult()).index === 1)) {
+    mark(p, i, "phaseUseAfter");
+    await prepareHit(p.moveCard(true, movable), p, 1, mask);
+    return;
+  }
+  if (i === 6) {
+    const dead = game.dead.slice();
+    if (!dead.length) return;
+    const next = p.chooseButton(["时间宝石·选择复活角色", [dead.map((d, j) => [j, get.translation(d) + "（" + get.cnNumber(j + 1) + "）"]), "textbutton"]], true);
+    const r = await titanAI.advise(next, b => titanAI.target(p, 6, dead[b.link])).forResult();
+    t = dead[r.links?.[0]];
+    if (!t?.isDead()) return;
+    useLimited(p, "revive");
+    await prepareHit(t.reviveEvent(1), p, 3, mask);
+    return;
+  }
+  if (i <= 8) {
+    const min = i === 1 ? 2 : 1;
+    const max = i === 8 ? Math.ceil(pool.length / 2) : min;
+    const prompt = i === 8 ? "响指：选择至多" + get.cnNumber(max) + "名角色死亡，然后失去体力上限一半的体力" : names[i];
+    ts = await targets(p, prompt, pool, min, max, i);
+    if (!ts.length) return;
+    t = ts[0];
+    if (i < 6) mark(p, i, "phaseUseAfter");
+    if (i === 7) mark(p, i, "roundStart");
+  } else {
+    t = i === 15 ? e.player : e.target || e.player;
+    ts = [t];
+    if (i === 14) mark(p, i, "roundStart");
+    else if (i === 12 || i === 13) mark(p, i);
+  }
+  switch (i) {
+    case 0:
+      await prepareHit(t.damage(1, p, "nocard"), p, 0, mask);
+      break;
+    case 1:
+      await impact(p, 1, ts, mask);
+      game.broadcastAll(function (a, b) {
+        game.swapSeat(a, b, false);
+      }, ts[0], ts[1]);
+      game.log(ts[0], "与", ts[1], "交换了座位");
+      break;
+    case 2:
+      {
+        let left = zoneCards(t);
+        while (left.length) {
+          const next = p.chooseButton(["现实·选择同改为一种牌名的牌（取消结束）", left], [1, left.length]);
+          const r = await titanAI.advise(next, b => titanAI.rewriteCard(p, t, b.link)).forResult();
+          if (!r.links?.length) break;
+          const judge = r.links.some(c => get.position(c) === "j");
+          const name = await chooseName(p, judge ? "现实·选择新牌名（判定区改成延时锦囊按新牌判定，其余视为【蓄谋】）" : "现实·选择新牌名", true, t, null, r.links);
+          if (!name) break;
+          const selected = left.filter(c => r.links.includes(c));
+          if (!selected.length) break;
+          await impact(p, 2, [t], mask);
+          for (const c of selected) renameCard(t, c, name);
+          left = left.filter(c => !selected.includes(c));
+        }
+        break;
+      }
+    case 3:
+    case 15:
+      if (!t?.isIn()) break;
+      skipNextTurn(p);
+      if (t !== p) skipNextTurn(t);
+      game.log(p === t ? [p] : [p, t], "将跳过各自的下个回合");
+      await prepareHit(t.recover(1, p), p, 3, mask);
+      break;
+    case 4:
+      {
+        const n = await chooseName(p, "心灵·选择要使用的牌", false, t);
+        if (n) {
+          const card = { name: n, isCard: true };
+          const pool = mindTargets({ card, player: t });
+          const [who] = await targets(p, "心灵·为" + get.translation(t) + "指定【" + get.translation(n) + "】的唯一目标", pool, 1, 1, 14, card);
+          if (!who || !t.isIn()) break;
+          const chosen = [who];
+          if (isPaired(card)) {
+            const next = await chooseDestination(p, card, t, who);
+            if (!next) break;
+            chosen.push(next);
+          }
+          await impact(p, 4, [t], mask);
+          await t.useCard({ card, cards: [], targets: chosen, addCount: false });
+        }
+        break;
+      }
+    case 5:
+      await impact(p, 5, [t], mask);
+      t.storage.shuoye_mb_return = p;
+      t.addSkill("shuoye_mb_return");
+      break;
+    case 7:
+      await impact(p, 5, [t], mask);
+      t.storage.shuoye_mb_pending = p;
+      t.addSkill("shuoye_mb_pending");
+      // waitNext 在当前事件返回后 shift 队首。不要 unshift 到正在执行的回合前面。
+      t.insertPhase("shuoye_mb_pending");
+      break;
+    case 8:
+      useLimited(p, "snap");
+      await announceSnap(p, ts);
+      for (const x of ts) {
+        // 只调用绝毁的强制阵亡流程，不额外制造伤害或濒死事件。
+        if (x.isIn()) await lib.shuoyeDihuang.forceDeath(x, p);
+        // 按最终状态收起遮罩，保留结算后重新指定阵亡角色的能力。
+        game.broadcastAll(function (target) {
+          lib.shuoyeMB?.fadeTitanDead?.(target);
+        }, x);
+        if (x.isDead()) game.addVideo("shuoyeMbDust", x);
+      }
+      // 等所有目标的绝毁死亡结算完成。发动者已经阵亡时不再对其扣血。
+      if (p.isIn()) await p.loseHp(Math.ceil(p.maxHp / 2)).set("shuoyeWjForce", isBoss(p));
+      break;
+    case 9:
+    case 10:
+      prepareHit(e, p, 0, mask);
+      e.num += i === 9 ? 1 : -1;
+      break;
+    case 11:
+      await prepareHit(p.discardPlayerCard(t, "he", true), p, 0, mask, [t]);
+      break;
+    case 12:
+      {
+        const use = e.getParent("useCard", true);
+        if (!use) break;
+        const n = await chooseName(p, "现实·修改来牌名称", false, use.player, use.targets);
+        if (!n || n === use.card.name) break;
+        const card = { name: n, isCard: true };
+        if (isPaired(card)) {
+          if (!await assignDestinations(p, use, card, use.targets)) break;
+        } else if (isPaired(use.card)) {
+          delete use.addedTargets;
+          delete use.addedTarget;
+          delete use._targets;
+          delete use.target;
+        }
+        await impact(p, 2, [t], mask);
+        use.card.name = n;
+        delete use.card.nature;
+        game.log("现实宝石将牌名改为", get.translation(n));
+        break;
+      }
+    case 13:
+      {
+        if (e.name === "draw") {
+          // 在抽取牌堆前改数量，避免减摸的牌悬空或重复计入 gainBefore。
+          const r = await p.chooseControl("+1", "-1").set("choice", get.attitude(p, t) > 0 ? 0 : 1).forResult();
+          await impact(p, 3, [t], mask);
+          e.num = Math.max(0, e.num + (r.index === 0 ? 1 : -1));
+          break;
+        }
+        const extra = e.name === "gain" ? ui.cardPile.firstChild : t.getCards("he", c => !e.cards.includes(c) && lib.filter.cardDiscardable(c, t, "shuoye_mb_react"))[0];
+        const add = extra && !e.cards.includes(extra) && (await titanAI.advise(
+          p.chooseControl("+1", "-1"), () => titanAI.timeSign(p, e)
+        ).forResult()).index === 0;
+        await impact(p, 3, [t], mask);
+        if (add) e.cards.push(extra);else {
+          const removed = e.cards.pop();
+          if (e.name === "gain" && removed?.original === "c" && !removed.parentNode) {
+            ui.cardPile.insertBefore(removed, ui.cardPile.firstChild);
+            game.updateRoundNumber();
+          }
+          if (!e.cards.length) e.cancel();
+        }
+        break;
+      }
+    case 14:
+      {
+        const pool = mindTargets(e);
+        if (!pool.length) break;
+        const list = await targets(p, "心灵·重新指定目标", pool, 1, pool.length, 14, e.card);
+        if (list.length) {
+          if (isPaired(e.card) && !await assignDestinations(p, e, e.card, list)) break;
+          await impact(p, 4, list, mask);
+          redirect(e, list);
+        }
+        break;
+      }
+  }
+}
+// 联机房间里的牌堆及可用效果以房主为准。随 chooseToUse 只送可选项编号。
+// 同一入口挂在天力和手套上，卸下手套后仍能用两张牌回收。被动效果不会进入此表。
+const activeId = "shuoye_mb_glove_use",
+  bossActiveId = "shuoye_mb_boss_glove_use";
+function menu(p) {
+  if (game.online && _status.event?.shuoyeMbMenu) return _status.event.shuoyeMbMenu;
+  const opts = available(p);
+  const recover = p.hasSkill("shuoye_mb_tianli") && salvage().length > 0;
+  return {
+    opts,
+    recover,
+    cap: Math.min(opts.length, count(p))
+  };
+}
+function priceRange(p) {
+  const {
+    cap,
+    recover
+  } = menu(p);
+  return [cap ? 1 : 2, Math.max(cap, recover ? 2 : 0)];
+}
+function botPlan(p) {
+  return titanAI.plan(p, menu, salvage, movable, canControl, yangLimited(glove(p)?.name));
+}
+function label(i) {
+  const [gem, action] = names[i].split("·");
+  const color = i === 8 ? snapColor : gemColors[levels[i] - 1];
+  return '<div class="popup text textbutton" style="padding:5px 9px;line-height:1.45"><span style="color:' + color + ';text-shadow:0 0 7px ' + color + '77">◆ ' + gem + (action ? "宝石" : "") + '</span>' + (action ? "　" + action : "") + '</div>';
+}
+async function recoverItem(p) {
+  const list = salvage();
+  if (!list.length) return;
+  const next = p.chooseButton(["天力·选择获得一件装备", list], true);
+  const r = await titanAI.advise(next, b => titanAI.recovery(p, b.link), b => get.value(b.link)).forResult();
+  const c = r.links?.[0];
+  if (!list.includes(c) || !salvage().includes(c)) return;
+  p.logSkill("shuoye_mb_tianli");
+  fx(p, 7, [], ids.indexOf(c.name) + 1, 0, (1 << (c.storage?.mbStones || 0)) - 1);
+  await p.gain(c, "gain2");
+  game.updateRoundNumber();
+}
+async function pickGems(p, opts, num, canRecover, paid, priorities) {
+  if (opts.length < num) return canRecover ? ["gear"] : [];
+  const buttons = opts.map(i => [String(i), label(i)]);
+  if (canRecover) buttons.push(["gear", "天力 · 回收一件装备（消耗两张）"]);
+  const prompt = "无限手套 · 已弃" + get.cnNumber(paid) + "张，请选择" + get.cnNumber(num) + "项宝石效果" + (canRecover ? "，或发动天力" : "");
+  const next = p.chooseButton([prompt, [buttons, "textbutton"]], true, canRecover ? [1, 2] : num);
+  // 这里只用事件字段和引擎全局量，避免把模块闭包下发给客机。
+  if (canRecover) next.set("complexSelect", true).set("filterButton", function (b) {
+    const selected = ui.selected.buttons;
+    return !selected.length || selected.includes(b) || b.link !== "gear" && selected[0].link !== "gear";
+  }).set("filterOk", function () {
+    const arr = ui.selected.buttons;
+    return arr.length === 1 && arr[0].link === "gear" || arr.length === 2 && arr.every(b => b.link !== "gear");
+  });
+  const score = {
+    0: 8,
+    1: 1,
+    2: 2,
+    3: game.hasPlayer(t => t.hp < 2 && t.isDamaged() && get.attitude(p, t) > 0) ? 9 : 0.1,
+    4: 6,
+    5: 5,
+    6: 3,
+    7: 2,
+    8: p.hp > Math.ceil(p.maxHp / 2) ? 10 : 0.1,
+    gear: 7
+  };
+  next.set("mbPriority", score);
+  // 弃置可能被其他技能改动。到选宝石时再按实际剩下的牌评估现实宝石。
+  let reality;
+  const r = await titanAI.advise(next, b => {
+    if (priorities && b.link === "2") return reality ??= titanAI.realityAfter(p);
+    return (priorities || score)[b.link] || 0;
+  }, b => _status.event.mbPriority[b.link] || 0).forResult();
+  if (canRecover && r.links?.length === 1 && r.links[0] === "gear") return ["gear"];
+  const ids = Array.from(new Set((r.links || []).map(Number))).filter(i => opts.includes(i));
+  // 托管或断线时已付费，按可用项补齐。客户端无权增加次数或选未解锁的宝石。
+  for (const i of opts) if (ids.length < num && !ids.includes(i)) ids.push(i);
+  return ids.slice(0, num);
+}
+const menuSkill = {
+  enable: "phaseUse",
+  position: "he",
+  discard: false,
+  lose: false,
+  delay: false,
+  manualConfirm: true,
+  onChooseToUse(e) {
+    if (_status.connectMode && !game.online && e.type === "phase") e.set("shuoyeMbMenu", menu(e.player));
+  },
+  prompt(e, p) {
+    const {
+      cap,
+      recover
+    } = menu(p);
+    if (!cap) return "天力 · 弃置两张牌，选择获得牌堆或弃牌堆中的一件专属装备。";
+    return "先弃置" + (cap === 1 ? "一" : "至多" + get.cnNumber(cap)) + "张牌，再选择等量宝石效果。" + (recover ? "<br>也可弃置两张牌，发动天力回收一件装备。" : "");
+  },
+  filter(e, p) {
+    const [min, max] = priceRange(p);
+    return max >= min && p.countCards("he", c => lib.filter.cardDiscardable(c, p, activeId)) >= min;
+  },
+  filterCard(c, p) {
+    return lib.filter.cardDiscardable(c, p, activeId);
+  },
+  selectCard() {
+    return priceRange(_status.event.player);
+  },
+  check(c) {
+    const p = _status.event.player;
+    if (titanAI.automated(p)) return titanAI.payment(botPlan(p), c);
+    if (ui.selected.cards.length >= priceRange(p)[0]) return 0;
+    return 7 - get.value(c, p);
+  },
+  async content(event, trigger, player) {
+    const p = player,
+      cs = Array.from(new Set(event.cards || [])),
+      num = cs.length;
+    const {
+      opts,
+      recover,
+      cap
+    } = menu(p);
+    const canRecover = recover && num === 2;
+    if (!num || !canRecover && num > cap || cs.some(c => !p.getCards("he").includes(c) || !lib.filter.cardDiscardable(c, p, activeId))) return;
+    // 手套本身也可能被弃作费用，支付前记录版本，确认发动后才占用本轮次数。
+    const limited = yangLimited(glove(p)?.name);
+    const priorities = titanAI.automated(p) ? botPlan(p).scores : null;
+    busy.add(p);
+    let chosen;
+    try {
+      const cost = p.discard(cs).set("mbCost", true);
+      await cost;
+      const paid = paidCount(cost, cs);
+      if (!p.isIn() || !paid) return;
+      const gear = recover && paid === 2 && salvage().length > 0;
+      const effects = gear ? 2 : Math.min(paid, cap);
+      if (!effects) return;
+      chosen = await pickGems(p, opts, effects, gear, paid, priorities);
+    } finally {
+      busy.delete(p);
+    }
+    if (chosen[0] === "gear") return recoverItem(p);
+    if (!chosen.length) return;
+    if (limited) mark(p, "yang", "roundStart");
+    const mask = chosen.reduce((m, i) => i === 8 ? 63 : m | 1 << levels[i] - 1, 0);
+    for (const i of chosen) if (p.isIn()) await execute(p, i, null, mask);
+  },
+  ai: {
+    order(item, p) {
+      return titanAI.automated(p) ? botPlan(p).order : 6;
+    },
+    result: {
+      player(p) {
+        if (titanAI.automated(p)) return botPlan(p).count > 0 ? 1 : 0;
+        const {
+          opts,
+          recover
+        } = menu(p);
+        if (recover && !glove(p)) return 2;
+        if (opts.includes(8) && p.hp > Math.ceil(p.maxHp / 2)) return 3;
+        const saving = opts.includes(3) && game.hasPlayer(t => t.hp < 2 && t.isDamaged() && get.attitude(p, t) > 0);
+        return saving || opts.some(i => [0, 4, 5].includes(i)) || recover ? 1 : 0;
+      }
+    }
+  }
+};
+async function react(p, e, n) {
+  const [i] = reaction(e, p, n);
+  if (i === undefined) return;
+  const reserved = e.name === "lose" ? e.cards : [];
+  const id = gloveSkill(p);
+  const limited = yangLimited(glove(p)?.name);
+  busy.add(p);
+  try {
+    const other = i === 15 ? e.player : e.target || e.player;
+    const friendly = get.attitude(p, other) > 0;
+    const priority = i === 15 && (p === other || friendly) ? 12 : i === 9 && !friendly || i === 10 || i === 11 && !friendly ? 7 : 0;
+    const cost = p.chooseToDiscard("he", 1, function (c) {
+      return !_status.event.mbReserved.includes(c);
+    }, "无限手套 · " + names[i] + "，是否弃置一张牌发动？").set("mbCost", true).set("mbReserved", reserved).set("mbPriority", priority);
+    const pay = await titanAI.advise(cost, titanAI.react(p, i, e, limited), c => _status.event.mbPriority - get.value(c)).forResult();
+    if (!pay.bool || !paidCount(cost, pay.cards) || !p.isIn()) return;
+    if (limited) mark(p, "yang", "roundStart");
+    p.logSkill(id);
+  } finally {
+    busy.delete(p);
+  }
+  await execute(p, i, e, 1 << levels[i] - 1);
+}
+// 有些无效技能会把 targets 清空。只在主机保存原目标，不向牌和客机挂事件对象。
+const bladeTargets = new WeakMap(),
+  pierced = new WeakSet();
+function redirect(use, list) {
+  use.targets.splice(0, use.targets.length, ...list);
+  // 改选之后若又被整张无效，双刃刀应对最后指定的目标结算。
+  if (bladeTargets.has(use)) bladeTargets.set(use, list.slice());
+}
+function voidTargets(use) {
+  if (use.all_excluded || use._cancelled) return use.targets?.length ? use.targets : bladeTargets.get(use) || [];
+  // cancel() 可能直接跳过 useCardToEnd/Omitted，仅留下具体牌事件的 _cancelled。
+  return (use.childEvents || []).filter(e => e.type === "card" && e._cancelled && !pierced.has(e)).map(e => e.target);
+}
+async function forceDamage(p, t, e) {
+  const num = Math.max(1, e.num || e.original_num || 1);
+  const damage = t.damage({
+    source: p,
+    num,
+    card: e.card,
+    cards: e.cards || [],
+    nature: e.nature,
+    mbPierced: true
+  });
+  // 保留真实伤害、护甲、伤害历史与濒死结算，只略过已经执行过的免伤窗口。
+  const trigger = damage.trigger;
+  Object.defineProperty(damage, "trigger", {
+    configurable: true,
+    value: function (name) {
+      if (name === "damageBefore" || name.startsWith("damageBegin")) return;
+      return trigger.call(this, name);
+    }
+  });
+  await damage;
+}
+async function forceCard(p, t, e) {
+  const use = e.name === "useCard" ? e : e.getParent("useCard");
+  const info = get.info(e.card, false);
+  if (!info?.content) return;
+  const next = game.createEvent(e.card.name, false);
+  Object.assign(next, use.customArgs?.default, use.customArgs?.[t.playerid], {
+    player: p,
+    target: t,
+    targets: [t],
+    type: "card",
+    card: e.card,
+    cards: e.cards || [],
+    num: 0,
+    directHit: true,
+    baseDamage: use.baseDamage || 1,
+    mbPierced: true
+  });
+  next.setContent(info.content);
+  await next;
+}
+export const skills = {
+  _shuoye_mb_farewell: farewell,
+  _shuoye_mb_impact: stoneImpact,
+  shuoye_mb_scene: sceneSkill,
+  shuoye_mb_tianli: {
+    init: primeTitan,
+    group: [activeId, "shuoye_mb_scene"],
+    derivation: ids,
+    // 单机手气卡在 gameDraw 内结算，联机换牌在其后。首次 phaseBefore 早于首轮 roundStart。
+    trigger: {
+      global: "phaseBefore"
+    },
+    forced: true,
+    filter(event, player) {
+      return game.phaseNumber === 0 && !player.storage.shuoye_mb_tianli_given;
+    },
+    async content(event, trigger, player) {
+      // 首个回合若在计数前被取消，下一次 phaseBefore 不能再发一套。
+      player.storage.shuoye_mb_tianli_given = true;
+      fx(player, 7);
+      const cards = ids.map((id, i) => game.createCard2(id, suits[i], 5));
+      await player.gain(cards.slice(), "gain2");
+      // 等实际装备结算完再进入 roundStart。被转移的牌不追回，槽位被废时留在手里。
+      for (const card of cards) {
+        if (!player.isIn() || player.isMin()) break;
+        if (player.getCards("h").includes(card) && player.canEquip(card, true)) await player.equip(card);
+      }
+    }
+  },
+  [activeId]: menuSkill,
+  shuoye_mb_blade_watch: {
+    equipSkill: true,
+    silent: true,
+    firstDo: true,
+    trigger: {
+      player: "useCard0"
+    },
+    filter: e => e.targets?.length && get.tag(e.card, "damage"),
+    async content(event, trigger) {
+      bladeTargets.set(trigger, trigger.targets.slice());
+    }
+  },
+  shuoye_mb_blade_skill: {
+    equipSkill: true,
+    forced: true,
+    group: "shuoye_mb_blade_watch",
+    trigger: {
+      player: ["shaMiss", "eventNeutralized", "useCardToExcluded", "useCardToIgnored", "useCardToOmitted", "useCardToCancelled", "useCardCancelled", "useCardAfter", "useCardToEnd"],
+      source: ["damageCancelled", "damageZero"]
+    },
+    filter(e, p, n) {
+      if (!e.card || !get.tag(e.card, "damage") || e.mbPierced || pierced.has(e)) return false;
+      if (n === "useCardAfter" || n === "useCardCancelled") return voidTargets(e).some(t => t?.isIn());
+      if (n === "useCardToEnd" && !e._cancelled) return false;
+      return (n.startsWith("damage") ? e.player : e.target)?.isIn();
+    },
+    async content(event, trigger, player) {
+      const n = event.triggername;
+      const targets = n === "useCardAfter" || n === "useCardCancelled" ? voidTargets(trigger) : [n.startsWith("damage") ? trigger.player : trigger.target];
+      pierced.add(trigger);
+      const live = Array.from(new Set(targets)).filter(t => t?.isIn());
+      if (!live.length) return;
+      fx(player, 8, live);
+      for (const t of live) {
+        t.addTempSkill("baiban", {
+          global: "phaseAfter"
+        });
+        if (n === "shaMiss") {
+          trigger.untrigger();
+          trigger.trigger("shaHit");
+          trigger._result.bool = false;
+          trigger._result.result = null;
+        } else if (n === "eventNeutralized") trigger.unneutralize();else if (n.startsWith("damage")) await forceDamage(player, t, trigger);else await forceCard(player, t, trigger);
+      }
+    }
+  },
+  shuoye_mb_armor_skill: {
+    equipSkill: true,
+    direct: true,
+    trigger: {
+      player: "damageBegin4"
+    },
+    filter(e, p) {
+      return e.num > 0 && !e.mbReflected && (e.card ? p.countCards("he", c => get.name(c, p) === e.card.name && lib.filter.cardDiscardable(c, p, "shuoye_mb_armor_skill")) : e.source?.isIn());
+    },
+    async content(event, trigger, player) {
+      if (trigger.card) {
+        // 联机把 {name: "sha"} 识别成虚拟牌并补上 storage、cards，导致按对象筛牌时一张也选不了。
+        const cost = player.chooseToDiscard("he", 1, function (c, owner) {
+          return get.name(c, owner) === _status.event.mbIncomingName;
+        }, "泰坦战甲·弃置一张同名牌令伤害-1").set("mbIncomingName", trigger.card.name).set("mbCost", true);
+        const r = await titanAI.advise(cost, c => titanAI.armor(player, trigger, c), c => 9 - get.value(c)).forResult();
+        if (!r.bool || !paidCount(cost, r.cards)) return;
+        trigger.num--;
+        fx(player, 9, [player]);
+      } else {
+        if (!(await player.chooseBool("泰坦战甲·令来源受到一点伤害").set("choice", get.attitude(player, trigger.source) < 0).forResult()).bool) return;
+        fx(player, 9, [trigger.source]);
+        await trigger.source.damage(1, player, "nocard").set("mbReflected", true);
+      }
+    }
+  },
+  shuoye_mb_glove_skill: {
+    equipSkill: true,
+    group: ["shuoye_mb_round", "shuoye_mb_react", activeId],
+    mark: true,
+    marktext: "∞",
+    intro: {
+      markcount(s, p) {
+        return count(p);
+      },
+      content(s, p) {
+        const card = glove(p);
+        const progress = card?.storage || {};
+        const n = progress.mbStones || 0;
+        const status = !progress.mbSnapUnlocked ? "未解锁" : p.awakenedSkills.includes(limit(p, "snap")) ? "已发动" : "已解锁";
+        const owned = gems.slice(0, n).map(colored).join(" · ");
+        return "已收集 " + n + "/6　响指" + status + (owned ? "<br>" + owned : "") + "<br>" + description(card?.name, progress);
+      }
+    },
+    init(player) {
+      primeTitan(player);
+      trackStatus();
+      lib.shuoyeEquipSync?.track();
+    }
+  },
+  shuoye_mb_round: {
+    equipSkill: true,
+    trigger: {
+      global: "roundStart"
+    },
+    forced: true,
+    filter(e, p) {
+      return glove(p) && !snapReady(p);
+    },
+    async content(event, trigger, player) {
+      const n = count(player) + 1;
+      syncStones(player, n);
+      player.markSkill(gloveSkill(player));
+      if (n === 7) {
+        game.log(player, "解锁了", "【响指】");
+        fx(player, 4, [], 7, 63);
+        return;
+      }
+      game.log(player, "收集了", gems[n - 1] + "宝石");
+      fx(player, n - 1, [], n);
+    }
+  },
+  shuoye_mb_react: {
+    equipSkill: true,
+    direct: true,
+    trigger: {
+      source: "damageBegin1",
+      player: ["damageBegin4", "useCardToPlayered"],
+      target: "useCardToTarget",
+      global: ["drawBegin", "gainBefore", "loseBefore", "useCard", "dying"]
+    },
+    filter(e, p, n) {
+      return reaction(e, p, n).length > 0;
+    },
+    async content(event, trigger, player) {
+      const restore = keepAnimationsLocal(trigger);
+      try {
+        await react(player, trigger, event.triggername);
+      } finally {
+        restore?.();
+      }
+    }
+  },
+  shuoye_mb_skip: {
+    charlotte: true,
+    forced: true,
+    mark: true,
+    marktext: "停",
+    intro: { content: "跳过下个回合" },
+    firstDo: true,
+    trigger: { player: "phaseBeforeEnd" },
+    filter(e, p) {
+      return skipGivenIn.get(p) !== e;
+    },
+    async content(event, trigger, player) {
+      player.removeSkill("shuoye_mb_skip");
+      player.phaseSkipped = true;
+      // 轮次与本回合历史已由本体建立，保持翻面跳过回合相同的历史标记。
+      for (const seat of game.players.concat(game.dead)) {
+        seat.getHistory().isSkipped = true;
+        seat.getStat().isSkipped = true;
+      }
+      game.log(player, "跳过了本回合");
+      trigger.cancel();
+    },
+    onremove(p) {
+      skipGivenIn.delete(p);
+    }
+  },
+  shuoye_mb_return: {
+    charlotte: true,
+    mark: true,
+    marktext: "噬",
+    intro: {
+      content: "下次伤害牌目标改为自己"
+    },
+    forced: true,
+    lastDo: true,
+    trigger: {
+      player: "useCard"
+    },
+    filter: e => e.card && get.tag(e.card, "damage") && e.targets,
+    onremove: true,
+    async content(event, trigger, player) {
+      const source = player.storage.shuoye_mb_return || player;
+      player.removeSkill("shuoye_mb_return");
+      await impact(source, 5, [player], 1 << 5);
+      redirect(trigger, [player]);
+    }
+  },
+  shuoye_mb_pending: {
+    charlotte: true,
+    silent: true,
+    firstDo: true,
+    trigger: {
+      player: ["phaseBefore", "phaseCancelled"]
+    },
+    onremove: true,
+    filter: e => e.skill === "shuoye_mb_pending",
+    async content(event, trigger, player) {
+      const owner = player.storage.shuoye_mb_pending;
+      player.removeSkill("shuoye_mb_pending");
+      if (event.triggername === "phaseBefore") beginControl(player, owner);
+    }
+  },
+  shuoye_mb_route: routeSkill,
+  shuoye_mb_control: {
+    charlotte: true,
+    group: "shuoye_mb_route",
+    mark: true,
+    marktext: "控",
+    intro: {
+      content: "额外回合由灵魂宝石操控"
+    },
+    forceDie: true,
+    silent: true,
+    lastDo: true,
+    trigger: {
+      player: ["phaseAfter", "phaseCancelled", "dieAfter"],
+      global: "dieBegin"
+    },
+    filter(e, p, n) {
+      return n !== "dieBegin" || e.player === p._trueMe;
+    },
+    mod: {
+      playerEnabled(c, p, t) {
+        if (p === t && ["basic", "trick"].includes(get.type(c))) return true;
+      },
+      targetInRange(c, p, t) {
+        if (p === t && ["basic", "trick"].includes(get.type(c))) return true;
+      }
+    },
+    async content(event, trigger, player) {
+      player.removeSkill("shuoye_mb_control");
+    },
+    onremove: endControl
+  },
+  shuoye_mb_snap: {
+    audio: titanAudio(0),
+    limited: true,
+    unique: true,
+    charlotte: true
+  },
+  shuoye_mb_revive: {
+    limited: true,
+    unique: true,
+    charlotte: true
+  }
+};
+for (const k of [...names.keys(), "yang"]) skills["shuoye_mb_used_" + k] = {
+  charlotte: true
+};
+for (const [k, v] of Object.entries({
+  start: "天力",
+  round: "无限手套",
+  react: "无限手套",
+  pending: "灵魂宝石"
+})) translates["shuoye_mb_" + k] = v;
+
+// 挑战模式用独立的牌名和技能名。不要修改通用装备的 shuoyeXujie，
+// 否则挑战方的普通灭霸、从其手中拿到装备的角色也会获得虚界效果。
+const xujie = {
+  shuoyeXujie: true,
+  persevereSkill: true
+};
+const bossGlove = "shuoye_mb_boss_glove_skill";
+const bossStones = player => player.getEquip(bossIds[2])?.storage?.mbStones || 0;
+function bound(card, owner) {
+  if (!card || !owner || !bossIds.includes(card.name)) return false;
+  // 替换装备判定传 VCard，弃牌、失去、获得判定传实体牌。
+  const equip = owner.getEquip(card.name);
+  return !!equip && (equip === card || equip[equip.cardSymbol] === card || card.cards?.includes(equip));
+}
+skills.shuoye_mb_boss_scene = { ...sceneSkill, ...xujie };
+skills.shuoye_mb_boss_tianli = {
+  ...xujie,
+  init: primeTitan,
+  fixed: true,
+  locked: true,
+  forced: true,
+  firstDo: true,
+  trigger: {
+    global: "gameStart"
+  },
+  derivation: bossIds,
+  group: ["shuoye_mb_boss_guard", "shuoye_mb_boss_draw", "shuoye_mb_boss_scene"],
+  async content(event, trigger, player) {
+    fx(player, 7);
+    for (const [i, name] of bossIds.entries()) {
+      if (!player.getEquip(name)) await player.equip(game.createCard2(name, suits[i], 5));
+    }
+  },
+  mod: {
+    maxHandcard(player, num) {
+      return num + bossStones(player);
+    },
+    cardUsable(card, player, num) {
+      if (card.name === "sha") return num + bossStones(player);
+    },
+    canBeGained(card, source, owner) {
+      if (bound(card, owner)) return false;
+    },
+    canBeDiscarded(card, source, owner) {
+      if (bound(card, owner)) return false;
+    },
+    canBeReplaced(card, player) {
+      if (bound(card, player)) return false;
+    },
+    cardDiscardable(card, player) {
+      if (bound(card, player)) return false;
+    },
+    cardEnabled2(card, player) {
+      if (bound(card, player)) return false;
+    }
+  }
+};
+skills.shuoye_mb_boss_guard = {
+  ...xujie,
+  silent: true,
+  forced: true,
+  firstDo: true,
+  priority: 100,
+  trigger: {
+    player: "loseBefore"
+  },
+  filter(e, p) {
+    return !_status.over && !p.isDead() && e.cards?.some(c => bound(c, p));
+  },
+  async content(event, trigger, player) {
+    // 移除受保护部分，保留同批正常牌的结算。
+    trigger.cards = trigger.cards.filter(c => !bound(c, player));
+    if (!trigger.cards.length) trigger.cancel();
+  }
+};
+skills.shuoye_mb_boss_draw = {
+  ...xujie,
+  forced: true,
+  trigger: {
+    player: "phaseDrawBegin2"
+  },
+  filter(e, p) {
+    return !e.numFixed && bossStones(p) > 0;
+  },
+  async content(event, trigger, player) {
+    trigger.num += bossStones(player);
+  }
+};
+translates.shuoye_mb_boss_guard = translates.shuoye_mb_boss_draw = "天力";
+for (const [i, id] of ids.entries()) {
+  const key = bossIds[i];
+  cards[key] = {
+    ...cards[id],
+    derivation: "shuoye_mieba_boss",
+    skills: [key + "_skill"]
+  };
+  translates[key] = translates[key + "_skill"] = translates[id];
+  translates[key + "_info"] = translates[key + "_skill_info"] = tag + (key === bossIds[2] ? description(key) : translates[id + "_info"]);
+  skills[key + "_skill"] = {
+    ...skills[id + "_skill"],
+    ...xujie
+  };
+}
+for (const name of ["round", "react", "snap", "revive", "blade_watch"]) {
+  const base = "shuoye_mb_" + name,
+    key = "shuoye_mb_boss_" + name;
+  skills[key] = {
+    ...skills[base],
+    ...xujie
+  };
+  translates[key] = translates[base];
+  if (translates[base + "_info"]) translates[key + "_info"] = tag + translates[base + "_info"];
+}
+skills.shuoye_mb_boss_blade_skill.group = "shuoye_mb_boss_blade_watch";
+skills[bossGlove].group = ["shuoye_mb_boss_round", "shuoye_mb_boss_react", bossActiveId];
+skills[bossActiveId] = {
+  ...menuSkill,
+  ...xujie
+};
+translates[activeId] = translates[bossActiveId] = "无限手套";
+for (const [id, use, prefix] of [[ids[2], activeId, ""], [bossIds[2], bossActiveId, tag]]) {
+  translates[use + "_info"] = translates[id + "_info"];
+  const describe = p => prefix + description(id, p?.getEquip ? p.getEquip(id)?.storage || {} : undefined);
+  dynamicTranslates[id] = dynamicTranslates[id + "_skill"] = dynamicTranslates[use] = describe;
+  // 本体的角色浮窗和装备区走 cardPrompt，牌包预览用的则是另一张同名牌。
+  cards[id].cardPrompt = (card, p) => {
+    const equip = p?.getEquip?.(id);
+    if (equip && card && (equip === card || equip[equip.cardSymbol] === card || card.cards?.includes(equip))) {
+      return prefix + description(id, equip.storage || {});
+    }
+    return lib.translate[id + "_info"];
+  };
+}

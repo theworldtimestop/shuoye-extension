@@ -3485,6 +3485,7 @@ if (!lib.shuoyeIf) {
             if (game.online) return;
             const applyMode = function (v) {
                 _status.shuoyeQumoshi = !!v;
+                lib.shuoyeMB?.refresh?.();
                 lib.shuoyeIf?.refreshYangHeroes?.();
                 try {
                     if (lib.shuoyeIf && typeof lib.shuoyeIf.refreshWuliangInfo === "function") {

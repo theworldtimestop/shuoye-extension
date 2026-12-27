@@ -3,6 +3,7 @@ import characters from './character.js'
 import { characters as epicCharacters } from './epicThree.js'
 
 const banCharacters = [
+	"shuoye_altair",
 	"shuoye_sp_diyabolo",
 	"shuoye_u_aoerjiamali",
 	"shuoye_tianqixinghun",
@@ -101,12 +102,13 @@ const quModeAllow = [
 	// 【混元天尊】赛尔号（阳间模式白名单；本角色在阳间模式下技能效果与描述都不改）
 	"shuoye_hunyuantianzun",
 	"shuoye_puni",
+	"shuoye_mieba",
 	// 【春野樱】忍界大战（阳间模式白名单；本角色在阳间模式下技能效果与描述都不改）
 	"shuoye_chunyeying",
 ];
 
 const characterFilters = {};
-for (const name of [...Object.keys(characters), ...Object.keys(epicCharacters), "shuoye_v"]) {
+for (const name of [...Object.keys(characters), ...Object.keys(epicCharacters), "shuoye_altair", "shuoye_v", "shuoye_mieba"]) {
 	characterFilters[name] = () => {
 		if (lib.config.extension_朔夜_qumoshi) {
 			return quModeAllow.includes(name);

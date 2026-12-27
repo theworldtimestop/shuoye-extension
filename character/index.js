@@ -1,3 +1,6 @@
+import { installDecisionAI } from "./decisionAI.js";
+import * as mb from "./mieba.js";
+import * as altair from "./altair.js";
 import { lib, game, ui, get, ai, _status } from "noname";
 import * as puni from "./puni.js";
 import * as syd from "./syd.js";
@@ -27,12 +30,12 @@ game.import("character", function () {
 	const shuoye = {
 		name: "shuoye",
 		connect: true,
-		character: { ...characters, ...epicCharacters, ...wjCharacters, ...izCharacters, ...hyCharacters },
+		character: { ...mb.characters, ...altair.characters, ...characters, ...epicCharacters, ...wjCharacters, ...izCharacters, ...hyCharacters },
 		characterSort: {
 			shuoye: characterSort,
 		},
 		characterFilter: { ...characterFilters },
-		characterTitle: {...characterTitles, ...epicTitles, ...wjTitles, ...izTitles, ...hyTitles, ...syd.titles, ...lsj.titles, ...puni.titles},
+		characterTitle: {...characterTitles, ...epicTitles, ...wjTitles, ...izTitles, ...hyTitles, ...syd.titles, ...lsj.titles, ...mb.titles, ...puni.titles},
 		characterSubstitute: {
 			shuoye_sp_diyabolo: [["shuoye_sp_diyabolo_boss", ["ext:朔夜/image/shuoye_sp_diyabolo_boss.webp", "die:ext:朔夜/audio/die/shuoye_sp_diyabolo1.mp3"]]],
 			// 【十六夜咲夜】时停立绘（只在【时间操控】发动期间由 izayoi.js 切换）
@@ -78,14 +81,59 @@ game.import("character", function () {
 				["shuoye_chanliuzi_skin_kuangbao", ["ext:朔夜/image/shuoye_chanliuzi_skin_kuangbao.jpg"]],
 			],
 		},
-		dynamicTranslate: { ...dynamicTranslates, ...puni.dynamicTranslates },
-		characterIntro: { ...characterIntros, ...wjIntros, ...izIntros, ...hyIntros, ...syd.intros, ...lsj.intros, ...puni.intros },
+		dynamicTranslate: { ...dynamicTranslates, ...mb.dynamicTranslates, ...puni.dynamicTranslates },
+		characterIntro: { ...altair.intros, ...characterIntros, ...wjIntros, ...izIntros, ...hyIntros, ...syd.intros, ...lsj.intros, ...mb.intros, ...puni.intros },
 		characterReplace: { ...characterReplaces },
-		card: { ...cards, ...wjCards, ...izCards },
-		skill: { ...skills, ...epicSkills, ...wjSkills, ...izSkills, ...hySkills, ...syd.skills, ...lsj.skills, ...puni.skills },
-		translate: { ...translates, ...epicTranslates, ...wjTranslates, ...voices, ...characterSortTranslate, ...izTranslates, ...hyTranslates, ...syd.translates, ...lsj.translates, ...puni.translates },
+		card: { ...mb.cards, ...altair.cards, ...cards, ...wjCards, ...izCards },
+		skill: { ...altair.skills, ...skills, ...epicSkills, ...wjSkills, ...izSkills, ...hySkills, ...syd.skills, ...lsj.skills, ...mb.skills, ...puni.skills },
+		translate: { ...altair.translates, ...translates, ...epicTranslates, ...wjTranslates, ...voices, ...characterSortTranslate, ...izTranslates, ...hyTranslates, ...syd.translates, ...lsj.translates, ...mb.translates, ...puni.translates },
 		pinyins: { ...pinyins },
 	};
+    // 卡牌页的只读分类。只提供已有牌名，不注册牌堆清单，原有技能仍自行生成或洗入实体牌。
+    const catalog = Object.keys(shuoye.card);
+    shuoye.cardPack = { mode_shuoye: catalog };
+    shuoye.translate.mode_shuoye_card_config = "朔夜";
+    shuoye.translate.mode_shuoye_cardsInfo = `<shuoye-card-guide>共 ${catalog.length} 张 · 点击查看详情</shuoye-card-guide>`;
+    // 本体的 mode_ 分类没有禁牌菜单。只在本页挂载时启用点按查看，保留右键与长按。
+    if (window.customElements && !customElements.get("shuoye-card-guide")) {
+        customElements.define("shuoye-card-guide", class extends HTMLElement {
+            connectedCallback() {
+                const page = this.closest(".menu-buttons");
+                if (!page || this.ready) return;
+                this.ready = true;
+                for (const button of page.querySelectorAll(".button.card")) {
+                    const name = button.link?.[2];
+                    if (!name) continue;
+                    const boss = lib.card[name]?.derivation === "shuoye_mieba_boss";
+                    button.setAttribute("aria-label", (boss ? "BOSS " : "") + get.translation(name));
+                    button.style.cursor = "pointer";
+                    if (button.node?.name) button.node.name.style.backgroundColor = "rgba(255,243,219,.85)";
+                    button.listen(this.showCard);
+                    if (boss) {
+                        const badge = ui.create.div(".shuoye-boss-label", "BOSS", button);
+                        badge.style.cssText = "position:absolute;left:28%;top:4px;width:33%;z-index:5;border:1px solid #f2d290;border-radius:4px;background:#4b2430;color:#ffe6ab;text-align:center;font:bold 9px/13px sans-serif;pointer-events:none";
+                    }
+                }
+            }
+            showCard() {
+                // listen 把 this 绑定到被点的卡牌。长按已走原生介绍，不再弹第二层。
+                if (_status.dragged || _status.longpressed || _status.force) return;
+                const rect = this.getBoundingClientRect();
+                const anchor = { clientX: rect.right, clientY: rect.top + rect.height / 2 };
+                ui.click.touchpop();
+                const dialog = ui.click.intro.call(this, anchor);
+                _status.clicked = false;
+                if (!dialog) return;
+                const width = ui.window.clientWidth;
+                const right = this.closest(".menu.main")?.getBoundingClientRect().right || rect.right;
+                // 长说明按可用宽度展开，只调整本次弹窗。本体负责滚动、词条及关闭。
+                dialog.style.width = Math.min(width - 20, dialog.textContent.length > 120 ? 400 : 260) + "px";
+                dialog.style.backgroundColor = "rgba(24,22,26,.94)";
+                lib.placePoppedDialog(dialog, anchor);
+                dialog.style.left = Math.max(10, Math.min(right / (game.documentZoom || 1) + 10, width - dialog.offsetWidth - 10)) + "px";
+            }
+        });
+    }
     // 原文从未覆盖的翻译表读取，房主/客机配置不一致时也能双向切换。
     const yangInfo = {
         shuoye_shanyao: "闪耀于原初宇宙的皇冠",
@@ -251,6 +299,7 @@ game.import("character", function () {
     } catch (e) {
         console.warn("[朔夜] 骨骼头像初始化失败", e);
     }
+    installDecisionAI(shuoye);
     return shuoye;
 });
 

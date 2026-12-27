@@ -155,6 +155,9 @@ const cards = {
 //#noname-kit-begin card:shuoye_lx_shuiyan
     shuoye_lx_shuiyan: {
         derivation: "shuoye_lixin",
+        // 武关羽的 shuiyanqijuny 复用此图。直接引用图片，未加载国战卡牌包也能显示。
+        fullskin: true,
+        image: "image/card/shuiyanqijunx.png",
         type: "trick",
         enable: true,
         selectTarget: [1, 2],

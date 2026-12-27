@@ -1,6 +1,7 @@
 import {lib,game,ui,get,_status} from "noname";
 import {snapshot,seal,rewind,equal} from "./sydHistory.js";
 import {fx} from "./sydFx.js";
+import {chooseDestination,destinations,isPaired} from "./pairedTargets.js";
 
 export const titles={shuoye_sp_diyabolo:"BOSS"};
 export const intros={shuoye_sp_diyabolo:"帝王是我迪亚波罗哒！"};
@@ -96,13 +97,14 @@ function targetsFor(p,c,skill,normal=false,backup){
     const select=typeof info.selectTarget==="function"?info.selectTarget(c,p):info.selectTarget;
     const range=get.select(select).slice();
     if(!skill) game.checkMod(c,p,range,"selectTarget",p);
+    const paired=!skill&&isPaired(c);
     const eligible=t=>skill?
         (typeof info.filterTarget==="function"?info.filterTarget(c,p,t):!!info.filterTarget):
-        p.canUse(c,t,normal,normal);
+        p.canUse(c,t,normal,normal)&&(!paired||destinations(c,p,t).length>0);
     const list=info.deadTarget?game.filterPlayer2(eligible):game.filterPlayer(eligible);
     if(range[1]===-1) return list.length?{fixed:true,list}:null;
     if(list.length<range[0]) return null;
-    return {list,range};
+    return {list,range:paired?[1,1]:range,deadTarget:!!info.deadTarget,paired};
 }
 async function designate(p,actor,c,skill,normal=false,row){
     let opts;
@@ -115,18 +117,23 @@ async function designate(p,actor,c,skill,normal=false,row){
     }
     if(!opts) return null;
     if(opts.fixed) return opts.list;
-    const choice=p.chooseTarget("为"+get.translation(actor)+"指定【"+(row?.title||get.translation(skill||c))+"】的目标",opts.range,true,
+    const choice=p.chooseTarget("为"+get.translation(actor)+"指定【"+(row?.title||get.translation(skill||get.name(c,actor)))+"】的目标",opts.range,true,
         function(card,player,target){
             const list=this?.sydAllowed??_status.event?.sydAllowed??_status.event?.getParent?.("chooseTarget",true,true)?.sydAllowed;
             return Array.isArray(list)&&list.includes(target);
         })
         .set("sydAllowed",opts.list);
-    if((row?.backup||lib.skill[skill])?.deadTarget) choice.set("deadTarget",true);
+    // 指定的是牌时没有 skill，阵亡角色的可选状态必须来自本张牌的定义。
+    if(opts.deadTarget) choice.set("deadTarget",true);
     const res=await choice.forResult();
     const picked=res.targets;
     if(!res.bool||!Array.isArray(picked)||picked.length<opts.range[0]||
         picked.length>opts.range[1]||new Set(picked).size!==picked.length||
         picked.some(target=>!opts.list.includes(target))) return null;
+    if(opts.paired){
+        const next=await chooseDestination(p,c,actor,picked[0]);
+        return next?[picked[0],next]:null;
+    }
     return picked;
 }
 // Ordering discard and chained skill cleanup are appended during card resolution.
@@ -390,7 +397,12 @@ async function erase(p){
     const res=await p.chooseToUse("时间删除：可使用一张手牌")
         .set("sydHand",cards)
         .set("addCount",false)
-        .set("filterTarget",function(card,player,target){return lib.filter.targetEnabled(card,player,target)})
+        .set("filterTarget",function(card,player,target){
+            const info=get.info(card);
+            if(info.singleCard&&info.filterAddedTarget&&ui.selected.targets.length)
+                return info.filterAddedTarget(card,player,target,ui.selected.targets[0]);
+            return lib.filter.targetEnabled(card,player,target);
+        })
         .set("filterCard",function(card,player,event){
             // 八卦阵等在 arrangeTrigger 中用虚拟牌探测父事件的选牌条件。
             const hand=event?.sydHand??this?.sydHand??_status.event?.sydHand??
@@ -604,9 +616,11 @@ export const skills={
                 if(!pick.bool) return;
                 const card=pick.links[0],targets=await designate(p,a,card,null,true);
                 if(!targets) return;
-                const fixed=targetsFor(a,card,null,true)?.fixed;
-                orders.set(p,{actor:a,card,name:get.name(card,a),targets:fixed?[]:targets,done:false});
-                await a.chooseControl("确定").set("prompt","帝王：使用"+get.translation(card)+(fixed?"":"，目标为"+get.translation(targets)));
+                const point=isPaired(card)?targets[1]:null;
+                const main=targetsFor(a,card,null,true)?.fixed?[]:point?[targets[0]]:targets;
+                orders.set(p,{actor:a,card,name:get.name(card,a),targets:main,point,done:false});
+                await a.chooseControl("确定").set("prompt","帝王：使用"+get.translation(card)+
+                    (main.length?"，目标为"+get.translation(main):"")+(point?"，指向"+get.translation(point):""));
             });
         }
     },
@@ -616,7 +630,8 @@ export const skills={
         async content(event,trigger,p){
             const o=orders.get(p);
             if(trigger.name==="useCard"){
-                if(!lib.skill[trigger.skill]?.viewAs&&trigger.cards?.length===1&&trigger.cards[0]===o.card&&trigger.card.name===o.name&&o.targets.every(t=>trigger.targets.includes(t))) o.done=true;
+                if(!lib.skill[trigger.skill]?.viewAs&&trigger.cards?.length===1&&trigger.cards[0]===o.card&&trigger.card.name===o.name&&
+                    o.targets.every(t=>trigger.targets.includes(t))&&(!o.point||trigger.addedTarget===o.point)) o.done=true;
                 return;
             }
             orders.delete(p);

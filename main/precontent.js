@@ -1747,6 +1747,10 @@ export async function precontent() {
 
     lib.arenaReady.push(() => {
         if (get.mode() == "boss") {
+            // 挑战版有独立的体力、虚界技及专属装备。普通灭霸仍可作为挑战者。
+            if (lib.character.shuoye_mieba_boss) {
+                lib.character.shuoye_mieba_boss.isBoss = true;
+            }
             // 【维吉尔】既是可选武将，也是 BOSS（与 U-奥尔加玛丽 同款：只在 boss 模式打 isBoss）
             if (lib.character.shuoye_weijier) {
                 lib.character.shuoye_weijier.isBoss = true;
