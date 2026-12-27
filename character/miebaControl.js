@@ -17,7 +17,7 @@ function publicEffects() {
       if (actor.skills.includes(skill)) flags[skill] = true;
     }
     if (actor.skills.includes("shuoye_mb_control")) flags.shuoye_mb_control = (masters.get(actor) || actor).playerid;
-    if (actor.isDead() && actor.dataset.shuoyeMbDust === "1") flags.shuoye_mb_dust = true;
+    if (actor.isDead() && actor.dataset.shuoyeMbDust) flags.shuoye_mb_dust = true;
     for (const skill of actor.awakenedSkills) {
       if (/^shuoye_mb_(boss_)?(snap|revive)$/.test(skill)) flags[skill] = true;
     }

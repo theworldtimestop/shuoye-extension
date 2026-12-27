@@ -377,19 +377,20 @@ function gauntlet(c, bend, active, owned, energy, pinch = 0, kick = 0) {
   c.save();
   c.lineJoin = "round";
   let mounts;
-  const pose = bend !== 1 ? -1 : !pinch && !kick ? 0 : pinch === 1 && !kick ? 1 : !pinch && kick === 1 ? 2 : -1;
+  const pose = !bend && !pinch && !kick ? 3 : bend !== 1 ? -1 : !pinch && !kick ? 0 : pinch === 1 && !kick ? 1 : !pinch && kick === 1 ? 2 : -1;
   if (pose >= 0) {
+    const offset = pose === 3 ? 276 : 208;
     if (!shells[pose]) {
       const img = document.createElement("canvas");
       img.width = pose ? 664 : 480;
       img.height = pose ? 816 : 640;
       const ctx = img.getContext("2d");
-      ctx.setTransform(2, 0, 0, 2, 208, img.height - 376);
+      ctx.setTransform(2, 0, 0, 2, offset, img.height - 376);
       ctx.imageSmoothingQuality = "medium";
-      shells[pose] = { img, mounts: drawShell(ctx, 1, pinch, kick) };
+      shells[pose] = { img, mounts: drawShell(ctx, bend, pinch, kick) };
     }
     const img = shells[pose].img;
-    c.drawImage(img, -104, 188 - img.height / 2, img.width / 2, img.height / 2);
+    c.drawImage(img, -offset / 2, 188 - img.height / 2, img.width / 2, img.height / 2);
     mounts = shells[pose].mounts;
   } else mounts = drawShell(c, bend, pinch, kick);
   // Illuminated inlays run only from the active sockets down to the cuff.
@@ -597,13 +598,72 @@ let primed = false;
 playTitan.prime = function () {
   if (primed || typeof document === "undefined" || document.hidden) return;
   primed = true;
-  const work = prepareTitan();
+  queueTitanWork(prepareTitan(), () => { primed = false; });
+};
+  // 响指解锁时预绘张手、捏合、弹指三种定姿。六石发光和手指运动仍逐帧计算。
+  let snapPrimedCount = 0;
+  let snapPrimedLow = null;
+const stoneRevealRuns = new WeakMap();
+function* prepareSnap(count, low) {
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 192;
+  const c = cv.getContext("2d");
+  if (!c) return;
+  for (const pose of [0, .79, 1]) {
+    fist(c, 96, 96, 150, pose, 63, 63, true);
+    yield;
+  }
+  yield* createTitanAsh.prime(count, low);
+}
+playTitan.primeSnap = function (count, low) {
+  if (typeof document === "undefined" || document.hidden) return;
+  const wanted = Math.max(0, Number(count) || 0);
+  const lowKey = !!low;
+  if (snapPrimedLow === lowKey && snapPrimedCount >= wanted) return;
+  snapPrimedLow = lowKey;
+  snapPrimedCount = Math.max(snapPrimedCount, wanted);
+  // 在响指台词期间完成一次小型同步预热，避免第一帧同时生成手套壳体和灰化蒙版。
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 192;
+  const c = cv.getContext("2d");
+  if (c) for (const pose of [0, .79, 1]) fist(c, 96, 96, 150, pose, 63, 63, true);
+  createTitanAsh.primeSync?.(wanted, lowKey);
+  queueTitanWork(prepareSnap(wanted, lowKey));
+};
+playTitan.cancelStoneReveal = function (p) {
+  if (p) stoneRevealRuns.delete(p);
+};
+playTitan.revealStones = function (p, low = false) {
+  if (!p || typeof document === "undefined" || document.hidden) return;
+  const run = {};
+  stoneRevealRuns.set(p, run);
+  const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const firstDelay = reduced ? 1100 : 1850;
+  const stepDelay = reduced ? 1150 : 2050;
+  const step = i => {
+    if (stoneRevealRuns.get(p) !== run || !document.body) return;
+    const expected = i ? i - 1 : 7;
+    if (focus && (focus.p !== p || focus.k !== expected)) return;
+    playTitan(p, i, [], i + 1, 0, (1 << (i + 1)) - 1, !!low);
+    if (i < 5) setTimeout(() => step(i + 1), stepDelay);
+    else setTimeout(() => {
+      if (stoneRevealRuns.get(p) !== run) return;
+      // 六颗宝石全部落座后，补播一次与正常第七轮相同的响指解锁演出。
+      playTitan(p, 4, [], 7, 63, 63, !!low);
+      setTimeout(() => {
+        if (stoneRevealRuns.get(p) === run) stoneRevealRuns.delete(p);
+      }, 2200);
+    }, stepDelay);
+  };
+  setTimeout(() => step(0), firstDelay);
+};
+function queueTitanWork(work, reset) {
   function schedule() {
     if (typeof requestIdleCallback === "function") requestIdleCallback(step, { timeout: 160 });
     else setTimeout(step, 24);
   }
   function step(deadline) {
-    if (document.hidden) { primed = false; return; }
+    if (document.hidden) { reset?.(); return; }
     const until = performance.now() + 2;
     try {
       do {
@@ -616,7 +676,7 @@ playTitan.prime = function () {
     schedule();
   }
   schedule();
-};
+}
 // 只在本机连续丢帧时降低动效的像素预算，短时间内的连击沿用，避免反复试探。
 let lightUntil = 0;
 // 只传编号，命中时使用本机的坐标和时钟。未收到命中消息也会自动清理。
@@ -687,8 +747,8 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   canvas.dataset.shuoyeTitan = String(k);
   // 保持飞行与命中时点，只延长握拳停留、落点扩散和余光。
   const tail = reduced ? 300 : 1460;
-  const duration = big ? 4400 : casting ? playTitan.flightMs + tail : reduced ? 600 : k < 6 ? 1920 : intro ? 1080 : k === 7 ? 1750 : 1250;
   const ash = big ? createTitanAsh(ts, low, reduced) : null;
+  const duration = big ? 2200 + ash.duration : casting ? playTitan.flightMs + tail : reduced ? 600 : k < 6 ? 1920 : intro ? 1080 : k === 7 ? 1750 : 1250;
   if (layers.length >= 3) (layers.find(cancel => !cancel.snap) || layers[0])();
   // 无名杀把缩放变换放在 body 上。使用视口坐标，避免二次缩放导致命中点偏移。
   const root = stage?.node || canvas;
@@ -719,7 +779,7 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   }
   stop.snap = big;
   layers.push(stop);
-  timer = setTimeout(stop, big && clock ? 9200 : duration + (casting ? 1500 : 500));
+  timer = setTimeout(stop, big && clock ? 7000 + ash.duration : duration + (casting ? 1500 : 500));
   const col = colors[k] || "#ffbf58";
   let seed = 127;
   const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
@@ -758,7 +818,7 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
       stop();
       return;
     }
-    if (big ? impact >= 2200 : t >= 1) {
+    if (big ? impact >= ash.duration : t >= 1) {
       const follow = next;
       stop();
       follow?.();
@@ -789,8 +849,8 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
       sound?.land();
     }
     if (intro) warmStoneMist();
-    if (big && impact < 0 && age > 64) ash.warm();
-    const opacity = big ? clamp(age / 215) * clamp((2200 - impact) / 450) : clamp(t * 10) * clamp((1 - t) * 5);
+    if (big && impact < 0 && age > 260) ash.warm();
+    const opacity = big ? clamp(age / 215) * clamp((ash.duration - impact) / 450) : clamp(t * 10) * clamp((1 - t) * 5);
     if (stage) {
       root.style.opacity = opacity;
       if (reduced && !casting && stage.painted) {

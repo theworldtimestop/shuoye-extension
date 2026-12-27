@@ -1,4 +1,5 @@
 import { game, lib, ui, get, _status } from "noname";
+import { createTitanAsh } from "./miebaAsh.js";
 
 // 聊天与弹幕用同一份短句。语音库单独保留完整的原声台词。
 export const titanLines = [
@@ -162,14 +163,15 @@ export function makeTitanQueue(speak, active) {
 
 // 只在台词结束后放开手指。响指采样从摩擦声到击掌峰值相隔 62 毫秒。
 // 结算用独立计时器，即使窗口失焦、动画帧暂停，也能结束本次技能。
-export function createSnapCue(animate, click, settled) {
+export function createSnapCue(animate, click, settled, count = 1) {
   const clock = { strike: Infinity };
+  const { finish } = createTitanAsh.timing(count);
   let timer, stop, sound, cancelled = false;
   function impact() {
     if (cancelled || Number.isFinite(clock.strike)) return;
     clearTimeout(timer);
     clock.strike = performance.now() + 62;
-    timer = setTimeout(settled, 62 + 1550);
+    timer = setTimeout(settled, 62 + finish + 40);
   }
   function cancel() {
     cancelled = true;
@@ -249,6 +251,8 @@ function announce(actor, killer, snap, sound) {
 const snapJobs = new WeakMap();
 export function beginSnap(actor, targets) {
   if (!actor || !ui.arena) return;
+  // 预热发生在台词队列开始前，不能把首帧的手套和灰化蒙版生成塞进演出中。
+  lib.shuoyeMB?.play?.primeSnap?.(targets.length, !!lib.config.low_performance);
   // 复用响指广播和录像，各端独立判断主题曲是否已在播放。
   lib.shuoyeMB?.scene?.("music");
   const arena = ui.arena;
@@ -263,9 +267,9 @@ export function beginSnap(actor, targets) {
         if (arena !== ui.arena || lib.config.background_audio === false || lib.config.volumn_audio === 0) return;
         return game.playAudio({ path: "ext:朔夜/audio/skill/shuoye_mb_click.wav", addVideo: false, video: !!_status.video });
       },
-      complete
+      complete, targets.length
     );
-    const fallback = setTimeout(() => { cue.onCancel(); complete(); }, 14000);
+    const fallback = setTimeout(() => { cue.onCancel(); complete(); }, 12500 + createTitanAsh.timing(targets.length).finish);
     dialogue(actor, null, true, true, cue);
   });
   snapJobs.set(actor, job);

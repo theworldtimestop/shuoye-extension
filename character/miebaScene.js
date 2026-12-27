@@ -103,6 +103,10 @@ function showPoster() {
 // 音乐、进度、背景均为各端本地状态，不通过联机包传送媒体或 DOM。
 function changeScene(cue) {
   if (cue === "stop") {
+    // 终局会在 dieAfter 停止后续事件，双方都要确认最后一名阵亡者的化灰状态。
+    for (const target of game.dead) {
+      if (target.dataset.shuoyeMbDust === "pending") lib.shuoyeMB?.fadeTitanDead?.(target);
+    }
     delete _status.shuoyeMbScene;
     delete _status.shuoyeMbEntered;
     if (_status.postReconnect) delete _status.postReconnect.shuoyeMbScene;

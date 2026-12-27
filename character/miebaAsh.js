@@ -2,28 +2,42 @@
 // a player node: equipment, death prevention, resurrection and other UI skins own it.
 const clamp = x => Math.max(0, Math.min(1, x));
 const palette = ["#201c23", "#342f33", "#615e5e", "#89827c", "#b7b4ae", "#e4d8c2", "#ffb353"];
-const sweepMs = 1510;
 let ashStyle;
 const activeMasks = new WeakMap();
+const dustLocks = new WeakMap();
 
-// A normal death can leave the portrait face up. Keep a snapped portrait gone
-// while dead, but allow dead-player selection and restore it instantly on revival.
-export function fadeTitanDead(target) {
-  // Death and revival may both resolve before the final dust has drifted away.
-  // Drop the opaque animation immediately so the engine can show dead targets.
-  activeMasks.get(target)?.();
-  if (!target?.classList?.contains("dead") || target.dataset.shuoyeMbDust) return;
+// 先交接已扫完的蒙版，再让绝毁进入 dieAfter。终局可能在这里直接中止事件队列。
+// 确认阵亡后再设为离场，保留 game.dead 和座次，不打断本体的死亡结算。
+export function fadeTitanDead(target, pending = false) {
+  if (!target?.classList) return;
+  if (pending !== true && !target.classList.contains("dead")) {
+    dustLocks.get(target)?.();
+    delete target.dataset.shuoyeMbDust;
+    activeMasks.get(target)?.();
+    return;
+  }
   if (!ashStyle?.isConnected) {
     ashStyle = document.createElement("style");
-    ashStyle.textContent = '[data-shuoye-mb-dust].dead:not(.selectable):not(.selected){opacity:0!important;pointer-events:none!important;transition-property:none!important}';
+    ashStyle.textContent = '[data-shuoye-mb-dust]{visibility:hidden!important;opacity:0!important;pointer-events:none!important;transition-property:none!important}';
     document.head.appendChild(ashStyle);
   }
-  target.dataset.shuoyeMbDust = "1";
-  const observe = new MutationObserver(() => {
-    if (target.classList.contains("dead")) return;
+  if (dustLocks.has(target)) return;
+  target.dataset.shuoyeMbDust = pending === true ? "pending" : "1";
+  activeMasks.get(target)?.();
+  if (pending === true) return;
+  const alreadyOut = target.classList.contains("out");
+  target.classList.add("out");
+  const clear = () => {
     observe.disconnect();
+    dustLocks.delete(target);
+    if (!alreadyOut) target.classList.remove("out");
     delete target.dataset.shuoyeMbDust;
+  };
+  // 若模式直接重建或复活这一席，只清除响指自身的离场状态。
+  const observe = new MutationObserver(() => {
+    if (!target.classList.contains("dead")) clear();
   });
+  dustLocks.set(target, clear);
   observe.observe(target, { attributes: true, attributeFilter: ["class"] });
 }
 
@@ -54,12 +68,46 @@ function makeEdge(index, low) {
     }
   }
   c.putImageData(data, 0, 0);
-  const result = { edge, url: "url(" + mask.toDataURL() + ")", seed };
+  // PNG 编码留给浏览器的异步任务。只有切后台等情况来不及预备时，才在真正扫到该牌时兜底。
+  const result = { edge, seed, mask };
+  if (mask.toBlob && typeof FileReader === "function") {
+    mask.toBlob(blob => {
+      if (!blob || result.url) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        result.url = "url(" + reader.result + ")";
+        result.mask = null;
+      };
+      reader.readAsDataURL(blob);
+    });
+  }
   if (index < 8) edges[key] = result;
   return result;
 }
 
-function ashMask(target, url) {
+createTitanAsh.prime = function* (count, low) {
+  if (!smokeTexture) {
+    smoke();
+    yield;
+  }
+  for (let i = 0; i < Math.min(8, count); i++) {
+    if (!edges[i * 2 + Number(low)]) {
+      makeEdge(i, low);
+      yield;
+    }
+  }
+};
+createTitanAsh.primeSync = function (count, low) {
+  for (let i = 0; i < Math.min(8, count); i++) {
+    const shape = makeEdge(i, low);
+    if (!shape.url && shape.mask) {
+      shape.url = "url(" + shape.mask.toDataURL() + ")";
+      shape.mask = null;
+    }
+  }
+};
+
+function ashMask(target, url, sweepMs) {
   // An independent, paused animation leaves all existing inline styles untouched.
   const mask = typeof CSS !== "undefined" && CSS.supports("mask-image", "linear-gradient(black,black)");
   const frame = (t, filter) => mask ? {
@@ -97,7 +145,7 @@ function smoke() {
   return smokeTexture = cv;
 }
 
-function makeFlakes({ edge, seed }, density) {
+function makeFlakes({ edge, seed }, density, sweepMs) {
   const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
   return Array.from({ length: density }, () => {
     const x = random(), y = random(), f = edge[Math.floor(x * edge.length)];
@@ -112,12 +160,12 @@ function makeFlakes({ edge, seed }, density) {
   });
 }
 
-function disintegrate(target, index, density, low, reduced) {
+function disintegrate(target, index, density, low, reduced, sweepMs) {
   let motion, rect, shape, flakes, plume, finished = false, swept = false;
   function prepare() {
     if (shape) return;
     shape = makeEdge(index, low);
-    flakes = makeFlakes(shape, density);
+    flakes = makeFlakes(shape, density, sweepMs);
     if (!reduced) plume = smoke();
   }
   function measure() {
@@ -141,9 +189,13 @@ function disintegrate(target, index, density, low, reduced) {
     const { left, top, width: w, height: h } = rect;
     // 跳过蓄力或从后台切回来时，直接补齐尚未准备的部分。
     prepare();
-    const { edge, url } = shape;
+    const { edge } = shape;
     if (!finished && !swept) {
-      if (!motion && target.animate) motion = ashMask(target, url);
+      if (!motion && target.animate) {
+        shape.url ??= "url(" + shape.mask.toDataURL() + ")";
+        shape.mask = null;
+        motion = ashMask(target, shape.url, sweepMs);
+      }
       if (motion) motion.currentTime = Math.min(ms, sweepMs);
       swept = ms >= sweepMs;
     }
@@ -212,10 +264,12 @@ function disintegrate(target, index, density, low, reduced) {
 
 export function createTitanAsh(targets, low, reduced) {
   const players = Array.from(new Set(targets)).filter(t => t?.getBoundingClientRect);
-  const density = Math.min(low ? 330 : 900, Math.floor((low ? 920 : 2900) / Math.max(1, players.length)));
-  const cards = players.map((target, i) => disintegrate(target, i, reduced ? 48 : density, low, reduced));
+  const { sweepMs, finish } = createTitanAsh.timing(targets.length);
+  const density = low ? 330 : 900;
+  const cards = players.map((target, i) => disintegrate(target, i, reduced ? 48 : density, low, reduced, sweepMs));
   let index = 0;
   return {
+    duration: finish + 690,
     // 在台词期间每帧只准备一份素材。保持原来的响指和灰化时点。
     warm() {
       if (index >= cards.length) return;
@@ -223,10 +277,19 @@ export function createTitanAsh(targets, low, reduced) {
       else cards[index++].prepare();
     },
     draw(c, ms) {
-      // 先收集所有位置，再推进蒙版，防止交替读布局和改样式。
-      for (const card of cards) card.measure();
-      for (const card of cards) card.draw(c, ms);
+      // 依次扫过角色牌。只有前一张牌剩下的余烬可以与下一张重叠。
+      const last = Math.min(cards.length - 1, Math.floor(ms / sweepMs));
+      const first = Math.max(0, Math.floor((ms - 1100) / sweepMs) - 1);
+      for (let i = first; i <= last; i++) cards[i].measure();
+      for (let i = first; i <= last; i++) cards[i].draw(c, ms - i * sweepMs);
     },
     stop() { for (const card of cards) card.stop(); },
   };
 }
+
+// 画面与主机结算共用时长。单人保留原速，多人适度加快每张牌的消散。
+createTitanAsh.timing = function (count) {
+  const n = Math.max(1, count);
+  const sweepMs = Math.max(560, Math.round(1510 / Math.sqrt(n)));
+  return { sweepMs, finish: n * sweepMs };
+};
