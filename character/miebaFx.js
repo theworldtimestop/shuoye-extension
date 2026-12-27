@@ -682,8 +682,11 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   canvas.height = Math.ceil(height * d);
   if (casting) canvas.style.cssText = `position:fixed;left:${left}px;top:${top}px;width:${width}px;height:${height}px;z-index:1000000;pointer-events:none;contain:strict;will-change:opacity`;
   if (!stage) canvas.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;z-index:1000000;pointer-events:none";
+  // 同次元斩绝，响指在结算窗口上方独立播完，不拦截操作，也不等待胜负界面关闭。
+  if (big) canvas.style.zIndex = "2147483000";
   canvas.dataset.shuoyeTitan = String(k);
-  const tail = reduced ? 300 : 830;
+  // 保持飞行与命中时点，只延长握拳停留、落点扩散和余光。
+  const tail = reduced ? 300 : 1460;
   const duration = big ? 4400 : casting ? playTitan.flightMs + tail : reduced ? 600 : k < 6 ? 1920 : intro ? 1080 : k === 7 ? 1750 : 1250;
   const ash = big ? createTitanAsh(ts, low, reduced) : null;
   if (layers.length >= 3) (layers.find(cancel => !cancel.snap) || layers[0])();
@@ -750,7 +753,8 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
       impact = now - (clock?.strike ?? start + 2200),
       t = casting ? now < arrival ? .449 * clamp(age / playTitan.flightMs) : .45 + .55 * clamp((now - arrival) / tail) : clamp(age / duration),
       z = big ? impact < 0 ? .443 * clamp(age / 1990) : .443 + .557 * clamp(impact / 2200) : reduced && !casting ? .72 : t;
-    if (!canvas.isConnected || w !== innerWidth || h !== innerHeight) {
+    // 结算可能改变视口。响指是独立的全屏画布，按当前视口缩放即可。
+    if (!canvas.isConnected || !big && (w !== innerWidth || h !== innerHeight)) {
       stop();
       return;
     }

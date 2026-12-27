@@ -123,19 +123,11 @@ function benefits(p, opts, movable, canControl) {
   return scores;
 }
 
-// 同一轮选牌会反复询问 order、check 和 result。缓存只属于这一个 chooseToUse。
-const decisions = new WeakMap();
-export function plan(p, menu, salvage, movable, canControl, limited) {
-  const e = _status.event;
-  const cacheable = e?.name === "chooseToUse" && e.player === p;
-  if (cacheable && decisions.has(e)) return decisions.get(e);
-  const { opts, cap, recover } = menu(p);
-  if (_status.over || game.players.length < 2) return { count: 0, scores: {}, order: 0 };
-  const scores = benefits(p, opts, movable, canControl);
+function paymentCosts(p, skill) {
   const cost = new Map();
   const reserve = new Set();
   for (const c of p.getCards("he")) {
-    if (!lib.filter.cardDiscardable(c, p, "shuoye_mb_glove_skill")) continue;
+    if (!lib.filter.cardDiscardable(c, p, skill)) continue;
     const name = get.name(c, p);
     let value = price(p, c);
     // 多选时单独保留一张闪、无懈，不能把两张都当作多余牌。
@@ -146,7 +138,31 @@ export function plan(p, menu, salvage, movable, canControl, limited) {
     cost.set(c, value);
   }
   const sorted = [...cost.keys()].sort((a, b) => cost.get(a) - cost.get(b));
-  const prices = sorted.map(c => cost.get(c));
+  return { cost, sorted, prices: sorted.map(c => cost.get(c)) };
+}
+
+// 两个按钮在同一个 chooseToUse 里会分别询问 order、check 和 result，不能共用一次选牌决定。
+const decisions = new WeakMap(), recoveries = new WeakMap();
+export function recoveryPlan(p, salvage, skill) {
+  const e = _status.event;
+  const cacheable = e?.name === "chooseToUse" && e.player === p;
+  if (cacheable && recoveries.has(e)) return recoveries.get(e);
+  const { cost, prices } = paymentCosts(p, skill);
+  const value = !_status.over && prices.length >= 2 ? Math.max(0, ...salvage().map(c => recovery(p, c))) : 0;
+  const worth = value > 0 && prices[1] < 12 && prices[0] + prices[1] < value + 4;
+  const decision = { cost, count: worth ? 2 : 0, order: !worth ? 0 : value >= 9 ? 9 : 5.5 };
+  if (cacheable) recoveries.set(e, decision);
+  return decision;
+}
+
+export function plan(p, menu, movable, canControl, limited, skill) {
+  const e = _status.event;
+  const cacheable = e?.name === "chooseToUse" && e.player === p;
+  if (cacheable && decisions.has(e)) return decisions.get(e);
+  const { opts, cap } = menu(p);
+  if (_status.over || game.players.length < 2) return { count: 0, scores: {}, order: 0 };
+  const scores = benefits(p, opts, movable, canControl);
+  const { cost, sorted, prices } = paymentCosts(p, skill);
   // 普通模式逐项评估，前一项改变战局后再决定下一项。阳间模式合并有收益的多选。
   const max = limited && !scores[8] ? cap : Math.min(cap, 1);
   let count = Math.min(max, prices.length), top = 0;
@@ -159,12 +175,7 @@ export function plan(p, menu, salvage, movable, canControl, limited) {
     if (prices.slice(0, count).every((v, i) => values[i] > 0 && v + i * .6 < values[i])) break;
     count--;
   }
-  const gear = recover && prices.length >= 2 ? Math.max(0, ...salvage().map(c => recovery(p, c))) : 0;
-  if (gear > 0 && prices[1] < 12 && prices[0] + prices[1] < gear + 4 && (!count || gear > top)) {
-    count = 2;
-    scores.gear = 50;
-  }
-  const order = !count ? 0 : scores.gear ? 9 : top >= 13 ? 16 : top >= 8 ? 8 : 5.7;
+  const order = !count ? 0 : top >= 13 ? 16 : top >= 8 ? 8 : 5.7;
   const decision = { scores, count, cost, order };
   if (cacheable) decisions.set(e, decision);
   return decision;

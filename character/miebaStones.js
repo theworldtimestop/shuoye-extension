@@ -912,7 +912,7 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
   // 大屏展示给下方标题留出一行空间。第七轮的六石绕行需要比单石更大的半径。
   const titleTop = captionAt ? h * captionAt - max(18, min(38, size * .041)) - 6 : h;
   const handSize = n ? min(w * .72, h * .54, 512, titleTop / (unlock ? 1.28 : 1.18))
-    : max(92, min(size * .62, 432, source.height * 1.6, max(source.height * 1.34, source.width * 2.24)));
+    : max(110, min(size * .75, 524, source.height * 1.95, max(source.height * 1.63, source.width * 2.72)));
   const radius = handSize * (n ? .54 : .45);
   const handX = x => max(handSize * .31, min(w - handSize * .31, x));
   const handY = y => max(handSize * .39, min(h - handSize * .46, y));
@@ -1000,16 +1000,16 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
     if (k === 3 && !n && !light && !multi && warming < 3 && progress > .04) dial(warming++, false);
     const landed = progress >= .45;
     const z = !reduced ? progress : n ? (unlock ? .615 : .31) : (landed ? .56 : .33);
-    if (!n && (!landed || k !== 1 && z < .68)) {
+    if (!n && (!landed || k !== 1 && z < .82)) {
       const rect = portraitBox(p);
       if (rect) { center[0] = handX(rect.x); center[1] = handY(rect.y); }
     }
     const charge = ease(.015, n ? .28 : .19, z), fire = ease(.32, .67, z);
     const origin = n ? [center[0], center[1] + (1 - charge) * size * .016]
       : [center[0] - handSize * .032, center[1] - charge * handSize * .019];
-    const handAlpha = n ? 1 : reduced ? landed ? .78 : 1 : ease(.68, .432, z);
+    const handAlpha = n ? 1 : reduced ? landed ? .78 : 1 : ease(.82, .54, z);
     const handZoom = handSize * (1 + .049 * sin(charge * PI) - fire * (n ? .14 : .1));
-    const pose = reduced ? .73 : .065 + .66 * ease(0, n ? .405 : .265, z) + .16 * ease(.39, .8, z);
+    const pose = reduced ? .73 : .065 + .66 * ease(0, n ? .405 : .34, z) + .16 * ease(.39, .8, z);
     const arrival = acquiring ? ease(.27, .65, z) : 1;
     let socket = (!foreground && sharedSockets?.[k]) || lastSocket || origin;
     c.save();

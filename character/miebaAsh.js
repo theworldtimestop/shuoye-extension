@@ -121,8 +121,14 @@ function disintegrate(target, index, density, low, reduced) {
     if (!reduced) plume = smoke();
   }
   function measure() {
-    rect = target.isConnected ? target.getBoundingClientRect() : null;
+    // 灰化扫完或已结算死亡后，余烬从最后的牌面位置继续飘散。
+    // 结算弹窗、移除角色和复活都不应把飞出的颗粒带走。
+    if (rect && (swept || finished || target.classList?.contains("dead"))) return;
+    if (!target.isConnected) return;
+    const next = target.getBoundingClientRect();
+    if (next.width && next.height) rect = next;
   }
+  measure();
   function release() {
     finished = true;
     motion?.cancel();

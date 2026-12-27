@@ -712,29 +712,25 @@ async function execute(p, i, e, mask) {
       }
   }
 }
-// 联机房间里的牌堆及可用效果以房主为准。随 chooseToUse 只送可选项编号。
-// 同一入口挂在天力和手套上，卸下手套后仍能用两张牌回收。被动效果不会进入此表。
-const activeId = "shuoye_mb_glove_use",
+// 天力属于武将，手套的按钮只随装备生效。客机只收回收是否可用和可选宝石编号。
+const recoverId = "shuoye_mb_tianli_use",
+  activeId = "shuoye_mb_glove_use",
   bossActiveId = "shuoye_mb_boss_glove_use";
+const activeFor = p => isBoss(p) ? bossActiveId : activeId;
 function menu(p) {
   if (game.online && _status.event?.shuoyeMbMenu) return _status.event.shuoyeMbMenu;
   const opts = available(p);
-  const recover = p.hasSkill("shuoye_mb_tianli") && salvage().length > 0;
-  return {
-    opts,
-    recover,
-    cap: Math.min(opts.length, count(p))
-  };
-}
-function priceRange(p) {
-  const {
-    cap,
-    recover
-  } = menu(p);
-  return [cap ? 1 : 2, Math.max(cap, recover ? 2 : 0)];
+  return { opts, cap: Math.min(opts.length, count(p)) };
 }
 function botPlan(p) {
-  return titanAI.plan(p, menu, salvage, movable, canControl, yangLimited(glove(p)?.name));
+  return titanAI.plan(p, menu, movable, canControl, yangLimited(glove(p)?.name), activeFor(p));
+}
+function botRecovery(p) {
+  return titanAI.recoveryPlan(p, salvage, recoverId);
+}
+function validCost(p, cs, skill) {
+  const owned = p.getCards("he");
+  return cs.every(c => owned.includes(c) && lib.filter.cardDiscardable(c, p, skill));
 }
 function label(i) {
   const [gem, action] = names[i].split("·");
@@ -748,25 +744,65 @@ async function recoverItem(p) {
   const r = await titanAI.advise(next, b => titanAI.recovery(p, b.link), b => get.value(b.link)).forResult();
   const c = r.links?.[0];
   if (!list.includes(c) || !salvage().includes(c)) return;
-  p.logSkill("shuoye_mb_tianli");
   fx(p, 7, [], ids.indexOf(c.name) + 1, 0, (1 << (c.storage?.mbStones || 0)) - 1);
   await p.gain(c, "gain2");
   game.updateRoundNumber();
 }
-async function pickGems(p, opts, num, canRecover, paid, priorities) {
-  if (opts.length < num) return canRecover ? ["gear"] : [];
+const payment = {
+  enable: "phaseUse",
+  position: "he",
+  discard: false,
+  lose: false,
+  delay: false,
+  manualConfirm: true
+};
+const recoverSkill = {
+  ...payment,
+  prompt: "天力 · 弃置两张牌，选择获得牌堆或弃牌堆中的一件专属装备。",
+  selectCard: 2,
+  onChooseToUse(e) {
+    if (_status.connectMode && !game.online && e.type === "phase") e.set("shuoyeMbRecover", salvage().length > 0);
+  },
+  filter(e, p) {
+    if (busy.has(p) || !p.hasSkill("shuoye_mb_tianli")) return false;
+    if (game.online ? !e.shuoyeMbRecover : !salvage().length) return false;
+    return p.countCards("he", c => lib.filter.cardDiscardable(c, p, recoverId)) >= 2;
+  },
+  filterCard(c, p) {
+    return lib.filter.cardDiscardable(c, p, recoverId);
+  },
+  check(c) {
+    const p = _status.event.player;
+    return titanAI.automated(p) ? titanAI.payment(botRecovery(p), c) : 7 - get.value(c, p);
+  },
+  async content(event, trigger, player) {
+    const cs = Array.from(new Set(event.cards || []));
+    if (cs.length !== 2 || !player.hasSkill("shuoye_mb_tianli") || !salvage().length || !validCost(player, cs, recoverId)) return;
+    busy.add(player);
+    try {
+      const cost = player.discard(cs).set("mbCost", true);
+      await cost;
+      if (!player.isIn() || !cs.every(c => cost.done?.cards2?.includes(c))) return;
+    } finally {
+      busy.delete(player);
+    }
+    await recoverItem(player);
+  },
+  ai: {
+    order(item, p) {
+      return titanAI.automated(p) ? botRecovery(p).order : 6;
+    },
+    result: {
+      player(p) {
+        return titanAI.automated(p) ? Number(botRecovery(p).count > 0) : 1;
+      }
+    }
+  }
+};
+async function pickGems(p, opts, num, paid, priorities) {
   const buttons = opts.map(i => [String(i), label(i)]);
-  if (canRecover) buttons.push(["gear", "天力 · 回收一件装备（消耗两张）"]);
-  const prompt = "无限手套 · 已弃" + get.cnNumber(paid) + "张，请选择" + get.cnNumber(num) + "项宝石效果" + (canRecover ? "，或发动天力" : "");
-  const next = p.chooseButton([prompt, [buttons, "textbutton"]], true, canRecover ? [1, 2] : num);
-  // 这里只用事件字段和引擎全局量，避免把模块闭包下发给客机。
-  if (canRecover) next.set("complexSelect", true).set("filterButton", function (b) {
-    const selected = ui.selected.buttons;
-    return !selected.length || selected.includes(b) || b.link !== "gear" && selected[0].link !== "gear";
-  }).set("filterOk", function () {
-    const arr = ui.selected.buttons;
-    return arr.length === 1 && arr[0].link === "gear" || arr.length === 2 && arr.every(b => b.link !== "gear");
-  });
+  const prompt = "无限手套 · 已弃" + get.cnNumber(paid) + "张，请选择" + get.cnNumber(num) + "项宝石效果";
+  const next = p.chooseButton([prompt, [buttons, "textbutton"]], true, num);
   const score = {
     0: 8,
     1: 1,
@@ -776,8 +812,7 @@ async function pickGems(p, opts, num, canRecover, paid, priorities) {
     5: 5,
     6: 3,
     7: 2,
-    8: p.hp > Math.ceil(p.maxHp / 2) ? 10 : 0.1,
-    gear: 7
+    8: p.hp > Math.ceil(p.maxHp / 2) ? 10 : 0.1
   };
   next.set("mbPriority", score);
   // 弃置可能被其他技能改动。到选宝石时再按实际剩下的牌评估现实宝石。
@@ -786,57 +821,39 @@ async function pickGems(p, opts, num, canRecover, paid, priorities) {
     if (priorities && b.link === "2") return reality ??= titanAI.realityAfter(p);
     return (priorities || score)[b.link] || 0;
   }, b => _status.event.mbPriority[b.link] || 0).forResult();
-  if (canRecover && r.links?.length === 1 && r.links[0] === "gear") return ["gear"];
   const ids = Array.from(new Set((r.links || []).map(Number))).filter(i => opts.includes(i));
   // 托管或断线时已付费，按可用项补齐。客户端无权增加次数或选未解锁的宝石。
   for (const i of opts) if (ids.length < num && !ids.includes(i)) ids.push(i);
   return ids.slice(0, num);
 }
 const menuSkill = {
-  enable: "phaseUse",
-  position: "he",
-  discard: false,
-  lose: false,
-  delay: false,
-  manualConfirm: true,
+  ...payment,
   onChooseToUse(e) {
     if (_status.connectMode && !game.online && e.type === "phase") e.set("shuoyeMbMenu", menu(e.player));
   },
   prompt(e, p) {
-    const {
-      cap,
-      recover
-    } = menu(p);
-    if (!cap) return "天力 · 弃置两张牌，选择获得牌堆或弃牌堆中的一件专属装备。";
-    return "先弃置" + (cap === 1 ? "一" : "至多" + get.cnNumber(cap)) + "张牌，再选择等量宝石效果。" + (recover ? "<br>也可弃置两张牌，发动天力回收一件装备。" : "");
+    const { cap } = menu(p);
+    return "先弃置" + (cap === 1 ? "一" : "至多" + get.cnNumber(cap)) + "张牌，再选择等量宝石效果。";
   },
   filter(e, p) {
-    const [min, max] = priceRange(p);
-    return max >= min && p.countCards("he", c => lib.filter.cardDiscardable(c, p, activeId)) >= min;
+    const id = activeFor(p);
+    return menu(p).cap > 0 && p.countCards("he", c => lib.filter.cardDiscardable(c, p, id)) > 0;
   },
   filterCard(c, p) {
-    return lib.filter.cardDiscardable(c, p, activeId);
+    return lib.filter.cardDiscardable(c, p, activeFor(p));
   },
   selectCard() {
-    return priceRange(_status.event.player);
+    return [1, menu(_status.event.player).cap];
   },
   check(c) {
     const p = _status.event.player;
     if (titanAI.automated(p)) return titanAI.payment(botPlan(p), c);
-    if (ui.selected.cards.length >= priceRange(p)[0]) return 0;
-    return 7 - get.value(c, p);
+    return ui.selected.cards.length ? 0 : 7 - get.value(c, p);
   },
   async content(event, trigger, player) {
-    const p = player,
-      cs = Array.from(new Set(event.cards || [])),
-      num = cs.length;
-    const {
-      opts,
-      recover,
-      cap
-    } = menu(p);
-    const canRecover = recover && num === 2;
-    if (!num || !canRecover && num > cap || cs.some(c => !p.getCards("he").includes(c) || !lib.filter.cardDiscardable(c, p, activeId))) return;
+    const p = player, cs = Array.from(new Set(event.cards || []));
+    const { opts, cap } = menu(p);
+    if (!cs.length || cs.length > cap || !validCost(p, cs, activeFor(p))) return;
     // 手套本身也可能被弃作费用，支付前记录版本，确认发动后才占用本轮次数。
     const limited = yangLimited(glove(p)?.name);
     const priorities = titanAI.automated(p) ? botPlan(p).scores : null;
@@ -847,14 +864,10 @@ const menuSkill = {
       await cost;
       const paid = paidCount(cost, cs);
       if (!p.isIn() || !paid) return;
-      const gear = recover && paid === 2 && salvage().length > 0;
-      const effects = gear ? 2 : Math.min(paid, cap);
-      if (!effects) return;
-      chosen = await pickGems(p, opts, effects, gear, paid, priorities);
+      chosen = await pickGems(p, opts, Math.min(paid, cap), paid, priorities);
     } finally {
       busy.delete(p);
     }
-    if (chosen[0] === "gear") return recoverItem(p);
     if (!chosen.length) return;
     if (limited) mark(p, "yang", "roundStart");
     const mask = chosen.reduce((m, i) => i === 8 ? 63 : m | 1 << levels[i] - 1, 0);
@@ -867,14 +880,10 @@ const menuSkill = {
     result: {
       player(p) {
         if (titanAI.automated(p)) return botPlan(p).count > 0 ? 1 : 0;
-        const {
-          opts,
-          recover
-        } = menu(p);
-        if (recover && !glove(p)) return 2;
+        const { opts } = menu(p);
         if (opts.includes(8) && p.hp > Math.ceil(p.maxHp / 2)) return 3;
         const saving = opts.includes(3) && game.hasPlayer(t => t.hp < 2 && t.isDamaged() && get.attitude(p, t) > 0);
-        return saving || opts.some(i => [0, 4, 5].includes(i)) || recover ? 1 : 0;
+        return saving || opts.some(i => [0, 4, 5].includes(i)) ? 1 : 0;
       }
     }
   }
@@ -962,7 +971,7 @@ export const skills = {
   shuoye_mb_scene: sceneSkill,
   shuoye_mb_tianli: {
     init: primeTitan,
-    group: [activeId, "shuoye_mb_scene"],
+    group: [recoverId, "shuoye_mb_scene"],
     derivation: ids,
     // 单机手气卡在 gameDraw 内结算，联机换牌在其后。首次 phaseBefore 早于首轮 roundStart。
     trigger: {
@@ -985,6 +994,7 @@ export const skills = {
       }
     }
   },
+  [recoverId]: recoverSkill,
   [activeId]: menuSkill,
   shuoye_mb_blade_watch: {
     equipSkill: true,
@@ -1360,6 +1370,8 @@ skills[bossActiveId] = {
   ...menuSkill,
   ...xujie
 };
+translates[recoverId] = translates.shuoye_mb_tianli;
+translates[recoverId + "_info"] = translates.shuoye_mb_tianli_info;
 translates[activeId] = translates[bossActiveId] = "无限手套";
 for (const [id, use, prefix] of [[ids[2], activeId, ""], [bossIds[2], bossActiveId, tag]]) {
   translates[use + "_info"] = translates[id + "_info"];
