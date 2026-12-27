@@ -39,11 +39,13 @@ function star(c,x,y,r,col=white,ys=1){
     path(c,[x,y-m,x+k,y-k,x+r,y,x+k,y+k,x,y+m,x-k,y+k,x-r,y,x-k,y-k],col);
 }
 // 柔光贴片只创建一次。小缓存跨演出复用，避免逐粒子 shadowBlur。
+// 电脑端光束逐帧读取这些小贴片。让贴片和光束用同一种 2D 缓冲，避免首次在显卡和内存之间来回复制。
+const desktop2D=typeof navigator!=="undefined"&&/Electron\//i.test(navigator.userAgent)?{willReadFrequently:true}:undefined;
 const cache=new Map();
 function sprite(key,w,h,fn){
     if(!cache.has(key)){
         const el=document.createElement("canvas");el.width=w;el.height=h;
-        const ctx=el.getContext("2d");ctx.translate(w*.5,h*.5);fn(ctx);cache.set(key,el);
+        const ctx=el.getContext("2d",desktop2D);ctx.translate(w*.5,h*.5);fn(ctx);cache.set(key,el);
     }
     return cache.get(key);
 }
@@ -973,7 +975,9 @@ export function playPuniFx(player,key,target,n=0){
         el.setAttribute("aria-hidden","true");
         el.style.cssText="position:fixed;pointer-events:none;transition:none;z-index:10002;left:"+l+"px;top:"+top+"px;width:"+w+"px;height:"+h+"px";
         el.width=Math.ceil(w*ratio);el.height=Math.ceil(h*ratio);
-        const c=el.getContext("2d");
+        const beamLayer=desktop2D&&actor&&key==="beam";
+        if(beamLayer)el.style.willChange="transform";
+        const c=el.getContext("2d",beamLayer?desktop2D:undefined);
         if(!c)return;
         document.documentElement.appendChild(el);
         if(gate){gate.dx*=ratio;gate.dy*=ratio;}

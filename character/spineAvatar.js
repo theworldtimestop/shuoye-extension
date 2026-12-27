@@ -1,4 +1,7 @@
-import { lib, game, ui, get, _status } from "noname";
+// 绘制线程与窗口共用同一份骨骼实现。工作线程不加载游戏引擎。
+const IN_WORKER = typeof DedicatedWorkerGlobalScope !== "undefined" && self instanceof DedicatedWorkerGlobalScope;
+const engine = IN_WORKER ? null : await import("noname");
+const { lib, game, ui, get } = engine || {};
 
 /**
  * 朔夜 · 骨骼头像（spine 3.6）
@@ -16,7 +19,7 @@ import { lib, game, ui, get, _status } from "noname";
  * 失败策略：任何一步出错只打印一次警告，头像回落成静态立绘，不影响正常游戏。
  */
 
-// 一台设备一个共享 WebGL 上下文。没有可见头像就不跑帧循环。
+// 每个绘制线程共用一个 WebGL 上下文。没有可见头像就不跑帧循环。
 const SPINE_ROOT = "extension/朔夜/spine";
 const SUN = "shuoye_sunhanhua";
 const PUNI = "shuoye_puni";
@@ -24,7 +27,7 @@ const CLS_BOX = "shuoye-bone-box";
 const CLS_FULL = "shuoye-bone-full";
 const MAXBUF = 1536;
 const PREVIEW_TTL = 45000;
-const PREVIEW_STEP = 1000 / 120;
+const PREVIEW_STEP = 1000 / 120, TABLE_STEP = 1000 / 60;
 const FRAME_TOLERANCE = 1.6; // 毫秒，容许屏幕刷新时间戳略早于目标帧。
 const DESKTOP_CLIENT = typeof navigator !== "undefined" && /Electron\//i.test(navigator.userAgent);
 const mounted = new Map();
@@ -56,9 +59,10 @@ function refreshProfile() {
 		return;
 	}
 	// 扩展可能早于牌桌布局和设置初始化。已上传的图集按旧档位缩过，不能只改帧率。
-	if (materialCache.size) {
+	if (session.worker || materialCache.size) {
 		shutdown();
 		setEnabled(true);
+		if (DESKTOP_CLIENT) prepareDesktopPreviews(session);
 	} else {
 		session.low = low;
 		session.mobile = phone;
@@ -66,7 +70,7 @@ function refreshProfile() {
 }
 function canPlay() {
 	// 头像由独立开关控制。谱尼原有的技能画布仍遵循游戏特效设置。
-	return !!session && !document.hidden;
+	return !!session && !(IN_WORKER ? session.hidden : document.hidden);
 }
 function valid(token) {
 	return !!token && token === session && !token.signal.aborted;
@@ -79,7 +83,7 @@ function request(url, type, token) {
 		check(token);
 		const xhr = new XMLHttpRequest();
 		const cancel = () => xhr.abort();
-		xhr.open("GET", lib.assetURL + url, true);
+		xhr.open("GET", (IN_WORKER ? token.assetURL : lib.assetURL) + url, true);
 		xhr.responseType = type;
 		xhr.timeout = 15000;
 		xhr.onload = () => {
@@ -102,9 +106,10 @@ function loadRuntime(token) {
 				Object.assign(this, { slotIndex, name, attachment });
 			}
 		}
-		const load = new Function("window", "document", "self", "SkinEntry",
+		const load = new Function("window", "document", "self", "SkinEntry", "HTMLCanvasElement",
 			code + "\n;return typeof spine === 'undefined' ? null : spine;");
-		const sp = load(window, document, window, SkinEntry);
+		// 运行时用 instanceof HTMLCanvasElement 区分画布和 GL 上下文。只在它自己的作用域提供类型。
+		const sp = load(self, IN_WORKER ? null : document, self, SkinEntry, IN_WORKER ? OffscreenCanvas : HTMLCanvasElement);
 		if (!sp?.SkeletonBinary || !sp.webgl?.SkeletonRenderer) throw new Error("缺少 Spine 3.6 运行时");
 		return sp;
 	});
@@ -123,7 +128,7 @@ function ensureCore(sp) {
 			gl = canvas.getContext("webgl", options);
 		} catch {}
 	}
-	if (!gl) {
+	if (!gl && !IN_WORKER) {
 		canvas = document.createElement("canvas");
 		canvas.width = canvas.height = 8;
 		gl = canvas.getContext("webgl", options) || canvas.getContext("experimental-webgl", options);
@@ -135,7 +140,7 @@ function ensureCore(sp) {
 	const w = sp.webgl;
 	const result = {
 		sp, canvas, gl, shader: w.Shader.newTwoColoredTextured(gl),
-		previewNext: 0, lastRefresh: -Infinity, extraRefreshAt: -Infinity,
+		previewNext: 0, tableNext: 0, deadline: 0, lastRefresh: -Infinity, extraRefreshAt: -Infinity,
 		batcher: new w.PolygonBatcher(gl), renderer: new w.SkeletonRenderer(gl),
 		limit: gl.getParameter(gl.MAX_TEXTURE_SIZE),
 	};
@@ -143,6 +148,7 @@ function ensureCore(sp) {
 	canvas.addEventListener("webglcontextlost", () => {
 		// 旧画布的延迟事件不能拆除新上下文。
 		if (core !== result) return;
+		if (IN_WORKER) return rendererFailed();
 		warnOnce("上下文已丢失，恢复静态头像");
 		shutdown();
 	}, { once: true });
@@ -190,7 +196,7 @@ function stopTick() {
 	if (raf) cancelAnimationFrame(raf);
 	raf = timer = 0;
 	if (core) {
-		core.previewNext = 0;
+		core.previewNext = core.tableNext = core.deadline = 0;
 		core.lastRefresh = core.extraRefreshAt = -Infinity;
 	}
 }
@@ -206,7 +212,7 @@ function schedule(delay = 0) {
 		timer = setTimeout(() => { timer = 0; schedule(); }, delay - 20);
 	} else raf = requestAnimationFrame(tick);
 }
-function tickPreview() {
+function tickLate() {
 	timer = 0;
 	if (raf) cancelAnimationFrame(raf);
 	tick(performance.now(), true);
@@ -216,48 +222,58 @@ function tick(now, timed = false) {
 	if (!canPlay() || !core) return;
 	const playing = full?.inst || flight?.started;
 	// 高刷屏上两张图的解码结束时间不同。共用同一个提交时刻，避免交错刷新两次界面。
-	const previewNext = core.previewNext || 0;
+	const { previewNext, tableNext } = core;
 	let next = Infinity;
-	let previewsOnly = DESKTOP_CLIENT && !playing;
+	let fastest = TABLE_STEP;
 	for (const inst of live) {
-		if (!inst.fastPreview) previewsOnly = false;
 		// 出框占用大缓冲时，预览保持最后一帧，避免每张选将卡都传递整屏位图。
 		if (playing && inst.surface) {
 			inst.lastTime = inst.next = 0;
-			next = 0;
 			continue;
 		}
-		if (inst.fastPreview) inst.next = previewNext;
+		if (inst.fastPreview) {
+			fastest = PREVIEW_STEP;
+			inst.next = previewNext;
+		} else if (DESKTOP_CLIENT) {
+			inst.next = inst.flight && !inst.flight.started ? Math.max(tableNext, inst.flight.start) : tableNext;
+		}
 		if (now + FRAME_TOLERANCE >= inst.next) {
 			try { inst.frame(now); }
 			catch (err) { inst.fail(err); }
-			if (inst.fastPreview && core && live.has(inst)) core.previewNext = inst.next;
+			if (DESKTOP_CLIENT && core && live.has(inst)) {
+				if (inst.fastPreview) core.previewNext = inst.next;
+				else if (!inst.flight || inst.flight.started) core.tableNext = inst.next;
+			}
 		}
 		if (live.has(inst)) next = Math.min(next, inst.next);
 	}
 	if (!live.size || raf) return;
+	if (!Number.isFinite(next)) next = 0;
 	// 只用窗口相邻两次刷新判断高刷屏。定时补帧不能算作刷新，否则在 60Hz 上
 	// 一次偶发的提前回调就可能让补帧一直持续。
-	if (previewsOnly && !timed) {
+	if (DESKTOP_CLIENT && !timed) {
 		const gap = now - core.lastRefresh;
-		if (gap > 0 && gap < PREVIEW_STEP - 0.5) core.extraRefreshAt = now;
+		if (gap > 0 && gap < fastest - 0.5) core.extraRefreshAt = now;
 		core.lastRefresh = now;
 	}
 	// 高刷屏共用一个超时回调，正常绘制后取消，避免同一帧画两遍。
-	const guard = previewsOnly && now - core.extraRefreshAt < 250;
-	if (timer && (!guard || next !== previewNext)) {
+	const guard = DESKTOP_CLIENT && next > 0 && now - core.extraRefreshAt < 250;
+	if (timer && (!guard || next !== core.deadline)) {
 		clearTimeout(timer);
 		timer = 0;
 	}
 	if (guard) {
 		raf = requestAnimationFrame(tick);
-		if (!timer) timer = setTimeout(tickPreview, Math.max(0, next + FRAME_TOLERANCE - performance.now()));
+		if (!timer) {
+			core.deadline = next;
+			timer = setTimeout(tickLate, Math.max(0, next + FRAME_TOLERANCE - performance.now()));
+		}
 	} else schedule(next - performance.now());
 }
 function idleWork() {
 	// 逐页让出主线程，避免一次解码和上传十四张孙寒华的图。
 	return new Promise(resolve => {
-		if (window.requestIdleCallback) window.requestIdleCallback(resolve, { timeout: 55 });
+		if (self.requestIdleCallback) self.requestIdleCallback(resolve, { timeout: 55 });
 		else setTimeout(resolve, 4);
 	});
 }
@@ -269,7 +285,7 @@ function freeTextures(entry) {
 	entry.textures.length = 0;
 }
 function mainAtlas(cfg, menu, token) {
-	return (menu && !token.noPreview && cfg.menuAtlas) || cfg.name;
+	return ((menu || (IN_WORKER && !cfg.full)) && !token.noPreview && cfg.menuAtlas) || cfg.name;
 }
 function releaseUnused() {
 	releaseTimer = 0;
@@ -300,7 +316,7 @@ function releaseUnused() {
 	if (!materialCache.size && !live.size && !full && !flight) disposeCore();
 }
 function releaseLater() {
-	if (!session || releaseTimer) return;
+	if (!session || session.worker || session.attackOnly || releaseTimer) return;
 	releaseTimer = setTimeout(releaseUnused, 10000);
 }
 async function decodePage(blob, width, height, pma) {
@@ -312,6 +328,7 @@ async function decodePage(blob, width, height, pma) {
 			});
 		} catch {}
 	}
+	if (IN_WORKER) throw new Error("图集解码失败");
 	const img = new Image();
 	const url = URL.createObjectURL(blob);
 	try {
@@ -431,6 +448,7 @@ async function sunAttackMaterials(renderer, token, entry, data, text, raw, textu
 	const atlas = new sp.TextureAtlas(text, page => textures.get(page));
 	// 低性能档与原普通档的 896 / 672 图块一致，两侧各留一像素。
 	const cap = token.low ? (token.mobile ? 670 : 894) : limit;
+	if (!data) data = new sp.SkeletonBinary(new sp.AtlasAttachmentLoader(atlas)).readSkeletonData(new Uint8Array(raw));
 	const sheets = sunAttackLayout(sp, data, atlas, cap, limit);
 	const fb = gl.createFramebuffer(), temp = gl.createTexture();
 	const target = gl.TEXTURE_2D;
@@ -454,7 +472,9 @@ async function sunAttackMaterials(renderer, token, entry, data, text, raw, textu
 		}
 		const images = decodedPages(atlas.pages.filter(p => p.source.regions.length), async page => {
 			verify();
-			return decodePage(sources.get(page.name), page.source.width, page.source.height, false);
+			const blob = sources ? sources.get(page.name) : await request(entry.dir + "/" + page.name, "blob", token);
+			verify();
+			return decodePage(blob, page.source.width, page.source.height, false);
 		});
 		for await (const [page, img] of images) {
 			const { width, height, regions } = page.source;
@@ -480,7 +500,7 @@ async function sunAttackMaterials(renderer, token, entry, data, text, raw, textu
 				gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 			}
 			delete page.source;
-			sources.delete(page.name);
+			sources?.delete(page.name);
 		}
 		await idleWork();
 		verify();
@@ -494,7 +514,7 @@ async function sunAttackMaterials(renderer, token, entry, data, text, raw, textu
 	} finally {
 		gl.deleteFramebuffer(fb);
 		gl.deleteTexture(temp);
-		sources.clear();
+		sources?.clear();
 	}
 }
 async function readMaterials(entry, name, token, renderer) {
@@ -512,10 +532,18 @@ async function readMaterials(entry, name, token, renderer) {
 	const pages = [...text.matchAll(/^([^\s/\\]+\.(?:png|webp|jpe?g))\s*\r?\nsize:\s*(\d+),\s*(\d+)/gmi)];
 	if (!pages.length) throw new Error("图集缺少尺寸 " + prefix);
 	const textures = new Map();
+	// 孙寒华出框只需原图尺寸和攻击附件，跳过十四页待机缩图。
+	if (token.attackOnly) {
+		for (const [, page, width, height] of pages) {
+			const size = { width: +width, height: +height };
+			textures.set(page, { getImage: () => size, setFilters() {}, setWraps() {} });
+		}
+		return sunAttackMaterials(renderer, token, entry, null, text, raw, textures, null, verify);
+	}
 	const pma = entry.dir === BONES[PUNI].dir;
 	// 复用本次已读取的源文件。武将页和其他角色不加载出框材质。
 	const sources = entry.dir === BONES[SUN].dir && entry.atlas === BONES[SUN].name ? new Map() : null;
-	// 菜单使用原尺寸待机图集。多页的对局图集仍受原有的显存上限约束。
+	// 预览和电脑端待机使用同一张图集。多页的对局图集仍受原有的显存上限约束。
 	const cap = Math.min(renderer.limit,
 		entry.atlas !== name ? (token.low ? 1920 : token.mobile ? 2496 : 3232)
 		: pma ? (token.low ? 1344 : 1688)
@@ -608,14 +636,16 @@ function getMaterials(cfg, name, token, renderer, atlas = name, preload = false)
 }
 async function prepareDesktopPreviews(token) {
 	if (!DESKTOP_CLIENT || !token || token.preparing || token.previewUntil > performance.now() ||
-		token.noPreview || document.hidden || !lib.config?.characters?.includes("shuoye")) return;
+		token.noPreview || !canPlay() || (!IN_WORKER && !lib.config?.characters?.includes("shuoye"))) return;
+	if (!IN_WORKER) startRenderer(token);
+	if (token.worker) return token.worker.postMessage({ type: "warm" });
 	// 客户端启动后尽早利用空闲时间。只创建预览材质，不挂隐藏头像、不启动动画循环。
 	let done;
 	token.preparing = new Promise(resolve => { done = resolve; });
 	try {
 		const sp = await loadRuntime(token);
 		await idleWork();
-		if (!valid(token) || document.hidden || token.noPreview || live.size) return;
+		if (!valid(token) || !canPlay() || token.noPreview || live.size) return;
 		const renderer = ensureCore(sp);
 		token.previewUntil = performance.now() + PREVIEW_TTL;
 		const sun = BONES[SUN], puni = BONES[PUNI];
@@ -626,7 +656,7 @@ async function prepareDesktopPreviews(token) {
 		]);
 		// 驱动可能到首个 draw 才编译着色器。已有角色在画时无需额外提交。
 		await idleWork();
-		if (!valid(token) || renderer !== core || live.size || document.hidden || loaded[0].status !== "fulfilled") return;
+		if (!valid(token) || renderer !== core || live.size || !canPlay() || loaded[0].status !== "fulfilled") return;
 		const { sk, state, mvp } = setup(sp, loaded[0].value, sun.skin, sun.idle);
 		state.apply(sk);
 		sk.updateWorldTransform();
@@ -651,6 +681,13 @@ async function prepareDesktopPreviews(token) {
 async function createInstance(cfg, canvas, menu = false) {
 	const token = session;
 	check(token);
+	if (!IN_WORKER) startRenderer(token);
+	if (token.worker) {
+		return new Promise(resolve => {
+			try { new DesktopView(token, cfg, canvas, menu, resolve); }
+			catch (error) { resolve(null); recoverRenderer(token, error); }
+		});
+	}
 	const sp = await loadRuntime(token);
 	if (!core) await idleWork();
 	check(token);
@@ -667,8 +704,8 @@ async function createInstance(cfg, canvas, menu = false) {
 	}
 	const attack = cfg.full && materials.attack ? await materials.attack : null;
 	check(token);
-	if (core !== renderer || !canvas.isConnected) return null;
-	return new BoneInstance(sp, cfg, attack || materials, canvas, bg);
+	if (core !== renderer || (!IN_WORKER && !canvas.isConnected)) return null;
+	return new BoneInstance(sp, cfg, attack || materials, canvas, bg, menu);
 }
 
 /** 每个武将的骨骼参数 */
@@ -691,7 +728,7 @@ const BONES = {
 	shuoye_sunhanhua: {
 		dir: SPINE_ROOT + "/sunhanhua",
 		name: "XingXiang",
-		// 仅供菜单：从原图无损打包 skin_1 的初始附件和 DaiJi 全部换图关键帧，
+		// 菜单和电脑端牌桌待机共用：从原图无损打包 skin_1 的初始附件和 DaiJi 全部换图关键帧，
 		// 共 274 个区域。沿用 XingXiang.skel，攻击等其他动作必须读取完整图集。
 		menuAtlas: "DaiJi",
 		idle: "DaiJi",
@@ -767,13 +804,33 @@ function pose(sp, sk, clip, t, alpha = 1) {
 	if (anim) anim.apply(sk, -1, clamp(t) * anim.duration, false, null, alpha,
 		alpha === 1 ? sp.MixPose.setup : sp.MixPose.current, sp.MixDirection.in);
 }
+function measureView(view, starting) {
+	if (view.flight) {
+		view.cssW = view.cssH = view.flight.size;
+		view.lastMeasure = performance.now();
+		return;
+	}
+	const box = view.canvas.parentElement;
+	// 电脑端弹窗从半尺寸放大。入场按布局尺寸绘制，动画结束再校准自定义缩放。
+	if (DESKTOP_CLIENT && view.surface && (starting || view.settleAt)) {
+		const zoom = box.currentCSSZoom || 1;
+		view.cssW = Math.round(box.offsetWidth * zoom);
+		view.cssH = Math.round(box.offsetHeight * zoom);
+	} else {
+		const r = box.getBoundingClientRect();
+		view.cssW = Math.round(r.width);
+		view.cssH = Math.round(r.height);
+	}
+	view.lastMeasure = performance.now();
+}
 class BoneInstance {
-	constructor(sp, cfg, materials, canvas, bg) {
+	constructor(sp, cfg, materials, canvas, bg, menu) {
 		this.sp = sp;
 		this.cfg = cfg;
 		this.isSun = cfg.dir === BONES[SUN].dir;
 		this.canvas = canvas;
-		if (core.canvas.transferToImageBitmap) {
+		// 牌桌头像和出框共用 GL 画布，按头像范围复制，避免同时传递多张全屏位图。
+		if (core.canvas.transferToImageBitmap && (!DESKTOP_CLIENT || cfg.full || (menu && !IN_WORKER))) {
 			try { this.bitmap = canvas.getContext("bitmaprenderer"); } catch {}
 		}
 		if (!this.bitmap) this.ctx = canvas.getContext("2d");
@@ -790,7 +847,7 @@ class BoneInstance {
 		this.action = null;
 		this.seal = null;
 		this.fail = e => { warnOnce("绘制失败", e); this.dispose(); };
-		if (typeof ResizeObserver !== "undefined") {
+		if (!IN_WORKER && typeof ResizeObserver !== "undefined") {
 			this.resize = new ResizeObserver(() => {
 				if (this.disposed || !live.has(this)) return;
 				this.measure();
@@ -799,31 +856,15 @@ class BoneInstance {
 		}
 	}
 	measure(starting = false) {
-		if (this.flight) {
-			this.cssW = this.cssH = this.flight.size;
-			this.lastMeasure = performance.now();
-			return;
-		}
-		const box = this.canvas.parentElement;
-		// 电脑端弹窗从半尺寸放大。入场按布局尺寸绘制，动画结束再校准自定义缩放。
-		if (DESKTOP_CLIENT && this.surface && (starting || this.settleAt)) {
-			const zoom = box.currentCSSZoom || 1;
-			this.cssW = Math.round(box.offsetWidth * zoom);
-			this.cssH = Math.round(box.offsetHeight * zoom);
-		} else {
-			const r = box.getBoundingClientRect();
-			this.cssW = Math.round(r.width);
-			this.cssH = Math.round(r.height);
-		}
-		this.lastMeasure = performance.now();
+		measureView(this, starting);
 	}
 	start() {
 		if (this.disposed || !canPlay()) return;
 		if (!live.has(this)) {
 			this.lastTime = 0;
-			this.measure(true);
+			if (!IN_WORKER) this.measure(true);
 			// 原生界面入场有 300～500ms 的 transform 缩放，ResizeObserver 不报告它。
-			if (this.surface) this.settleAt = this.lastMeasure + (DESKTOP_CLIENT ? 550 : 360);
+			if (!IN_WORKER && this.surface) this.settleAt = this.lastMeasure + (DESKTOP_CLIENT ? 550 : 360);
 			live.add(this);
 		}
 		this.next = 0;
@@ -831,8 +872,8 @@ class BoneInstance {
 	}
 	stop() {
 		const running = live.delete(this);
-		if (running && DESKTOP_CLIENT && this.detail && core && !full && !flight) {
-			// 从资料大图切回小卡片时立即收回大缓冲，避免每张小卡继续传整幅大图。
+		if (running && DESKTOP_CLIENT && (this.detail || this.cfg.full) && core && !full && !flight) {
+			// 资料大图或出框结束后，下一张小立绘就能收回大缓冲。
 			core.wide = core.tall = -Infinity;
 		}
 		if (!live.size) stopTick();
@@ -843,7 +884,7 @@ class BoneInstance {
 		this.stop();
 		this.resize?.disconnect();
 		this.canvas.width = this.canvas.height = 1;
-		this.glow?.remove();
+		if (!IN_WORKER) this.glow?.remove();
 		this.bg = this.main = this.ctx = this.bitmap = this.glow = null;
 	}
 	react(key, value) {
@@ -854,7 +895,7 @@ class BoneInstance {
 			const index = value % 10;
 			this.seal = MARKS[index] ? { index, time: now } : null;
 			if (!this.seal && this.glow) {
-				this.glow.remove();
+				if (!IN_WORKER) this.glow.remove();
 				this.glow = null;
 			}
 		}
@@ -918,15 +959,15 @@ class BoneInstance {
 		const { index, time } = this.seal;
 		const t = (now - time) / 810;
 		if (t >= 1) {
-			this.glow?.remove();
+			if (IN_WORKER) self.postMessage({ type: "sealEnd", id: this.id, sealId: this.sealId });
+			else this.glow?.remove();
 			this.glow = this.seal = null;
 			return;
 		}
 		const { main, canvas } = this;
 		if (!this.glow) {
-			const el = this.glow = document.createElement("canvas");
-			el.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;mix-blend-mode:screen;";
-			canvas.parentElement.appendChild(el);
+			if (IN_WORKER) return;
+			this.glow = makeGlow(canvas);
 		}
 		if (this.glow.width !== w) this.glow.width = w;
 		if (this.glow.height !== h) this.glow.height = h;
@@ -952,21 +993,21 @@ class BoneInstance {
 	}
 	frame(now) {
 		const { canvas, cfg, bg, main, ctx } = this;
-		if (!canvas.isConnected) { this.fail(); return; }
+		if (!IN_WORKER && !canvas.isConnected) { this.fail(); return; }
 		if (this.flight && !updateFlight(this.flight, now)) return;
 		const active = cfg.full || this.action || this.seal;
 		// 电脑端选将、武将列表和详情最高 120 帧，牌桌、出框和移动端仍为 60 帧。
-		const step = this.fastPreview ? PREVIEW_STEP : 1000 / 60;
+		const step = this.fastPreview ? PREVIEW_STEP : TABLE_STEP;
 		this.next = (this.next && now - this.next < step ? this.next : now) + step;
 		// 补帧刚画完时，排队的刷新时间戳可能更早。留出间隔，防止立刻再画一遍。
-		if (this.fastPreview) this.next = Math.max(this.next, now + step / 2);
-		if ((this.settleAt && now >= this.settleAt) || (!this.resize && now - this.lastMeasure > 1200)) {
+		if (DESKTOP_CLIENT && now - core.extraRefreshAt < 250) this.next = Math.max(this.next, now + step / 2);
+		if ((this.settleAt && now >= this.settleAt) || (!IN_WORKER && !this.resize && now - this.lastMeasure > 1200)) {
 			this.settleAt = 0;
 			this.measure();
 		}
 		if (this.cssW < 2 || this.cssH < 2) return;
 		// 详情单独按屏幕密度超采样，小头像和出框动作各用自己的像素预算。
-		const dpr = window.devicePixelRatio || 1;
+		const dpr = (IN_WORKER ? this.dpr : window.devicePixelRatio) || 1;
 		const sunAttack = this.isSun && cfg.full;
 		const original = sunAttack && !session.low;
 		// 孙寒华出框按原版屏幕密度绘制。低性能模式使用此前普通档的像素预算。
@@ -995,8 +1036,9 @@ class BoneInstance {
 				canvas.height = buffer.height;
 				this.outW = w;
 				this.outH = h;
-				canvas.style.width = (100 * buffer.width / w) + "%";
-				canvas.style.height = (100 * buffer.height / h) + "%";
+				const width = 100 * buffer.width / w, height = 100 * buffer.height / h;
+				if (IN_WORKER) self.postMessage({ id: this.id, type: "size", width, height });
+				else setOutputSize(canvas, width, height);
 			}
 			this.bitmap.transferFromImageBitmap(buffer.transferToImageBitmap());
 		} else {
@@ -1004,6 +1046,8 @@ class BoneInstance {
 			if (canvas.height !== h) canvas.height = h;
 			ctx.clearRect(0, 0, w, h);
 			ctx.drawImage(core.canvas, 0, 0, w, h, 0, 0, w, h);
+			this.outW = w;
+			this.outH = h;
 		}
 		if (this.seal) this.lightSeal(now, w, h);
 		if (this.onFirstFrame) {
@@ -1013,6 +1057,285 @@ class BoneInstance {
 		}
 	}
 }
+
+/* ---------------- 电脑端：立绘共享绘制线程，孙寒华出框按需单独加载 ---------------- */
+// 每个画布只交接一次。主线程管理可见性、位置和音效，逐帧计算与提交都留在绘制线程。
+let noWorker = false;
+function startRenderer(token) {
+	if (!DESKTOP_CLIENT || noWorker || token.worker || typeof Worker !== "function" || typeof OffscreenCanvas === "undefined" ||
+		!HTMLCanvasElement.prototype.transferControlToOffscreen) return;
+	try {
+		token.views = new Map();
+		token.serial = 0;
+		token.worker = openRenderer(token, false);
+	} catch {
+		noWorker = true;
+	}
+}
+function openRenderer(token, attackOnly) {
+	const assetURL = new URL(lib.assetURL || ".", document.baseURI).href;
+	const worker = new Worker(import.meta.url, { type: "module", name: attackOnly ? "孙寒华出框" : "朔夜骨骼" });
+	const active = () => valid(token) && (worker === token.worker || worker === token.attackWorker);
+	worker.onerror = worker.onmessageerror = event => {
+		if (!active()) return;
+		event.preventDefault();
+		recoverRenderer(token, event.message);
+	};
+	worker.onmessage = ({ data }) => {
+		if (!active()) return;
+		if (data.type === "error") return recoverRenderer(token, data.error);
+		if (data.type === "ready") { clearTimeout(worker.starting); return; }
+		const view = token.views.get(data.id);
+		if (!view) return;
+		if (data.type === "loaded") view.ready(view);
+		if (data.type === "first") {
+			view.onFirstFrame?.();
+			view.onFirstFrame = null;
+		}
+		if (data.type === "done") view.onComplete?.();
+		if (data.type === "sealEnd" && view.sealId === data.sealId) {
+			view.glow?.remove();
+			view.glow = null;
+		}
+		if (data.type === "size") setOutputSize(view.canvas, data.width, data.height);
+	};
+	worker.starting = setTimeout(() => { if (active()) recoverRenderer(token); }, 5000);
+	worker.postMessage({ type: "init", assetURL,
+		mobile: token.mobile, low: token.low, hidden: document.hidden, attackOnly });
+	return worker;
+}
+function closeWorker(worker) {
+	if (!worker) return;
+	clearTimeout(worker.starting);
+	worker.terminate();
+}
+function closeRenderer(token) {
+	closeWorker(token.worker);
+	closeWorker(token.attackWorker);
+	token.worker = token.attackWorker = null;
+	for (const view of token.views.values()) view.ready(null);
+	token.views.clear();
+}
+
+function recoverRenderer(token, error) {
+	// 转交后的原画布不能再创建上下文。整批换回本地画布，本局不再重试。
+	if (!valid(token) || noWorker) return;
+	noWorker = true;
+	warnOnce("独立绘制不可用，已切换本地绘制", error);
+	shutdown();
+	setEnabled(true);
+	prepareDesktopPreviews(session);
+}
+function setOutputSize(canvas, width, height) {
+	canvas.style.width = width + "%";
+	canvas.style.height = height + "%";
+}
+function makeGlow(canvas) {
+	const el = document.createElement("canvas");
+	el.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;mix-blend-mode:screen;";
+	canvas.parentElement.appendChild(el);
+	return el;
+}
+class DesktopView {
+	constructor(token, cfg, canvas, menu, ready) {
+		this.cfg = cfg;
+		this.canvas = canvas;
+		this.isSun = cfg.dir === BONES[SUN].dir;
+		this.token = token;
+		// 只有孙寒华真正上场才准备大招。单独上传十四页原图，避免打断两人的待机动作。
+		this.usesAttack = this.isSun && !menu;
+		if (this.usesAttack) token.attackWorker ||= openRenderer(token, true);
+		this.worker = this.isSun && cfg.full ? token.attackWorker : token.worker;
+		this.id = ++token.serial;
+		this.sealId = 0;
+		this.ready = ready;
+		token.views.set(this.id, this);
+		const output = canvas.transferControlToOffscreen();
+		this.send("create", { cfg, canvas: output, menu }, [output]);
+	}
+	send(type, args, transfer) {
+		if (valid(this.token)) this.worker.postMessage({ id: this.id, type, ...args }, transfer);
+	}
+	measure(starting = false) {
+		if (!live.has(this)) return;
+		measureView(this, starting);
+		this.send("measure", { width: this.cssW, height: this.cssH, dpr: devicePixelRatio });
+	}
+	start() {
+		if (this.disposed || !canPlay() || live.has(this)) return;
+		live.add(this);
+		this.measure(true);
+		if (this.surface) {
+			this.settleAt = setTimeout(() => { this.settleAt = 0; this.measure(); }, 550);
+		}
+		if (!this.flight && typeof ResizeObserver !== "undefined") {
+			this.resize ||= new ResizeObserver(() => this.measure());
+			this.resize.observe(this.canvas.parentElement);
+		}
+		const f = this.flight;
+		if (f) {
+			this.onComplete = () => endFlight(f);
+			this.onFirstFrame = () => {
+				if (flight !== f) return;
+				f.started = true;
+				f.state.inst?.stop();
+				animateFlight(f);
+			};
+		}
+		this.send("start", { surface: this.surface, detail: this.detail, fastPreview: this.fastPreview,
+			flight: f && { key: f.key, clip: f.clip, length: f.length, start: f.start + performance.timeOrigin, owner: f.state.inst?.id } });
+	}
+	stop() {
+		if (!live.delete(this)) return;
+		clearTimeout(this.settleAt);
+		this.settleAt = 0;
+		this.resize?.disconnect();
+		this.send("stop");
+	}
+	dispose() {
+		if (this.disposed) return;
+		this.disposed = true;
+		this.stop();
+		this.glow?.remove();
+		this.send("dispose");
+		this.token.views.delete(this.id);
+		if (this.usesAttack && this.token.attackWorker && ![...this.token.views.values()].some(v => v.usesAttack)) {
+			closeWorker(this.token.attackWorker);
+			this.token.attackWorker = null;
+		}
+	}
+	react(key, value) {
+		if (key === "seal") {
+			this.glow?.remove();
+			this.glow = null;
+			if (MARKS[value % 10]) {
+				this.glow = makeGlow(this.canvas);
+				const glow = this.glow.transferControlToOffscreen();
+				this.send("react", { key, value, glow, sealId: ++this.sealId }, [glow]);
+				return;
+			}
+		}
+		this.send("react", { key, value });
+	}
+}
+// 四个区间与 updateFlight 使用同一条平滑曲线。由合成器移动外层，主线程忙时也不会定在原地。
+function animateFlight(item) {
+	const { stage, start, length, key, initial, state } = item;
+	const [up, back] = flightTiming(key);
+	const rest = "translate3d(" + (item.fromX - item.x) + "px," + (item.fromY - item.y) + "px,0) scale(" + initial + ")";
+	const easing = "cubic-bezier(.333333333,0,.666666667,1)";
+	const animate = (node, prop, a, b, rise, fall) => node.animate([
+		{ [prop]: a, offset: 0, easing }, { [prop]: b, offset: rise },
+		{ [prop]: b, offset: 1 - fall, easing }, { [prop]: a, offset: 1 },
+	], { duration: length, delay: start - performance.now(), fill: "both" });
+	item.motion = [
+		animate(stage, "transform", rest, "translate3d(0,0,0) scale(1)", up, back),
+		animate(stage, "opacity", 0, 1, .076, .089),
+	];
+	if (state.canvas) item.motion.push(animate(state.canvas, "opacity", 1, 0, .076, .089));
+}
+
+
+function rendererFailed(error) {
+	self.postMessage({ type: "error", error: String(error?.message || error || "WebGL") });
+}
+async function renderMessage({ data: msg }) {
+	const { type, id } = msg;
+	if (type === "init") {
+		if (!self.requestAnimationFrame || !self.createImageBitmap) throw new Error("缺少离屏绘制接口");
+		session = { ...msg, signal: new AbortController().signal };
+		self.postMessage({ type: "ready" });
+		if (msg.attackOnly) {
+			const cfg = BONES[SUN], sp = await loadRuntime(session);
+			await getMaterials(cfg, cfg.name, session, ensureCore(sp));
+		}
+		return;
+	}
+	if (type === "warm") return prepareDesktopPreviews(session);
+	if (type === "hidden") {
+		session.hidden = msg.hidden;
+		if (session.hidden) stopTick();
+		return;
+	}
+	if (type === "tune") {
+		for (const { inst } of mounted.values()) {
+			if (inst?.isSun && !inst.cfg.full) inst.cfg = msg.cfg;
+		}
+		return;
+	}
+	if (type === "create") {
+		const { cfg, canvas, menu } = msg;
+		const state = { cfg, player: !menu && !cfg.full, loading: true };
+		mounted.set(id, state);
+		const inst = state.inst = await createInstance(cfg, canvas, menu);
+		state.loading = false;
+		inst.id = id;
+		inst.fail = rendererFailed;
+		inst.onFirstFrame = () => self.postMessage({ id, type: "first" });
+		self.postMessage({ id, type: "loaded" });
+		return;
+	}
+	const inst = mounted.get(id)?.inst;
+	if (!inst) return;
+	switch (type) {
+		case "measure":
+			inst.cssW = msg.width;
+			inst.cssH = msg.height;
+			inst.dpr = msg.dpr;
+			break;
+		case "start": {
+			inst.surface = msg.surface;
+			inst.detail = msg.detail;
+			inst.fastPreview = msg.fastPreview;
+			if (msg.flight) {
+				flight = inst.flight = { ...msg.flight, inst, start: msg.flight.start - performance.timeOrigin };
+			} else if (inst.cfg.full) {
+				full = { inst };
+				inst.main.state.addListener({ complete: () => queueMicrotask(() => finishRender(inst)) });
+				inst.main.state.setAnimation(0, inst.cfg.attack, false);
+			}
+			inst.start();
+			break;
+		}
+		case "stop": inst.stop(); break;
+		case "react":
+			if (msg.key === "seal") {
+				inst.glow = msg.glow;
+				inst.sealId = msg.sealId;
+			}
+			inst.react(msg.key, msg.value);
+			break;
+		case "dispose":
+			if (inst.surface && session.previewUntil) session.previewUntil = performance.now() + PREVIEW_TTL;
+			if (full?.inst === inst) full = null;
+			if (flight?.inst === inst) flight = null;
+			inst.dispose();
+			if (session.attackOnly && core) core.canvas.width = core.canvas.height = 8;
+			mounted.delete(id);
+			releaseLater();
+			break;
+	}
+}
+function finishRender(inst) {
+	if (full?.inst === inst) full = null;
+	if (flight?.inst === inst) flight = null;
+	inst.stop();
+	self.postMessage({ type: "done", id: inst.id });
+}
+function renderFlight(item, now) {
+	const t = (now - item.start) / item.length;
+	if (t >= 1 || item !== flight) { finishRender(item.inst); return false; }
+	if (t < 0) { item.inst.next = item.start; return false; }
+	if (!item.started) {
+		item.started = true;
+		const owner = mounted.get(item.owner)?.inst;
+		const idle = owner?.main?.state.getCurrent(0);
+		if (idle) item.inst.main.state.getCurrent(0).trackTime = idle.trackTime;
+		owner?.stop();
+	}
+	return sampleFlight(item, t);
+}
+if (IN_WORKER) self.onmessage = event => renderMessage(event).catch(rendererFailed);
 
 /* ---------------- 头像与选将页 ---------------- */
 const surfaceSelector = '[style*="shuoye_sunhanhua."],[style*="shuoye_puni."],img[src*="shuoye_sunhanhua."],img[src*="shuoye_puni."]';
@@ -1199,6 +1522,7 @@ function startView(s) {
 function sync(s) {
 	if (mounted.get(s.host) !== s || s.failed) return;
 	if (!visible(s)) {
+		if (s.effect && session?.worker && (!s.host.isConnected || !revealed(s.player, s.sub))) s.effect.close();
 		if (s.inst) s.inst.stop();
 		// 电脑端面板淡出时停在最后一帧，避免突然切回底图。
 		if (s.box && (s.player || !DESKTOP_CLIENT)) s.box.style.visibility = "hidden";
@@ -1296,6 +1620,8 @@ function discover(node) {
 	if (!id || !node.isConnected) return;
 	const host = node.tagName === "IMG" ? node.parentElement : node;
 	if (!host || host === document.body || host === document.documentElement || mounted.has(host)) return;
+	// 记录栏的缩略图是牌桌头像的静态副本，每次用牌都会新增，不能重复挂载骨骼。
+	if (DESKTOP_CLIENT && host.closest("#historybar")) return;
 	const seat = host.closest(".player");
 	if (seat?.node && (host === seat.node.avatar || host === seat.node.avatar2) && seat.name1) {
 		refreshPlayer(seat);
@@ -1398,6 +1724,7 @@ function endFlight(item = flight, error) {
 	}
 	clearTimeout(item.timeout);
 	item.inst?.dispose();
+	for (const animation of item.motion || []) animation.cancel();
 	item.layer.remove();
 	const s = item.state;
 	if (s.effect === item) {
@@ -1408,7 +1735,11 @@ function endFlight(item = flight, error) {
 	if (session?.pendingProfile) queueSweep(null, true);
 	releaseLater();
 }
+function flightTiming(key) {
+	return key === "beam" ? [.114, .246] : [key === "arrival" ? .265 : .205, .21];
+}
 function updateFlight(item, now) {
+	if (IN_WORKER) return renderFlight(item, now);
 	const { state: s, key, inst, start, length } = item;
 	const t = (now - start) / length;
 	if (flight !== item || t >= 1 || !revealed(s.player, s.sub) ||
@@ -1423,10 +1754,9 @@ function updateFlight(item, now) {
 		const idle = s.inst?.main?.state.getCurrent(0);
 		if (idle) inst.main.state.getCurrent(0).trackTime = idle.trackTime;
 	}
-	const beam = key === "beam";
-	const rise = key === "arrival";
-	const up = smooth(t / (beam ? .114 : rise ? .265 : .205));
-	const back = smooth((1 - t) / (beam ? .246 : .21));
+	const [rise, fall] = flightTiming(key);
+	const up = smooth(t / rise);
+	const back = smooth((1 - t) / fall);
 	const move = up * back;
 	const alpha = smooth(t / .076) * smooth((1 - t) / .089);
 	// 从武将位置向场内升起，完成动作后收回。移动外层，不逐帧改变绘图缓冲区大小。
@@ -1442,6 +1772,10 @@ function updateFlight(item, now) {
 		item.stage.style.opacity = String(alpha);
 		if (s.canvas) s.canvas.style.opacity = String(1 - alpha);
 	}
+	return sampleFlight(item, t);
+}
+function sampleFlight(item, t) {
+	const beam = item.key === "beam";
 	// 魔闪光的蓄力点与旧弹道对齐，其余动作按自身时长采样。
 	item.progress = beam ? (t < .134 ? t / .134 * .42 : .42 + (t - .134) / .866 * .58) : t;
 	item.weight = smooth(t / .12) * smooth((1 - t) / .14);
@@ -1496,6 +1830,10 @@ function launchPuni(player, key, value = 0, target, clock) {
 	stage.style.width = stage.style.height = size + "px";
 	const canvas = document.createElement("canvas");
 	canvas.style.cssText = "position:absolute;inset:0;display:block;pointer-events:none;transition:none;width:100%;height:100%";
+	if (token.worker) {
+		stage.style.willChange = "transform, opacity";
+		stage.style.contain = "strict";
+	}
 	stage.appendChild(canvas);
 	layer.appendChild(stage);
 	// 与降临法阵的显形区间对齐，尤其是圣堂之门把体力抬到八点的连播。
@@ -1504,7 +1842,9 @@ function launchPuni(player, key, value = 0, target, clock) {
 	const item = flight = state.effect = {
 		key, state, clip, layer, stage, size, start, length, x, y,
 		fromX: cx, fromY: cy - a.height * .06, initial: inside(a.height * 1.78 / size, .19, .76),
-		replacesSprite: () => valid(token) && !item.failed && !!(item.inst || item.closed),
+		// 离屏画布确认接管前保留原来的骨骼头像，避免弹道再补画一帧静态分件。
+		replacesSprite: () => valid(token) && !item.failed && !!(item.inst || item.closed ||
+			(token.worker && state.inst && !state.inst.onFirstFrame)),
 		close: () => endFlight(item),
 	};
 	item.timeout = setTimeout(item.close, Math.max(0, start - now) + length + 1700);
@@ -1531,7 +1871,7 @@ function effect(player, key, value, target, clock) {
 	return null;
 }
 
-/* ---------------- 孙寒华出框：独立短画布，仍共用同一个 GL 上下文 ---------------- */
+/* ---------------- 孙寒华出框 ---------------- */
 function endAttack(item = full) {
 	if (!item || full !== item) return;
 	full = null;
@@ -1573,8 +1913,11 @@ async function playAttack(player) {
 		// 只在出框时暂停原头像，保留最后一帧。
 		state.inst?.stop();
 		inst.fail = () => endAttack(item);
-		inst.main.state.addListener({ complete: () => queueMicrotask(() => endAttack(item)) });
-		inst.main.state.setAnimation(0, cfg.attack, false);
+		if (token.worker) inst.onComplete = () => endAttack(item);
+		else {
+			inst.main.state.addListener({ complete: () => queueMicrotask(() => endAttack(item)) });
+			inst.main.state.setAnimation(0, cfg.attack, false);
+		}
 		inst.onFirstFrame = () => {
 			try { game.playAudio(lib.shuoyeSh?.attackAudio || "ext:朔夜/audio/skill/shuoye_sunhanhua_attack1.mp3"); } catch {}
 		};
@@ -1591,7 +1934,7 @@ function attack(player) {
 }
 // 房主即使自己关了骨骼，仍转发必要事件。每个客户端独立判断本地开关。
 function signal(player, key) {
-	if (game.online || _status.video || (!session && !_status.connectMode)) return;
+	if (game.online || engine._status.video || (!session && !engine._status.connectMode)) return;
 	try {
 		game.broadcastAll(function (who, action) {
 			if (action === "sha") lib.shuoyeSpine?.attack(who);
@@ -1608,6 +1951,7 @@ export function openTuner() {
 	// 直接改 BONES 里的参数对象：所有已挂载的实例（牌桌头像 / 选将卡 / 详情页）共用同一份，改一处全部生效
 	const cfg = BONES.shuoye_sunhanhua;
 	if (!cfg) return null;
+	const tune = () => session?.worker?.postMessage({ type: "tune", cfg });
 	if (window.__shuoyeTuner) {
 		try {
 			window.__shuoyeTuner.remove();
@@ -1619,6 +1963,7 @@ export function openTuner() {
 		if (a != null) cfg.avScale = Number(a);
 		if (x != null) cfg.offsetX = Number(x);
 		if (y != null) cfg.offsetY = Number(y);
+		tune();
 		const o = { avScale: cfg.avScale, offsetX: cfg.offsetX, offsetY: cfg.offsetY };
 		console.log("[朔夜·骨骼] 当前参数", JSON.stringify(o));
 		try {
@@ -1630,6 +1975,7 @@ export function openTuner() {
 		const k = key === "size" || key === "avScale" ? "avScale" : key === "x" || key === "offsetX" ? "offsetX" : "offsetY";
 		const step = k === "avScale" ? 0.05 : 0.01;
 		cfg[k] = Number(((Number(cfg[k]) || 0) + step * (d == null ? 1 : d)).toFixed(3));
+		tune();
 		const o = { avScale: cfg.avScale, offsetX: cfg.offsetX, offsetY: cfg.offsetY };
 		console.log("[朔夜·骨骼] 当前参数", JSON.stringify(o));
 		try {
@@ -1685,6 +2031,7 @@ export function openTuner() {
 		if (a != null) b.avScale = Number(a);
 		if (x != null) b.offsetX = Number(x);
 		if (y != null) b.offsetY = Number(y);
+		tune();
 		const o = { bgScale: b.avScale, bgX: b.offsetX || 0, bgY: b.offsetY || 0 };
 		console.log("[朔夜·骨骼] 背景参数", JSON.stringify(o));
 		try {
@@ -1702,6 +2049,7 @@ export function openTuner() {
 		} else {
 			b[k] = Number(((Number(b[k]) || 0) + step * (d == null ? 1 : d)).toFixed(3));
 		}
+		tune();
 		const o = { bgScale: b.avScale, bgX: b.offsetX || 0, bgY: b.offsetY || 0 };
 		console.log("[朔夜·骨骼] 背景参数", JSON.stringify(o));
 		try {
@@ -1737,6 +2085,8 @@ export function openTuner() {
 /* ---------------- 安装与本地开关 ---------------- */
 function visibilityChanged() {
 	if (!session) return;
+	session.worker?.postMessage({ type: "hidden", hidden: document.hidden });
+	session.attackWorker?.postMessage({ type: "hidden", hidden: document.hidden });
 	if (document.hidden) {
 		endFlight();
 		endAttack();
@@ -1755,6 +2105,7 @@ function shutdown() {
 	const token = session;
 	if (!token) return;
 	session = null;
+	if (token.worker) closeRenderer(token);
 	token.controller.abort();
 	token.io?.disconnect();
 	token.mo?.disconnect();
@@ -1804,7 +2155,7 @@ function patchPlayer() {
 	proto.useCard = function (...args) {
 		// 引擎同时支持单对象和位置参数，始终保留原参数、返回值和次数规则。
 		const event = use.apply(this, args);
-		if ((session || _status.connectMode) && (BONES[this.name1 || this.name] || BONES[this.name2])) {
+		if ((session || engine._status.connectMode) && (BONES[this.name1 || this.name] || BONES[this.name2])) {
 			try {
 				const card = event?.card;
 				if (card && !card.storage?.shuoye_pn_moshan && event.skill !== "shuoye_pn_moshan" &&
