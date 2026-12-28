@@ -5635,6 +5635,57 @@ function shuoyeDeathConditionSkills(player) {
     return list;
 }
 
+// 这几种复活/休整会先跳过模式判胜。绝毁封住复活时，也要阻止对应的预留。
+// 不强清 noDieAfter / reserveOut，召唤物、身份延后结算和其他阵亡技仍按原规则处理。
+function shuoyeReservesRevival(skill, player) {
+    switch (skill) {
+        case "tongling力量解放_die": case "tongling力量解放":
+        case "siwanghuigui_yzs_dieBefore": case "siwanghuigui_yzs_revive":
+        case "zshy_AJhuanhun":
+            return true;
+        case "mbmowang": case "qlmowang": case "zshy_mowang":
+            return player.getStorage(skill.replace("mowang", "danggu")).length > 0;
+        case "zhuanshi_yzs_die":
+            // 【转世】只屏蔽 dieAfter2。保留其他模式的免击杀奖惩，单挑须能换将。
+            return get.mode() === "single" && _status.mode === "normal";
+        default:
+            return false;
+    }
+}
+// 单挑与对决把替补出场排在 die 的同级队列，await die 返回前它就会执行。
+// 只在同席替补真正出场时解除复活封锁，不能提前放行死者的 dieAfter 技能。
+function shuoyeAllowReplacement(death) {
+    const seat = death.player;
+    const replacement = death.parent?.next.find(next =>
+        (next.name === "replacePlayerSingle" && next.player === seat) ||
+        (["replacePlayer", "replacePlayerTwo"].includes(next.name) && next.source === seat));
+    if (!replacement) return;
+    replacement.insert(async function (event) {
+        const death = event.shuoyeDeath;
+        if (!death.player.isDead()) return;
+        death.shuoyeReplacing = true;
+        game.broadcastAll(function (p) { p._shuoyeForceDying = false; }, death.player);
+    }, { shuoyeDeath: death });
+}
+function shuoyeGuardForcedDeath(die) {
+    const trigger = die.trigger;
+    // 只在主机上处理这一次 die，局部方法不随事件序列化。
+    Object.defineProperty(die, "trigger", {
+        configurable: true, writable: true,
+        value(name) {
+            const queue = trigger.apply(this, arguments);
+            if (name === "dieBefore" || name === "dieAfter") {
+                for (const group of queue?.doingList || []) {
+                    group.todoList = group.todoList.filter(item =>
+                        item.player !== this.player || !shuoyeReservesRevival(item.skill, this.player));
+                }
+            }
+            if (name === "dieAfter" && ["single", "versus"].includes(get.mode())) shuoyeAllowReplacement(this);
+            return queue;
+        },
+    });
+}
+
 // 强制阵亡：无视免死 / 复活 / 存档类的「死亡条件」
 async function shuoyeForceDeath(target, source) {
     if (!target || target.isDead() || !target.isAlive()) return false;
@@ -5679,6 +5730,7 @@ async function shuoyeForceDeath(target, source) {
         evt.untrigger = () => {};
         evt.filterStop = () => false;
         evt.shuoyeForceDie = true;
+        shuoyeGuardForcedDeath(evt);
         return evt;
     };
     // 被“非 revive 方式”的免死从死亡名单里拉回时（只改 class / 不改名单），先清理名单再重杀，
@@ -5708,13 +5760,17 @@ async function shuoyeForceDeath(target, source) {
             const evt = dieOnce();
             if (!evt) break;
             await evt;
+            if (evt.shuoyeReplacing) {
+                banned.length = 0; // 旧将的技能不能还给替补，也不要重杀替补。
+                return true;
+            }
         }
     } finally {
         // 解除复活封锁（广播，保持客机一致）
         try {
-            game.broadcastAll(function (p, flag) {
-                if (p) p._shuoyeForceDying = flag;
-            }, target, false);
+            if (target._shuoyeForceDying) game.broadcastAll(function (p) {
+                if (p) p._shuoyeForceDying = false;
+            }, target);
         } catch (e) {}
         // 没死成：把无视掉的技能还回去
         if (!target.isDead() && target.isAlive() && banned.length) {
