@@ -456,6 +456,27 @@ async function resolveArceusChoice(event, trigger, player) {
     trigger.cancel();
   }
 }
+// 鸽府【时序】手选返回阶段名，旧版 AI 返回 [阶段名, 显示文字]。
+// 在原技能计算消耗前统一格式，避免整行误扣蓄力，或把数组写进引擎的 phaseList。
+function resolveShixuOrder(event, option) {
+  if (option.state !== "end" || !event.result?.bool) return;
+  const row = event.result.moved?.[0];
+  const order = Array.isArray(row) ? row.map(item => Array.isArray(item) ? item[0] : item) : [];
+  // 额外阶段可能重名，逐个匹配才能保证没有丢阶段或凭空增加阶段。
+  const remaining = event._origin.slice();
+  let cost = 0;
+  for (const [i, phase] of order.entries()) {
+    const index = remaining.indexOf(phase);
+    if (index < 0) {
+      event.result = { bool: false };
+      return;
+    }
+    remaining.splice(index, 1);
+    if (phase !== event._origin[i]) cost++;
+  }
+  if (!order.length || remaining.length || cost > event._margin) event.result = { bool: false };
+  else event.result.moved[0] = order;
+}
 // 作者包旧版【叛徒】在发牌后直接删座再建孙策，开局事件、game.me 和首领仍指向旧座。
 // 按叛徒本人记住这场对局，普通灭霸先换将后，同批其他座位也必须走同一套换将流程。
 const titanTraitors = new WeakSet();
@@ -499,6 +520,12 @@ function installMiebaGuards() {
   events.start = function () {
     if (this.name === "lose") protectLoss(this);
     if (this.name === "无相无形_skill") adaptArceusChoice(this);
+    // 只处理结算端的这次选择。钩子不进 _set，也不随父事件发给客机。
+    if (this.name === "chooseToMove" && !game.online && this.parent?.name === "cxm_shixu_order" &&
+        Array.isArray(this._origin) && Number.isFinite(this._margin)) {
+      this.pushHandler("onChooseToMove", resolveShixuOrder);
+      Object.defineProperty(this, "onChooseToMove", { enumerable: false });
+    }
     if (this.name === "trigger" && this.skill === "_zzpt1" && isTitanTraitorMatch(this)) {
       // 在本体弹出技能名之前拦截，免得受虚界保护的角色每回合重复发动空效果。
       if (lib.shuoyeWj?.isXujie(this.player)) this.cancelled = true;

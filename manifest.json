@@ -1,6 +1,6 @@
 {
   "version": "0.1.77",
-  "update": "新增静默更新，无限手套特效",
+  "update": "修复bug",
   "files": {
     "audio/altair/bgm/gravityWall.mp3": "9e2e95e3e490fa05f77a150ab31e2f6a4afc89e1",
     "audio/altair/bgm/shout.mp3": "2677dd7d8b779bf627ec5fdce0940463352c1b7a",
@@ -495,7 +495,7 @@
     "character/lusijian.js": "bafbee1c570194340bdef4401044ab65d6b92fb6",
     "character/lusijianVfx.js": "ee39199cfd5c09b14aa83ebbcf747b7b9397cf88",
     "character/lusijianWriting.js": "8d97444528e82d7254d31536b7e3ddfdebc4d402",
-    "character/mieba.js": "f73725f3cef4281b97892c863a67a9e957eb066f",
+    "character/mieba.js": "d706cbfdf6cb16dcdfaa4f5eded15a37a544c226",
     "character/miebaAI.js": "767a9a6647d33a7159d58920e6c85070209dd7bb",
     "character/miebaAsh.js": "125ea0cac02c42a097dafd6fe3d3be5192718f86",
     "character/miebaControl.js": "d5a03232202467ff4c830de05c50181a6c092a51",
