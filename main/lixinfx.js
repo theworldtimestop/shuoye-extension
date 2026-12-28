@@ -1590,11 +1590,8 @@ async function changeForm(player, formId) {
 	}
 }
 
-// ---------------------------------------------------------------- 隐藏形态（与【祈本里香】同款做法）
-// 光明神/弑杀神不进武将包（lib.characterPack），只注入 lib.character；
-// 平时带 unseen 标记 + characterFilter 全关，武将界面与选将都看不到，
-// 但【一念】变身走 changeCharacter → 直读 lib.character，不受影响。
-// 开启「李信调试」后恢复可见（见 syncLixinPackVisibility）。
+// ---------------------------------------------------------------- 李信形态
+// 调试和录像时随朔夜正式导入，平时只在 lib.character 中保留【一念】所需的隐藏数据。
 const HIDDEN_FORMS = [FORM_GUANG, FORM_AN];
 const HIDDEN_FORM_DATA = {
 	[FORM_GUANG]: [
@@ -1622,50 +1619,49 @@ const HIDDEN_FORM_DATA = {
 	],
 };
 
+function showLixinForms() {
+	return !!lib.config.extension_朔夜_lixin_debug || !!_status.video;
+}
+
+export function getLixinPackForms() {
+	return showLixinForms() ? HIDDEN_FORM_DATA : {};
+}
+
 function ensureHiddenForms() {
-	try {
-		if (!lib.character) {
-			return;
+	for (const id of HIDDEN_FORMS) {
+		if (!lib.character[id]) {
+			lib.character[id] = HIDDEN_FORM_DATA[id];
+			lib.character[id].isUnseen = true;
 		}
-		for (const id of HIDDEN_FORMS) {
-			if (!lib.character[id]) {
-				lib.character[id] = HIDDEN_FORM_DATA[id].slice();
-				lib.character[id][3] = HIDDEN_FORM_DATA[id][3].slice();
-				lib.character[id][4] = HIDDEN_FORM_DATA[id][4].slice();
-			}
-		}
-	} catch (e) {}
+	}
 }
 
 function syncLixinPackVisibility() {
-	try {
+	const pack = lib.characterPack?.shuoye;
+	if (!showLixinForms()) {
 		ensureHiddenForms();
-		// 录像复现时也把隐藏形态放回包里，保证候选池和正常选将一致
-		const show = !!lib.config.extension_朔夜_lixin_debug || (typeof _status !== "undefined" && !!_status.video);
-		// 状态没变就别反复增删 lib.characterPack（低频定时器会一遍遍调到这里）
-		if (syncLixinPackVisibility._show === show) {
-			return;
-		}
-		syncLixinPackVisibility._show = show;
-		const pack = lib.characterPack && lib.characterPack.shuoye;
 		for (const id of HIDDEN_FORMS) {
-			const info = lib.character && lib.character[id];
-			if (info) {
-				// unseen 标记：选将弹窗/候选池都看这个
-				info.isUnseen = !show;
-			}
-			if (!pack) {
-				continue;
-			}
-			if (show) {
-				if (!pack[id] && info) {
-					pack[id] = info;
-				}
-			} else if (pack[id]) {
-				delete pack[id];
-			}
+			lib.character[id].isUnseen = true;
+			if (pack) delete pack[id];
 		}
-	} catch (e) {}
+		return;
+	}
+	// precontent 早于武将包加载。首次登记交给 character/index.js，之后只补实际缺项。
+	if (!pack) return;
+	for (const id of HIDDEN_FORMS) {
+		if (pack[id]?.isUnseen === false && lib.character[id]?.isUnseen === false) continue;
+		pack[id] ??= HIDDEN_FORM_DATA[id];
+		pack[id].isUnseen = false;
+		// 尊重本体的武将包启用状态，禁用朔夜时不单独放出两名李信。
+		if (!lib.character[FORM_LIXIN]) continue;
+		lib.character[id] ??= pack[id];
+		lib.character[id].isUnseen = false;
+		// 当场打开调试不会再跑本体 loadCharacter，补齐技能索引和「仅点将可用」。
+		lib.skilllist.addArray(lib.character[id].skills);
+		if (lib.config.forbidai_user_shuoye || lib.config.forbidai_user?.includes(id)) {
+			lib.config.forbidai.add(id);
+		}
+	}
 }
 
 // ---------------------------------------------------------------- 安装
@@ -1851,7 +1847,6 @@ export function installLixinFx() {
 
 	// 隐藏形态：启动即同步一次，并在每次武将包加载完成后重新同步（覆盖武将界面/联机选将）
 	try {
-		ensureHiddenForms();
 		syncLixinPackVisibility();
 		if (
 			lib.element &&

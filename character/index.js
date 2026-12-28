@@ -17,6 +17,7 @@ import characterReplaces from "./characterReplace.js";
 import dynamicTranslates from "./dynamicTranslate.js";
 import voices from "./voices.js";
 import { characterSort, characterSortTranslate } from "./sort.js";
+import { getLixinPackForms } from "../main/lixinfx.js";
 import { installSpineAvatar } from "./spineAvatar.js";
 import { characters as epicCharacters, skills as epicSkills, translates as epicTranslates, titles as epicTitles } from "./epicThree.js";
 // 【维吉尔】并入本包（技能见 weijier_skill.js / weijier_equip.js，补丁与公共函数见 weijier_lib.js）
@@ -30,7 +31,7 @@ game.import("character", function () {
 	const shuoye = {
 		name: "shuoye",
 		connect: true,
-		character: { ...mb.characters, ...altair.characters, ...characters, ...epicCharacters, ...wjCharacters, ...izCharacters, ...hyCharacters },
+		character: { ...mb.characters, ...altair.characters, ...characters, ...getLixinPackForms(), ...epicCharacters, ...wjCharacters, ...izCharacters, ...hyCharacters },
 		characterSort: {
 			shuoye: characterSort,
 		},

@@ -1,4 +1,4 @@
-import { lib, game } from "noname";
+import { lib, game, ui } from "noname";
 import update, { pendingVersion, updateStatus, cancelUpdate, startAutoUpdate, stopAutoUpdate } from "../update.js";
 import { EXTENSION_VERSION } from "../version.js";
 
@@ -118,6 +118,22 @@ export const config = {
         name: "李信调试",
         init: false,
         intro: "关闭时，光明神·李信与弑杀神·李信为隐藏形态，不会出现在选将列表，只能通过【一念】变身进入；开启后二者作为可选武将出现在「观星」分区，便于单独调试。",
+        onclick(enabled) {
+            game.saveExtensionConfig("朔夜", "lixin_debug", enabled);
+            lib.lsxFx?.syncPackVisibility?.();
+            // 本体缓存已打开的武将页。只重建朔夜这一页，未打开的页面会按新名单初始化。
+            for (const menu of [ui.menuContainer, ui.connectMenuContainer]) {
+                for (const tab of menu?.querySelectorAll(".menu-tab > *") || []) {
+                    const nodes = tab._link?.firstChild?.children;
+                    if (!nodes) continue;
+                    const pack = Array.from(nodes).find(node => node.mode === "shuoye");
+                    if (pack?.link && typeof pack._initLink === "function") {
+                        pack.link.replaceChildren();
+                        pack._initLink();
+                    }
+                }
+            }
+        },
     },
 }
 
