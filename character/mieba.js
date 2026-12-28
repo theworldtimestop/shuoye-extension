@@ -1,6 +1,6 @@
 import { lib, game, ui, get, _status } from "noname";
 import { protectPhase } from "./weijier_lib.js";
-import { bindBossGear, bound, guardGearMethods, protectLoss, returnGear } from "./miebaEquip.js";
+import { bindBossGear, bossGloveOf, bound, guardGearMethods, protectLoss, returnGear, setBossProgress } from "./miebaEquip.js";
 import { playTitan, landStone } from "./miebaFx.js";
 import { stoneSound } from "./miebaStoneSound.js";
 import { applyScene, sceneSkill } from "./miebaScene.js";
@@ -126,6 +126,7 @@ lib.shuoyeMB = {
   play: playTitan,
   bindBossGear,
   returnGear,
+  setBossProgress,
   snapCost,
   protectsTurn: p => stoneActive(p, 4),
   timeGuard: p => guardFx(p, 3, p),
@@ -224,7 +225,7 @@ const stoneImpact = {
 function salvage() {
   return [...ui.cardPile.childNodes, ...ui.discardPile.childNodes].filter(c => ids.includes(c.name));
 }
-const glove = p => p?.getEquip?.(bossIds[2]) || p?.getEquip?.(ids[2]);
+const glove = p => bossGloveOf(p) || p?.getEquip?.(ids[2]);
 const isBoss = p => !!p.getEquip(bossIds[2]);
 function isTitan(p) {
   const titan = id => id === "shuoye_mieba" || id === "shuoye_mieba_boss";
@@ -458,7 +459,7 @@ function installMiebaGuards() {
 installMiebaGuards();
 function syncStones(p, n, card = glove(p)) {
   if (!card) return;
-  game.broadcastAll(function (c, value) {
+  game.broadcastAll(function (c, value, owner) {
     if (c) {
       c.storage ??= {};
       if (value >= 2 && !(c.storage.mbStones >= 2)) lib.shuoyeMB?.rememberExits?.(c);
@@ -466,7 +467,8 @@ function syncStones(p, n, card = glove(p)) {
       c.storage.mbSnapUnlocked = value >= 7;
       if (value >= 7) lib.shuoyeMB?.play?.primeSnap?.(Math.ceil(game.players.length / 2), !!lib.config.low_performance);
     }
-  }, card, n);
+    if (owner) lib.shuoyeMB?.setBossProgress?.(owner, value);
+  }, card, n, card.name === bossIds[2] ? p : null);
   if (n >= 4) protectPhase(_status.event?.getParent?.("phase", true, true));
   if (!_status.connectMode || game.online || !_status.postReconnect || !card.cardid) return;
   trackStatus();
@@ -1773,7 +1775,7 @@ const xujie = {
   persevereSkill: true
 };
 const bossGlove = "shuoye_mb_boss_glove_skill";
-const bossStones = player => player.getEquip(bossIds[2])?.storage?.mbStones || 0;
+const bossStones = player => bossGloveOf(player)?.storage?.mbStones || 0;
 skills.shuoye_mb_boss_scene = { ...sceneSkill, ...xujie };
 skills.shuoye_mb_boss_tianli = {
   ...xujie,
@@ -1801,8 +1803,9 @@ skills.shuoye_mb_boss_tianli = {
       lib.shuoyeMB?.bindBossGear?.(p);
     }, player);
     if (full) {
-      syncStones(player, 7, cards[2]);
-      if (glove(player) === cards[2]) player.markSkill(gloveSkill(player));
+      const equipped = player.getEquip(bossIds[2]);
+      syncStones(player, 7, equipped || cards[2]);
+      if (equipped) player.markSkill(bossGlove);
       fullStoneFx(player);
     }
   },
@@ -1897,11 +1900,12 @@ translates[recoverId + "_info"] = translates.shuoye_mb_tianli_info;
 translates[activeId] = translates[bossActiveId] = "无限手套";
 for (const [id, use, prefix] of [[ids[2], activeId, ""], [bossIds[2], bossActiveId, tag]]) {
   translates[use + "_info"] = translates[id + "_info"];
-  const describe = p => prefix + description(id, p?.getEquip ? p.getEquip(id)?.storage || {} : undefined);
+  const equipped = p => id === bossIds[2] ? bossGloveOf(p) : p?.getEquip?.(id);
+  const describe = p => prefix + description(id, p?.getEquip ? equipped(p)?.storage || {} : undefined);
   dynamicTranslates[id] = dynamicTranslates[id + "_skill"] = dynamicTranslates[use] = describe;
   // 本体的角色浮窗和装备区走 cardPrompt，牌包预览用的则是另一张同名牌。
   cards[id].cardPrompt = (card, p) => {
-    const equip = p?.getEquip?.(id);
+    const equip = equipped(p);
     if (equip && card && (equip === card || equip[equip.cardSymbol] === card || card.cards?.includes(equip))) {
       return prefix + description(id, equip.storage || {});
     }
