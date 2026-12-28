@@ -63,7 +63,7 @@ function stone(c, x, y, r, col, dim = false) {
     img.width = img.height = 288;
     const b = img.getContext("2d");
     b.lineJoin = "round";
-    if (dim) b.globalAlpha = .34;
+    if (dim) b.globalAlpha = .62;
     paintStone(b, 144, 144, 48, col);
     facets.set(key, img);
   }
@@ -85,8 +85,19 @@ function paintStone(c, x, y, r, col) {
     path(c, [...A[i], ...A[j], ...B[j]], i > 3 ? "#ffffff77" : "#0f032566");
     path(c, [...A[i], ...B[i], ...B[j]], i % 2 ? "#ffffff40" : "#08031750");
   }
-  path(c, B.flat(), null, "#ffffff99", r * .024);
-  glow(c, -.22 * r, -.28 * r, .69 * r, "#ffffff");
+  const core = c.createRadialGradient(-r*.13,-r*.21,1,0,0,r*.8);
+  core.addColorStop(0,"#ffffffbd");
+  core.addColorStop(.38,col + "ae");
+  core.addColorStop(1,"#1b0d33b8");
+  path(c, B.flat(), core, "#ffffff99", r * .024);
+  glow(c, -.25 * r, -.36 * r, .49 * r, "#ffffff", .92);
+  c.rotate(-.41);
+  for (const [u,v,w,h,ink] of [[-.05,-.6,.38,.078,"#fffef1c9"],[-.1,.71,.3,.042,"#fffcdfbb"]]) {
+    c.beginPath();
+    c.ellipse(u*r,v*r,w*r,h*r,0,0,tau);
+    c.fillStyle = ink;
+    c.fill();
+  }
   c.restore();
 }
 export function relic(c, k, owned = 0) {
@@ -283,18 +294,94 @@ function digit(c, x, y, length, spread, bend, width, press = 0, flick = 0, inwar
     if (i === 1 && len > 1) knuckle(c, u + sin(a) * len, v - cos(a) * len, a, w * .94, smooth((nodes[2][5] - .23) / .31) * smooth(len / 14));
   }
 }
+// 前臂的层叠护腕和掌心的日轮镶座不随手指弯曲。在两张小画布上烘好高光、刻线与暗面。
+const plates = [];
+function fixedPlate(c, key, paint) {
+  if (!plates[key]) {
+    const cv = document.createElement("canvas");
+    cv.width = key ? 344 : 534;
+    cv.height = key ? 352 : 762;
+    const b = cv.getContext("2d");
+    b.setTransform(3, 0, 0, 3, cv.width / 2, key ? 73 : 215);
+    b.lineJoin = b.lineCap = "round";
+    paint(b);
+    plates[key] = cv;
+  }
+  const cv = plates[key];
+  c.drawImage(cv, -cv.width / 6, -(key ? 73 : 215) / 3, cv.width / 3, cv.height / 3);
+}
+function bracer(c) {
+  const rim = "#30151a", gilt = "#ffda90";
+  const gilding = band(c,-78,65,76,98,["#40201d","#9f5630","#f6c478","#fff4d6","#db9851","#854025","#4e201c","#b06d38","#fee8b0","#97502c","#271624"]);
+  const depth = band(c,-72,104,63,135,["#190e19","#673127","#c2834a","#6a3124","#261420","#52241b","#c0783d","#2a1421"]);
+  emboss(c, "M-62 48 L62 49 Q55 79 79 151 Q14 187 -6 177 L-78 152 Q-54 82 -62 48Z",depth,rim,2);
+  for (let n = 0; n < 4; n++) {
+    c.save();
+    c.translate(0, 59 + 21 * n);
+    c.scale(.83 + n * .059, 1);
+    emboss(c, "M-73 0 Q-25 29 0 23 Q28 24 73 -2 L77 24 Q18 49 -1 48 Q-31 45 -77 23Z",depth,rim,1.6);
+    emboss(c, "M-71 2 Q-20 28 2 24 Q31 22 71 -1 L74 12 Q28 39 1 41 Q-24 40 -74 14Z",gilding,rim,1.2);
+    emboss(c, "M-70 4 Q-19 30 2 26 Q29 25 71 1 M-73 14 Q-24 41 0 41 L20 37",null,"#ffedb680",1.3);
+    emboss(c, "M-73 9 Q-25 35 0 34 Q29 31 72 7 M-33 31 L-24 33",null,"#55201da8",1.05);
+    emboss(c, "M-72 18 Q-24 45 1 44 Q30 40 74 17",null,"#d99052",.84);
+    for (const side of [-1,1]) {
+      const u = 61*side, v = 12-side;
+      circle(c,u,v,2.4,rim);
+      circle(c,u,v+.2,1.74,"#a25e31");
+      circle(c,u-.52,v-.62,.95,gilt);
+    }
+    c.restore();
+  }
+  emboss(c,"M-80 -44 L-35 -63 L22 -66 L77 -50 L83 10 Q74 61 54 73 L2 103 Q-27 94 -65 70 L-83 1Z",gilding,rim,2);
+  for (const side of [-1,1]) {
+    c.save();
+    c.scale(side,1);
+    for (let j=0; j<3; j++) {
+      c.save();
+      c.translate(-j*5,j*17);
+      emboss(c,"M28 15 Q61 0 81 -13 L75 13 Q56 24 30 43 L7 48Z",gilding,rim,1.55);
+      emboss(c,"M28 28 Q50 14 76 -4 L68 10 L26 39Z",depth);
+      emboss(c,"M33 18 L78 -9 M34 33 L67 11",null,"#ffdfa1",1.1);
+      c.restore();
+    }
+    c.restore();
+  }
+  emboss(c,"M-56 50 Q0 88 56 50 L42 85 L0 113 L-48 85Z",depth,rim,1.2);
+  emboss(c,"M-48 70 L0 102 L47 68 L39 82 L0 108 L-41 82Z",gilding,rim,1);
+}
+function medallion(c) {
+  const gold = band(c,-49,14,54,42,["#632824","#d9995d","#ffecb6","#a85826","#61271e","#dda85c","#fff0b6","#6a3323"]);
+  const shade = band(c,-21,-12,26,68,["#201219","#8a4d29","#341822","#ae6b32","#412126"]);
+  emboss(c,"M-53 -1 L-34 -14 L-18 -10 L0 -19 L25 -11 L35 -14 L53 -1 Q41 24 49 47 L27 70 L0 88 L-24 73 L-48 52 Q-40 19 -53 -1Z",gold,"#381612",1.6);
+  emboss(c,"M-46 3 L-19 -7 L0 -13 L21 -6 L46 3 Q39 21 45 46 L0 79 L-43 49 Q-38 23 -46 3Z",shade,"#ffd78e",1.25);
+  for (const side of [-1,1]) {
+    c.save();
+    c.scale(side,1);
+    emboss(c,"M0 -14 L23 -9 L37 -16 L49 -12 L41 5 L36 25 L42 47 L29 58 L24 43 L8 61 L0 75Z",gold,"#532919",1.15);
+    emboss(c,"M23 -3 L39 -8 L35 9 L38 27 L34 38 L36 47 L20 57Z",shade,"#ffeab5",1.16);
+    emboss(c,"M32 4 L39 -1 M34 11 L44 8 M35 24 L45 20 M33 36 L44 37 M30 49 L43 46 M27 58 L30 63",null,"#461b15",2.3);
+    emboss(c,"M32 3 L39 -2 M34 10 L44 7 M35 23 L44 19 M33 35 L44 36 M30 48 L43 45 M27 57 L30 62",null,"#ffe6a2",1.1);
+    c.restore();
+  }
+  c.translate(0,28);
+  c.scale(.868,1);
+  for (const [r,ink] of [[40,"#40201a"],[39,gold],[37,"#36161c"],[36,gold]]) circle(c,0,0,r,ink);
+  for (let i=0; i<32; i++) {
+    c.rotate(tau/32);
+    path(c,[-1.5,35,0,37.4,1.5,35],i%2 ? "#ffecac" : "#763120");
+  }
+}
 function drawShell(c, bend, pinch, kick) {
   const line = "#241419";
   const plate = (p, f, w = 1.6) => path(c, p, f, line, w);
   const bronze = (x, y, w, h) => metal(c, x - w * .52, y - h * .12, x + w * .52, y + h * .12);
-  const G = bronze(0, 10, 176, 200);
   const joints = [[-60, -44, 89, -.25, 32], [-23, -55, 114, -.092, 36], [17, -59, 124, .052, 37.5], [56, -52, 109, .2, 36.5]];
   const mounts = [];
   c.save();
   c.lineJoin = "round";
   const thumb = smooth((bend - .31) / .69);
   // 甲座固定在虎口下缘与掌甲的交界，两节拇指都从这里伸出。
-  // 只转动指骨，灵魂宝石和通向腕甲的光纹始终固定在掌根。
+  // 只转动指骨，拇指的时间宝石和通向腕甲的光纹始终固定在掌根。
   const tx = 80, ty = 32;
   const aligned = pinch + kick, axis = -.21553 * pinch + .69 * kick;
   const proximal = (.69 - .39 * thumb) * (1 - aligned) + axis;
@@ -328,34 +415,21 @@ function drawShell(c, bend, pinch, kick) {
     else digit(c, X, Y, L, angle, f, W);
     mounts[j] = [X, Y];
   }
-  plate([-58, 53, 62, 55, 78, 153, 0, 179, -75, 153], G);
-  for (let i = 0; i < 4; i++) {
-    let y = 66 + i * 21,
-      B = 60 + i * 5;
-    plate([-B, y, 0, y + 23, B, y, B + 3, y + 19, 0, y + 44, -B - 3, y + 19], bronze(0, y, B * 2, 18));
-    path(c, [-B, y + 4, 0, y + 27, B, y + 4, 0, y + 31], "#ffde84");
-    path(c, [-B, y + 13, 0, y + 36, B, y + 13, 0, y + 41], "#28141a");
-  }
-  plate([-79, -43, -36, -64, 22, -67, 77, -50, 84, 12, 59, 69, 0, 103, -64, 71, -83, 1], G);
-  for (const side of [-1, 1]) {
+  fixedPlate(c, 0, bracer);
+  for (const [x,y] of mounts) {
     c.save();
-    c.scale(side, 1);
-    for (let j = 0; j < 3; j++) {
-      let y = 7 + j * 18;
-      plate([34, y + 9, 80 - 6 * j, y - 18, 75 - 6 * j, y + 6, 24, y + 41], bronze(52, y, 52, 110));
-      path(c, [38, y + 13, 75 - 6 * j, y - 10, 41, y + 21], "#40211b");
-    }
+    c.translate(x,y);
+    const face = bronze(0, 1, 43, 65);
+    emboss(c, "M-19 -4 L-16 -16 Q-6 -22 0 -22 L15 -17 L19 -4 Q18 9 12 27 L0 44 L-14 24Z",face,"#391918",1.4);
+    emboss(c, "M-15 -14 Q0 -26 15 -14 M-16 5 L-12 22 L0 38 L12 21",null,"#ffecba",1.05);
+    emboss(c, "M-10 17 L0 27 L10 17 L8 24 L0 33 L-8 23Z","#602919");
     c.restore();
   }
-  for (const [j, [x, y]] of mounts.entries()) {
-    plate([x - 19, y - 4, x - 16, y - 16, x, y - 22, x + 16, y - 16, x + 19, y - 3, x + 12, y + 29, 0, 42, x - 14, y + 24], bronze(x, y, 39, 50));
-    path(c, [x - 9, y + 18, x, y + 35, x + 10, y + 17, x, y + 23], "#713611");
-  }
-  plate([-53, 0, -25, -18, 0, -12, 27, -19, 53, 0, 43, 53, 0, 88, -46, 52], bronze(0, 17, 119, 150));
-  plate([-38, 9, 0, -11, 38, 9, 33, 51, 0, 76, -33, 51], "#45202a");
-  mounts.push([0, 28], [tx, ty]);
+  fixedPlate(c, 1, medallion);
   c.restore();
-  return mounts;
+  // 手背朝向观众，指节从左到右为灵魂、现实、空间、力量，拇指为时间，掌心为心灵。
+  // 返回顺序仍按技能编号排列。收集、发光和飞向目标的起点共用同一组坐标。
+  return [mounts[3], mounts[2], mounts[1], [tx, ty], [0, 28], mounts[0]];
 }
 // 只缓存握拳、捏合停留和弹指完成三种稳定姿势，活动的关节仍逐帧绘制。
 const shells = [], bezels = [];
@@ -369,13 +443,31 @@ function bezel(c, x, y, r, filled) {
     b.setTransform(3, 0, 0, 3, 3 * size, 3 * size);
     b.scale(.87, 1);
     const edge = (2 * r + 13) * .52;
-    for (const [extra, paint] of [[9, "#241419"], [7, metal(b, -edge, -6, edge, 6)], [4, "#653415"], [2, "#ffe7a1"], [1, filled ? "#160e1e" : "#000"]]) circle(b, 0, 0, r + extra, paint);
-    for (let j = 0; j < 12; j++) circle(b, cos(j * tau / 12) * (r + 5), sin(j * tau / 12) * (r + 5), .9, "#341623");
+    const lip = metal(b, -edge, -6, edge, 6);
+    const well = b.createRadialGradient(0,r*.32,0,0,0,r+2);
+    well.addColorStop(0, filled ? "#180e1a" : "#5a3629");
+    well.addColorStop(.58,"#382027");
+    well.addColorStop(.9,"#170f1a");
+    well.addColorStop(1,"#7b4924");
+    for (const [extra, paint] of [[9,"#2a1620"],[7.7,lip],[5.8,"#63321b"],[4.7,lip],[3,"#4e2015"],[2,"#ffe7a1"],[1,well]]) circle(b, 0, 0, r + extra, paint);
+    for (let j = 0; j < 12; j++) {
+      b.rotate(tau / 12);
+      path(b,[-1.5,r+5,0,r+7,1.5,r+5,0,r+3],"#53281d");
+      circle(b,0,r+5,.73,j%3 ? "#e19543" : "#fffcd5");
+    }
+    if (!filled) {
+      for (let j = 0; j < 8; j++) {
+        b.rotate(tau/8);
+        path(b,[-.2*r,r*.77,0,r*.52,.2*r,r*.77,0,r*.61],"#ae754360");
+      }
+      ring(b,0,0,r*.77,"#ffc47252",.85,.75,1.83);
+      ring(b,0,0,r*.44,"#0a081299",1.3);
+    }
     bezels[i] = cv;
   }
   c.drawImage(bezels[i], x - size, y - size, size * 2, size * 2);
 }
-function gauntlet(c, bend, active, owned, energy, pinch = 0, kick = 0) {
+function gauntlet(c, bend, active, owned, energy, pinch = 0, kick = 0, idle = 0) {
   c.save();
   c.lineJoin = "round";
   let mounts;
@@ -398,15 +490,16 @@ function gauntlet(c, bend, active, owned, energy, pinch = 0, kick = 0) {
   // Illuminated inlays run only from the active sockets down to the cuff.
   for (const [i, [x, y]] of mounts.entries()) {
     const sign = x < 0 ? -1 : 1;
-    const rail = i === 5 ? [x, y, 53, 46, 31, 68, 0, 89, 0, 115]
+    const rail = i === 3 ? [x, y, 53, 46, 31, 68, 0, 89, 0, 115]
       : i === 4 ? [0, y, 0, 115]
       : [x, y, x * .86, Math.max(y + 16, 1), sign * (42 + Math.abs(x) * .12), 38, sign * 31, 68, 0, 89, 0, 115];
     path(c, rail, null, "#4c280e", 3.5, false);
     path(c, rail, null, "#efbd62", 1.2, false);
-    if (active & 1 << i && energy > 0) {
+    const light = active & 1 << i ? energy : owned & 1 << i ? .58*idle : 0;
+    if (light > .002) {
       c.save();
       c.globalCompositeOperation = "lighter";
-      c.globalAlpha *= energy;
+      c.globalAlpha *= light;
       path(c, rail, null, colors[i] + "44", 7, false);
       path(c, rail, null, colors[i], 2.5, false);
       c.restore();
@@ -415,43 +508,53 @@ function gauntlet(c, bend, active, owned, energy, pinch = 0, kick = 0) {
   for (const [i, [x, y]] of mounts.entries()) {
     const on = active & 1 << i,
       has = owned & 1 << i,
+      light = on ? energy : .58*idle,
       col = colors[i],
       R = i === 4 ? 26 : 12;
     bezel(c, x, y, R, !!(has || on));
     if (!has && !on) continue;
     c.save();
-    if (on) c.globalAlpha *= .43 + energy * .56;
+    if (on) c.globalAlpha *= .62 + light * .37;
+    else if (idle) c.globalAlpha *= .62 + idle * .215;
     // 只让本次点亮的晶面在镶座里略微凸起，保留一圈金色的包边。
-    const lift = on ? (i === 4 ? .105 : .16) * energy : 0;
-    stone(c, x, y, R * (1 + lift), col, !on);
+    const lift = (i === 4 ? .105 : .16) * light;
+    stone(c, x, y, R * (1 + lift), col, !on && !idle);
     c.restore();
-    if (on && energy > 0) {
+    if (light > .002) {
       c.save();
       // Six adjacent sockets need a saturated rim between the overlapping halos.
-      if (active === 63) {
+      const all = active === 63 || owned === 63 && idle > 0;
+      if (all) {
+        const alpha = c.globalAlpha;
+        if (active !== 63) c.globalAlpha *= idle;
         c.beginPath();
         c.ellipse(x, y, .8 * R, R, 0, 0, tau);
         c.strokeStyle = col;
         c.lineWidth = R * .24;
         c.stroke();
+        c.globalAlpha = alpha;
       }
       c.globalCompositeOperation = "lighter";
-      c.globalAlpha *= energy;
-      glow(c, x, y, R * (active === 63 ? 3.85 : 3.55), col, active === 63 ? .87 : .66);
-      glow(c, x, y, R * (active === 63 ? .93 : .9), "#ffffff", active === 63 ? .75 : .42);
+      c.globalAlpha *= light;
+      glow(c, x, y, R * (all ? 3.85 : 3.55), col, all ? .87 : .66);
+      glow(c, x, y, R * (all ? .93 : .9), "#ffffff", all ? .75 : .42);
+      c.translate(x, y);
+      c.rotate(.12);
       for (let j = 0; j < 4; j++) {
-        const L = R * (j % 2 ? 1.48 : active === 63 ? 2.6 : 2.88);
-        c.translate(x, y);
-        c.rotate(j * Math.PI / 2 + .12);
+        const L = R * (j % 2 ? 1.48 : all ? 2.6 : 2.88);
         path(c, [0, -1.6, L, 0, 0, 1.6], "#fff4bb");
-        c.rotate(-j * Math.PI / 2 - .12);
-        c.translate(-x, -y);
+        c.rotate(Math.PI / 2);
       }
       c.restore();
     }
   }
   c.restore();
   return mounts;
+}
+// 常驻立绘复用握拳定姿和同一组镶座。只在手套进度变化时重画。
+export { colors as stoneColors, glow as stoneGlow };
+export function portraitGauntlet(c, owned) {
+  return gauntlet(c, 1, owned, owned, .58);
 }
 function gesture(t, snap) {
   const f = smooth((t - .07) / .53);
@@ -470,33 +573,54 @@ function snapPulse(t) {
 function wristAngle(f, pinch = 0, kick = 0) {
   return -.17 + .22 * f - .13 * pinch + .15 * kick;
 }
-function fist(c, x, y, size, t, mask, owned, snap = false) {
-  const {
-      f,
-      pinch,
-      kick
-    } = gesture(t, snap),
-    pulse = snap ? snapPulse(t) : smooth((t - .4) / .19) * (.81 + .19 * sin(t * 21));
+// 保留掌宽、腕向和两轴夹角。横置的武将也走最短转角，途中手背不会被压扁。
+function handPose(from, amount, x, y, angle, scale) {
+  if (!from || amount >= 1) {
+    const ax = scale*cos(angle), ay = scale*sin(angle);
+    return { x, y, ax, ay, bx:-ay, by:ax };
+  }
+  const rest = 1 - amount, start = Math.atan2(from.ay, from.ax);
+  const a = start + Math.atan2(sin(angle-start), cos(angle-start)) * amount;
+  const width = Math.hypot(from.ax,from.ay);
+  const lean = (from.ax*from.bx + from.ay*from.by) / width * rest;
+  const h = (from.ax*from.by - from.ay*from.bx) / width * rest + scale*amount;
+  const w = width*rest + scale*amount;
+  return {
+    x:from.x*rest + x*amount, y:from.y*rest + y*amount,
+    ax:cos(a)*w, ay:sin(a)*w, bx:cos(a)*lean - sin(a)*h, by:sin(a)*lean + cos(a)*h
+  };
+}
+function fist(c, x, y, size, t, mask, owned, snap = false, flight = null) {
+  let { f, pinch, kick } = gesture(t, snap);
+  const lift = flight?.amount ?? 1;
+  let idle = 0;
+  let pulse = snap ? snapPulse(t) : smooth((t - .4) / .19) * (.81 + .19 * sin(t * 21));
+  if (lift < 1) {
+    // 从常驻握姿张开再握拳。回程先收拢拇指，回到立绘原来的六个镶座。
+    const open = smooth((lift - .08) / .63);
+    f = 1 - (1 - f) * open;
+    pinch *= open;
+    kick *= open;
+    idle = 1 - open;
+    pulse = .58 * idle + pulse * open;
+  }
+  y += size * (.08 - .115 * f + .022 * sin(f * Math.PI) - .055 * kick);
+  const scale = size / 360 * (.85 + .15 * f + .07 * Math.exp(-((t - .64) ** 2) * 240));
+  const pose = handPose(flight?.from, lift, x, y, wristAngle(f, pinch, kick), scale);
+  if (flight) flight.pose = pose;
+  const { ax, ay, bx, by } = pose;
   c.save();
-  c.translate(x, y + size * (.08 - .115 * f + .022 * sin(f * Math.PI) - .055 * kick));
-  c.rotate(wristAngle(f, pinch, kick));
-  const a = size / 360 * (.85 + .15 * f + .07 * Math.exp(-((t - .64) ** 2) * 240));
-  c.scale(a, a);
-  glow(c, 0, 0, 202, "#100821", .94);
-  const sockets = gauntlet(c, f, snap ? 63 : mask, snap ? 63 : owned, pulse, pinch, kick);
+  if (flight) c.globalAlpha = 1;
+  c.transform(ax, ay, bx, by, pose.x, pose.y);
+  glow(c, 0, 0, 202, "#100821", .94 * lift);
+  const sockets = gauntlet(c, f, snap ? 63 : mask, snap ? 63 : owned, pulse, pinch, kick, idle);
   if (snap) {
     c.globalCompositeOperation = "lighter";
     glow(c, 57, -74, 16, "#ffe07c", .45 * pinch * pulse);
     glow(c, 57, -74, 104, "#fffbea", .8 * Math.exp(-((t - .935) ** 2) / .0014));
   }
   c.restore();
-  if (!snap) {
-    const angle = wristAngle(f);
-    return sockets.map(([u, v]) => [
-      x + a * (u * cos(angle) - v * sin(angle)),
-      y + size * (.08 - .115 * f + .022 * sin(f * Math.PI)) + a * (u * sin(angle) + v * cos(angle))
-    ]);
-  }
+  if (!snap) return sockets.map(([u,v]) => [pose.x + ax*u + bx*v, pose.y + ay*u + by*v]);
 }
 const cache = [];
 function item(c, k, x, y, s, a = 0, owned = 0, peakPixels = s) {
@@ -565,7 +689,21 @@ function glyph(c, x, y, r, col, t, num) {
 }
 const layers = [];
 const hands = new Map();
+const portraits = new WeakMap();
+// 只在本机把立绘交给当前这一次演出。重绘、换将、连发和取消都不能让旧演出抢回手套。
+export function registerTitanHand(player, portrait) {
+  if (!portrait) return portraits.delete(player);
+  portraits.set(player, portrait);
+  portrait.cover(!!hands.get(player)?.raised);
+}
+function coverHand(p, hand, raised) {
+  if (hand.raised === raised || hands.get(p) !== hand) return;
+  hand.raised = raised;
+  portraits.get(p)?.cover(raised);
+}
 let focus = null;
+const handheld = typeof navigator !== "undefined" &&
+  (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 // 选中灭霸或装备手套后，利用本机空闲时间预绘共用部件，不挂到界面或等待预绘完成。
 function* prepareTitan(low) {
   const cv = document.createElement("canvas");
@@ -597,9 +735,20 @@ function* prepareTitan(low) {
   c.font = "bold 22px STKaiti, KaiTi, serif";
   // measureText 只算宽度。描边、填充时用到的六组字形也在空闲帧准备。
   c.strokeText(stoneNames.join("") + "宝石", -120, 0, 240);
+  if (handheld) { c.shadowColor = "#000"; c.shadowBlur = 6; }
   c.fillText(stoneNames.join("") + "宝石", -120, 0, 240);
+  c.shadowBlur = 0;
   yield;
-  yield* createStoneScene.prime(c, low);
+  const work = createStoneScene.prime(c, low, handheld);
+  if (!handheld) return yield* work;
+  // 部分 WebView 会把离屏绘制推迟到第一次合成。空闲时分批走一次贴图，不做像素回读。
+  const sample = document.createElement("canvas");
+  sample.width = sample.height = 48;
+  const copy = sample.getContext("2d");
+  for (const step of work) {
+    copy?.drawImage(cv, 0, 0, 48, 48);
+    yield step;
+  }
 }
 let primed = false, waitingForView = false;
 playTitan.prime = function (low = false) {
@@ -701,29 +850,35 @@ export function landStone(cue) {
 }
 // 获得特效只有居中的展示和飞向持有者的装备。暗幕只由浏览器合成一次，
 // 动画画布只覆盖实际轨迹，仍按视口坐标绘制，避免高分屏上逐帧刷整屏。
-function revealStage(canvas, scene, n, w, h, u, v, captionAt) {
+function revealStage(canvas, scene, n, w, h, u, v, captionAt, from) {
   const s = Math.min(w, h), cx = w / 2, cy = scene ? scene.center[1] : h * .46;
   const reach = scene ? scene.handSize * .96 : Math.max(s * .23 + 24, Math.min(128, s * .18) * 1.4);
   const spread = !n ? s * .28 : 0;
-  if (scene) { u = cx; v = cy; }
+  if (scene) { u = from?.x ?? cx; v = from?.y ?? cy; }
+  const margin = scene && from ? Math.min(reach, 48 + Math.hypot(from.bx,from.by) * 190) : reach;
   const half = Math.max(reach + spread, Math.min(240, w / 2));
-  const x = Math.max(0, Math.floor(Math.min(cx - half, u - reach)));
-  const y = Math.max(0, Math.floor(Math.min(cy - reach, v - reach, captionAt ? h * captionAt - 64 : cy)));
-  const width = Math.min(w, Math.ceil(Math.max(cx + half, u + reach))) - x;
-  const height = Math.min(h, Math.ceil(Math.max(cy + reach, v + reach, captionAt ? h * captionAt + 16 : cy))) - y;
+  const x = Math.max(0, Math.floor(Math.min(cx - half, u - margin)));
+  const y = Math.max(0, Math.floor(Math.min(cy - reach, v - margin, captionAt ? h * captionAt - 64 : cy)));
+  const width = Math.min(w, Math.ceil(Math.max(cx + half, u + margin))) - x;
+  const height = Math.min(h, Math.ceil(Math.max(cy + reach, v + margin, captionAt ? h * captionAt + 16 : cy))) - y;
   const node = document.createElement("div");
   node.style.cssText = "position:fixed;inset:0;z-index:1000000;pointer-events:none;overflow:hidden;opacity:0";
-  node.style.background = scene
+  const shade = from && scene ? node.appendChild(document.createElement("div")) : node;
+  if (shade !== node) {
+    node.style.opacity = "1";
+    shade.style.cssText = "position:absolute;inset:0;pointer-events:none;opacity:0";
+  }
+  shade.style.background = scene
     ? `radial-gradient(circle ${Math.max(w, h) * .72}px at 50% ${cy}px,#070419b3,#09051a80 48%,#02041546)`
     : "#08081d88";
   canvas.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${width}px;height:${height}px;pointer-events:none`;
   if (scene) {
     // 暗幕只做淡入淡出，宝石的重绘限制在内部画布。
-    node.style.willChange = "opacity";
+    shade.style.willChange = "opacity";
     canvas.style.transform = "translateZ(0)";
   }
   node.appendChild(canvas);
-  return { node, x, y, width, height };
+  return { node, shade, x, y, width, height };
 }
 export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = false, captionAt = .805, clock = null, caption = null) {
   if (typeof document === "undefined" || !document.body) return;
@@ -746,10 +901,13 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
     [u, v] = k === 7 ? pos(p) : [w / 2, h / 2];
   if (!w || !h) return;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const scene = k < 6 ? createStoneScene(k, p, ts, n, low, reduced, w, h, captionAt) : null;
+  const displaysHand = k <= 6 || intro || k === 7 && n === 3;
+  const from = k <= 6 && !reduced ? portraits.get(p)?.measure() : null;
+  const flight = from ? { from, amount:0 } : null;
+  const scene = k < 6 ? createStoneScene(k, p, ts, n, low, reduced, w, h, captionAt, handheld) : null;
   // 挂载画布前完成位置读取，手套和灰化对象由各自的场景定位。
   const points = k >= 8 ? (ts.length ? ts : [p]).map(pos) : [];
-  const stage = reveal ? revealStage(canvas, scene, n, w, h, u, v, captionAt) : scene?.bounds;
+  const stage = reveal ? revealStage(canvas, scene, n, w, h, u, v, captionAt, from) : scene?.bounds;
   const { x: left, y: top, width, height } = stage || { x: 0, y: 0, width: w, height: h };
   const budget = reveal ? 1020000 : casting ? 1080000 : big ? 1600000 : 1920000;
   const leanBudget = reveal ? 460000 : casting ? 540000 : 860000;
@@ -758,7 +916,9 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   let light = low || stacked || performance.now() < lightUntil;
   // 给自己减伤时画布虽小，手套和碎裂波却叠在同一处。仅在降载时限制局部像素密度。
   const leanScale = powerCast ? Math.min(1, 244 / scene.handSize) : 1;
-  let d = Math.min(devicePixelRatio || 1, light ? leanScale : 1.6, Math.sqrt((stacked ? budget / 3 : light ? leanBudget : budget) / (width * height)));
+  // 高分屏手机避免起手先分配大画布、随后又缩小重建。桌面端和命中时钟沿用原值。
+  const density = handheld && (casting || reveal) ? 1.2 : 1.6;
+  let d = Math.min(devicePixelRatio || 1, light ? leanScale : density, Math.sqrt((stacked ? budget / 3 : light ? leanBudget : budget) / (width * height)));
   canvas.width = Math.ceil(width * d);
   canvas.height = Math.ceil(height * d);
   if (casting) canvas.style.cssText = `position:fixed;left:${left}px;top:${top}px;width:${width}px;height:${height}px;z-index:1000000;pointer-events:none;contain:strict;will-change:opacity`;
@@ -796,7 +956,10 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
     const i = layers.indexOf(stop);
     if (i >= 0) layers.splice(i, 1);
     if (focus?.canvas === canvas) focus = null;
-    if (hands.get(p)?.canvas === canvas) hands.delete(p);
+    if (hands.get(p)?.canvas === canvas) {
+      coverHand(p, hand, false);
+      hands.delete(p);
+    }
   }
   stop.snap = big;
   layers.push(stop);
@@ -814,10 +977,25 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
     length: k < 8 ? 0 : low ? 75 : 155
   }, () => [rand(), rand(), rand(), rand()]);
   const start = performance.now();
-  // 分开保留命中位置的轨迹，画面上只留一个手套和一条字幕。
-  if (casting) hands.set(p, { canvas });
-  else if (big || !focus || focus.k !== 6) focus = { p, k, canvas, stop, reveal, handoff: intro ? handoff : null };
   let previous = -Infinity;
+  // 分开保留命中位置的轨迹，画面上只留一个手套和一条字幕。
+  const hand = { canvas, flight, raised:false };
+  if (displaysHand) {
+    const last = hands.get(p);
+    if (last?.raised) {
+      hand.raised = true;
+      // 前一道命中仍然播放，新的一道从正在抬起的手背接力，既不重叠也不弹回原位。
+      if (flight && last.flight?.pose) {
+        flight.from = last.flight.pose;
+        flight.continuing = true;
+      }
+      last.retire?.();
+    }
+    hands.set(p, hand);
+  }
+  // 确保旧画布在新手套登场的同一刷新帧退到背景，不在两帧之间把已命中的光效擦掉。
+  if (casting) hand.retire = () => { previous = -Infinity; };
+  else if (big || !focus || focus.k !== 6) focus = { p, k, canvas, stop, reveal, handoff: intro ? handoff : null };
   const linked = casting && typeof clock === "number";
   const expected = start + playTitan.flightMs;
   let arrival = expected + (linked ? 850 : 0), arrived = false;
@@ -844,7 +1022,7 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
     const age = Math.max(0, now - start),
       impact = now - (clock?.strike ?? start + 2200),
       t = casting ? now < arrival ? Math.min(.44999, .45 * age / playTitan.flightMs) : .45 + .55 * clamp((now - arrival) / tail) : clamp(age / duration),
-      z = big ? impact < 0 ? .443 * clamp(age / 1990) : .443 + .557 * clamp(impact / 2200) : reduced && !casting ? .72 : t;
+      z = big ? impact < 0 ? .443 * clamp(age / (clock?.windup || 1990)) : .443 + .557 * clamp(impact / 2200) : reduced && !casting ? .72 : t;
     // 结算可能改变视口。响指是独立的全屏画布，按当前视口缩放即可。
     if (!canvas.isConnected || !big && (w !== innerWidth || h !== innerHeight)) {
       stop();
@@ -896,8 +1074,24 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
       }
     } else if (big && impact < 0 && age > 260) ash.warm();
     const opacity = big ? clamp(age / 215) * clamp((ash.duration - impact) / 450) : clamp(t * 10) * clamp((1 - t) * 5);
+    const leading = displaysHand && hands.get(p) === hand;
+    if (leading) {
+      if (flight) {
+        const lift = smooth(Math.max(flight.continuing ? 1 : 0, age) / (big ? 245 : casting ? 165 : 290));
+        const settle = big ? smooth((impact - 34) / 270) : casting ? smooth((z - .67) / .145) : smooth((z - .775) / .205);
+        if (settle > 0 && !flight.returning) {
+          // 空间换位后落回新座位。命中帧不测量布局。
+          flight.from = portraits.get(p)?.measure() || from;
+          flight.returning = true;
+        }
+        flight.amount = lift * (1 - settle);
+        coverHand(p, hand, flight.amount > 0);
+      } else {
+        coverHand(p, hand, big ? impact < 304 : casting ? reduced || z < .82 : !intro || z > .11);
+      }
+    }
     if (stage) {
-      if (stage.opacity !== opacity) root.style.opacity = stage.opacity = opacity;
+      if ((!flight || stage.shade) && stage.opacity !== opacity) (stage.shade || root).style.opacity = stage.opacity = opacity;
       if (reduced && !casting && stage.painted) {
         id = requestAnimationFrame(draw);
         return;
@@ -906,7 +1100,7 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
     }
     c.setTransform(d, 0, 0, d, -left * d, -top * d);
     c.clearRect(left, top, width + 2, height + 2);
-    c.globalAlpha = stage ? 1 : opacity;
+    c.globalAlpha = stage && !flight ? 1 : opacity;
     if (big) {
       c.save();
       c.globalAlpha *= 1 - .87 * smooth(impact / 460);
@@ -940,15 +1134,15 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
         c.globalAlpha *= flash;
         path(c, [x - w * .48, y, x, y - 4, x + w * .48, y, x, y + 4], "#fff2bc");
         c.restore();
-        if (z < .52) {
+        if (z < .52 && leading && hand.raised) {
           c.save();
           // 弹开约 27ms 后才进入可复用的定姿。避开活动指节和渐变甲片的半透明重绘，
           // 待定姿后再淡出，仍在响指后 304ms 收尾。台词和击响时点不变。
-          c.globalAlpha = 1 - smooth((impact - 34) / 270);
+          c.globalAlpha = flight ? 1 : 1 - smooth((impact - 34) / 270);
           c.globalCompositeOperation = "source-over";
           // Hold the middle finger against the thumb until the last syllable has ended.
-          const pose = .79 * clamp(age / 1610) + .145 * clamp((impact + 98) / 98) + .065 * clamp(impact / 115);
-          fist(c, x, y, s * .51, reduced ? impact < 0 ? .79 : 1 : pose, 63, 63, true);
+          const pose = .79 * clamp(age / (clock?.windup ? clock.windup * .81 : 1610)) + .145 * clamp((impact + 98) / 98) + .065 * clamp(impact / 115);
+          fist(c, x, y, s * .51, reduced ? impact < 0 ? .79 : 1 : pose, 63, 63, true, flight);
           c.restore();
         }
         c.restore();
@@ -978,12 +1172,11 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
         c.restore();
       }
     } else if (scene) {
-      const hand = casting ? hands.get(p) : focus;
-      scene(c, z, mask, hand?.canvas === canvas, (x, y, size, pose, bits, empty) => {
-        const points = fist(c, x, y, size, pose, bits, owned & ~empty);
-        if (hand?.canvas === canvas) hand.points = points;
+      scene(c, z, mask, leading, (x, y, size, pose, bits, empty) => {
+        const points = fist(c, x, y, size, pose, bits, owned & ~empty, false, flight);
+        hand.points = points;
         return points;
-      }, hand?.points, light, linked ? Math.max(0, Math.min(now, arrival) - expected) / 1000 : 0);
+      }, hands.get(p)?.points, light, linked ? Math.max(0, Math.min(now, arrival) - expected) / 1000 : 0, flight?.amount);
     } else for (const [x, y] of points) {
       const release = z;
       if (release <= 0) continue;

@@ -406,6 +406,33 @@ function power(c, t, low, back) {
 }
 
 // Space. A tilted opening, a star tunnel with depth, and an irregular rotating edge.
+// 两扇传送门的星轨共用固定种子。每扇只提交八条复合路径，星星仍有各自的速度和长度。
+const gateStars = Array.from({ length:8 }, () => []);
+for (let i=0; i<180; i++) {
+  const size = hash(i*6.81);
+  gateStars[(i%3 ? 0 : 4) + floor(size*4)].push({
+    i, size, phase:hash(i+43), speed:.6+.74*hash(i+76), angle:i*2.39996
+  });
+}
+function starField(c, t, sign, low) {
+  const alpha = c.globalAlpha;
+  for (let j=0; j<gateStars.length; j++) {
+    const s = (j%4+.5)/4;
+    c.globalAlpha = alpha*(.22+s*.77);
+    c.strokeStyle = j<4 ? hot[1] : white;
+    c.lineWidth = .004+.005*s;
+    c.beginPath();
+    for (const star of gateStars[j]) {
+      if (low && star.i>=70) break;
+      const z = frac(star.phase+t*star.speed), a = star.angle+t*sign*.68;
+      const r = .025+1.18*z**2.2, end = r+.004+.19*star.size*z**3;
+      c.moveTo(r*cos(a),r*sin(a));
+      c.lineTo(end*cos(a+.016*z),end*sin(a+.016*z));
+    }
+    c.stroke();
+  }
+  c.globalAlpha = alpha;
+}
 function space(c, t, low, back, sign) {
   const open = .24 + .76 * ease(0, .27, t);
   c.save();
@@ -426,13 +453,7 @@ function space(c, t, low, back, sign) {
   mist(c, 0, .3, .25, 1, .51, -t * 1.6, .47);
   const X = .2 * sign, Y = -.12 + .065 * cos(t * TAU);
   c.translate(X, Y);
-  for (let i = 0; i < (low ? 70 : 180); i++) {
-    const z = frac(hash(i + 43) + t * (.6 + .74 * hash(i + 76)));
-    const angle = i * 2.39996 + t * sign * .68;
-    const radius = .025 + 1.18 * z ** 2.2;
-    const s = hash(i * 6.81);
-    stroke(c, [polar(radius, angle), polar(radius + .004 + .19 * s * z ** 3, angle + .016 * z)], i % 3 ? hot[1] : white, .004 + z * .008 * s, .22 + s * .77);
-  }
+  starField(c, t, sign, low);
   for (let i = 0; i < (low ? 3 : 7); i++) {
     const a = i * 2.4 + t * sign * 5;
     const streak = curve(38, u => polar(.065 + u ** 1.5, a + sign * u * 3));
@@ -484,15 +505,15 @@ function stream(c, k, curveFn, width, alpha, count = 42) {
   const p = curve(count, curveFn), left = [], right = [], highlight = [];
   for (let i = 0; i < p.length; i++) {
     const A = p[max(0, i - 1)], B = p[min(count, i + 1)];
-    const a = atan2(B[1] - A[1], B[0] - A[0]) + PI / 2, s = i / count;
+    const dx = B[0]-A[0], dy = B[1]-A[1], len = sqrt(dx*dx + dy*dy), s = i/count;
     const r = width * sin(PI * s) ** .62 * (.71 + .29 * sin(13 * s + p[i][1] * 4));
-    const x = cos(a) * r, y = sin(a) * r;
+    const x = len ? -dy*r/len : 0, y = len ? dx*r/len : r;
     left.push([p[i][0] + x, p[i][1] + y]);
     right.push([p[i][0] - x, p[i][1] - y]);
     highlight.push([p[i][0] + x * .53, p[i][1] + y * .53]);
   }
   const fill = blend(c, p[0], p[count], [deep[k] + "44", hue[k], deep[k], hot[k], hue[k] + "55"]);
-  flat(c, left.concat(right.slice().reverse()), fill, alpha * .72);
+  flat(c, left.concat(right.reverse()), fill, alpha * .72);
   stroke(c, left, hot[k], width * .09, alpha * .79);
   stroke(c, right, hue[k], width * .13, alpha * .8);
   stroke(c, highlight, white, width * .041, alpha * .82);
@@ -753,6 +774,25 @@ function mind(c, t, low, back) {
 }
 
 // Soul. An ember-lit astral figure peels away from the seat above a rippling surface.
+let soulShape;
+const embers = [];
+function ember(c, x, y, size, hotCore, alpha) {
+  const index = Number(hotCore);
+  if (!embers[index]) {
+    const cv = document.createElement("canvas");
+    cv.width = 48;
+    cv.height = 72;
+    const b = cv.getContext("2d");
+    dot(b, 24, 36, 4, hotCore ? hot[5] : hue[5]);
+    b.globalCompositeOperation = "lighter";
+    glint(b, 24, 36, 24, 36, hue[5], .78);
+    embers[index] = cv;
+  }
+  const save = c.globalAlpha;
+  c.globalAlpha = save*alpha;
+  c.drawImage(embers[index], x-size*6, y-size*9, size*12, size*18);
+  c.globalAlpha = save;
+}
 function soul(c, t, low, back, sign) {
   const rise = 1 - (1 - t) ** 2.8;
   const x = -.26 * sign * sin(t * PI), y = .23 - .72 * rise;
@@ -779,7 +819,7 @@ function soul(c, t, low, back, sign) {
     c.save();
     c.translate(x, y); c.rotate(-.08 * sign * sin(t * 5));
     const flame = blend(c, [0, -.48], [0, 1.03], ["#ffe1a5", "#ffad49", "#ff742588", "#d13c0900"]);
-    const shape = new Path2D("M.11 -.19 Q.2 -.35 .13 -.47 C.07 -.57 -.11 -.55 -.15 -.44 Q-.2 -.33 -.107 -.19 L-.115 -.125 Q-.126 -.09 -.31 -.047 Q-.427 -.012 -.44 .13 Q-.465 .29 -.54 .426 L-.676 .642 L-.565 .648 Q-.434 .545 -.364 .427 L-.275 .21 Q-.205 .38 -.208 .55 Q-.22 .79 -.29 1.04 Q-.158 .91 -.08 .72 L-.096 1.17 Q.06 .972 .11 .71 L.196 .97 Q.254 .727 .21 .53 Q.217 .321 .28 .21 Q.329 .419 .42 .497 L.623 .61 L.68 .557 Q.482 .379 .443 .174 Q.432 .012 .327 -.04 Q.15 -.089 .11 -.129Z");
+    const shape = soulShape ??= new Path2D("M.11 -.19 Q.2 -.35 .13 -.47 C.07 -.57 -.11 -.55 -.15 -.44 Q-.2 -.33 -.107 -.19 L-.115 -.125 Q-.126 -.09 -.31 -.047 Q-.427 -.012 -.44 .13 Q-.465 .29 -.54 .426 L-.676 .642 L-.565 .648 Q-.434 .545 -.364 .427 L-.275 .21 Q-.205 .38 -.208 .55 Q-.22 .79 -.29 1.04 Q-.158 .91 -.08 .72 L-.096 1.17 Q.06 .972 .11 .71 L.196 .97 Q.254 .727 .21 .53 Q.217 .321 .28 .21 Q.329 .419 .42 .497 L.623 .61 L.68 .557 Q.482 .379 .443 .174 Q.432 .012 .327 -.04 Q.15 -.089 .11 -.129Z");
     c.save();
     c.globalCompositeOperation = "source-over";
     c.fillStyle = flame; c.globalAlpha *= .81; c.fill(shape);
@@ -795,10 +835,10 @@ function soul(c, t, low, back, sign) {
     c.restore();
   }
   for (let j = 0; j < (low ? 5 : 11); j++) {
-    const q = j * 2.4 + 5 * t;
+    const q = j * 2.4 + 5 * t, width = .24 + .52 * hash(3 + j), lean = .23*cos(j);
     stream(c, 5, u => {
-      const r = sin(PI * u) * (.24 + .52 * hash(3 + j));
-      return [x * u + r * sin(q + 4 * u) + (u - .52) * .23 * cos(j), .81 + (y - 1) * u + r * .23 * cos(q + u * 6)];
+      const r = sin(PI * u) * width;
+      return [x * u + r * sin(q + 4 * u) + (u - .52) * lean, .81 + (y - 1) * u + r * .23 * cos(q + u * 6)];
     }, .017 + .038 * hash(j + 2), .73, 32);
   }
   c.save();
@@ -813,8 +853,7 @@ function soul(c, t, low, back, sign) {
     const q = frac(hash(44 + i) + t * (.48 + hash(i)));
     const X = (hash(117 + i) - .5) * 2.05 + .13 * sin(i + q * 7), Y = .93 - q * 2.35;
     const size = .005 + .008 * hash(i + 5);
-    dot(c, X, Y, size, i % 3 ? hue[5] : hot[5], sin(q * PI));
-    glint(c, X, Y, size * 6, size * 9, hue[5], .78 * sin(q * PI));
+    ember(c, X, Y, size, i % 3 === 0, sin(q * PI));
   }
 }
 
@@ -900,6 +939,7 @@ function aim(c, k, from, to, radius, strength, low, phase = 0, betweenGates = fa
   link(c, k, [0, 0], [(to[0] - from[0]) / radius, (to[1] - from[1]) / radius], strength, low, phase, betweenGates, drift);
   c.restore();
 }
+const openingHalos = [];
 function aura(c, k, center, radius, t, bits, low, unlock) {
   const layers = [];
   for (let j = 0; j < 6; j++) if (bits & 1 << j) layers.push(j);
@@ -939,7 +979,7 @@ function portraitBox(player) {
   if (!rect?.width || !rect.height) return null;
   return { x: rect.left + rect.width * .5, y: rect.top + rect.height * .5, width: rect.width, height: rect.height };
 }
-export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt = .805) {
+export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt = .805, mobile = false) {
   const size = min(w, h);
   const unlock = n === 7, acquiring = n > 0 && !unlock;
   // 获得、解锁时按视口居中展示。发动时按握紧后的手套轮廓覆盖立绘，
@@ -991,9 +1031,10 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
   let backdrop, paintedAt = -1;
   function drawAura(c, origin, z, bits, light) {
     // 画面流畅时保留符文和电弧的原生精度。只缩减远景，不改变前景尺寸。
-    if (!light) return aura(c, k, origin, radius, z, bits, low, unlock);
-    const unit = k === 3 || unlock ? 126 : 92;
-    if (radius <= unit && !n) return aura(c, k, origin, radius, z, bits, true, unlock);
+    const cached = mobile && !n && k !== 0;
+    if (!light && !cached) return aura(c, k, origin, radius, z, bits, low, unlock);
+    const unit = k === 3 || unlock ? 126 : cached ? 108 : 92;
+    if (radius <= unit && !n && !cached) return aura(c, k, origin, radius, z, bits, true, unlock);
     if (!backdrop) {
       const image = document.createElement("canvas");
       image.width = image.height = unit * 4;
@@ -1001,10 +1042,11 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
       backdrop.lineCap = backdrop.lineJoin = "round";
       backdrop.translate(2 * unit, 2 * unit);
     }
-    if (Math.abs(z - paintedAt) >= (n ? .015 : .021)) {
+    // 手机只降低手套后面一层星雾的刷新率，手套、发射轨迹和目标仍逐帧更新。
+    if (Math.abs(z - paintedAt) >= (n ? .015 : cached && !light && z >= .45 ? .011 : .021)) {
       paintedAt = z;
       backdrop.clearRect(-2 * unit, -2 * unit, unit * 4, unit * 4);
-      aura(backdrop, k, [0, 0], unit, z, bits, true, unlock);
+      aura(backdrop, k, [0, 0], unit, z, bits, light, unlock);
     }
     if (n) c.globalCompositeOperation = "source-over";
     c.drawImage(backdrop.canvas, origin[0] - 2 * radius, origin[1] - 2 * radius, 4 * radius, 4 * radius);
@@ -1024,10 +1066,14 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
     field(iris, 4, [2 * unit, 1.5 * unit], unit, t, 1, true);
     return iris.canvas;
   }
-  // 飞行途中每次只画一张局部小图，覆盖命中后约 80ms。两扇门分别画，多人心灵共用一张。
+  // 双门的命中瞬间共用预绘的星空。展开后在主画布直接绘制，避免手机逐帧在画布间复制。
+  const pair = k === 1 && seats.length === 2 && (mobile || low);
+  const common = pair || multi && k === 4;
+  const smallGates = pair && max(seats[0].r, seats[1].r) < 78;
+  // 飞行途中每次只画一张局部小图，覆盖命中后约 80ms。
   // 缓存只属于这次施法。来不及准备时按实际进度直接绘制，不能等缓存或补播旧帧。
   const opening = [];
-  const columns = multi ? (k === 4 ? 1 : 0) : seats.length;
+  const columns = common ? 1 : multi ? 0 : seats.length;
   const sampleStep = .012, sampleCount = 5 * columns;
   function prepareOpening(z, light) {
     if (opening.length >= sampleCount || z < .08 + .28 * opening.length / sampleCount) return;
@@ -1040,11 +1086,11 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
     if (!ctx) return;
     ctx.lineCap = ctx.lineJoin = "round";
     const t = floor(opening.length / columns) * sampleStep;
-    field(ctx, k, [2 * unit, 2 * unit], unit, .13 + .87 * t, 1, light || multi, false, seat);
+    field(ctx, k, [2 * unit, 2 * unit], unit, .13 + .87 * t, 1, light || multi || smallGates, false, seat);
     opening.push(image);
   }
   let lastSocket, shade, echo, warming = 0, firstFrame = true;
-  function draw(c, progress, bits, foreground, hand, sharedSockets, light = low, drift = 0) {
+  function draw(c, progress, bits, foreground, hand, sharedSockets, light = low, drift = 0, lift) {
     // 创建场景时刚量过头像位置，首帧不在插入画布后立即强制刷新页面布局。
     const track = !firstFrame;
     firstFrame = false;
@@ -1070,7 +1116,7 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
     const charge = ease(.015, n ? .28 : .19, z), fire = ease(.32, .67, z);
     const origin = n ? [center[0], center[1] + (1 - charge) * size * .016]
       : [center[0] - handSize * .032, center[1] - charge * handSize * .019];
-    const handAlpha = n ? 1 : reduced ? landed ? .78 : 1 : ease(.82, .54, z);
+    const handAlpha = lift ?? (n ? 1 : reduced ? landed ? .78 : 1 : ease(.82, .54, z));
     const handZoom = handSize * (1 + .049 * sin(charge * PI) - fire * (n ? .14 : .1));
     const pose = reduced ? .73 : .065 + .66 * ease(0, n ? .405 : .34, z) + .16 * ease(.39, .8, z);
     const arrival = acquiring ? ease(.27, .65, z) : 1;
@@ -1079,7 +1125,7 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
     c.lineCap = "round"; c.lineJoin = "round";
     const alpha = c.globalAlpha;
     if (foreground) {
-      if (handAlpha > .001) {
+      if (handAlpha > 0) {
         if (!n) {
           // 只在手套背后压暗立绘，收拳时指缝和腕甲两侧不会透出人脸。
           c.save();
@@ -1100,14 +1146,19 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
         }
         c.globalCompositeOperation = "lighter";
         c.globalAlpha = alpha * handAlpha * (.43 + .54 * charge);
-        drawAura(c, origin, z, bits, light);
+        // 抬手开始时复用空闲阶段预绘的光环，极淡的帧只绘制手套本身。
+        if (c.globalAlpha >= .01) {
+          if (!n && z < .06 && (mobile || !track) && bits === (1 << k) && openingHalos[k]) {
+            c.drawImage(openingHalos[k], origin[0] - 2*radius, origin[1] - 2*radius, 4*radius, 4*radius);
+          } else drawAura(c, origin, z, bits, light);
+        }
         c.globalAlpha = alpha * handAlpha;
         c.globalCompositeOperation = "source-over";
         const empty = acquiring && arrival < .88 ? 1 << k : 0;
         const points = hand(origin[0], origin[1], handZoom, pose, bits & ~empty, empty);
         socket = lastSocket = points[k];
         c.globalCompositeOperation = "lighter";
-        const energy = (.64 + .36 * bell(z - .36, .105)) * charge * arrival;
+        const energy = (.64 + .36 * bell(z - .36, .105)) * charge * arrival * (lift ?? 1);
         for (let j = 0; j < 6; j++) if (bits & ~empty & 1 << j) {
           const [x, y] = points[j];
           const r = handZoom * (j === 4 ? .111 : .065);
@@ -1159,7 +1210,7 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
         if (!reduced && node !== p) aim(c, k, socket, dest, r, flight, light || multi, phase, false, drift);
         if (visible) {
           const R = r * bounce;
-          const tile = opening[index + (multi ? 0 : i)];
+          const tile = opening[index + (common ? 0 : i)];
           if (echo) {
             // 连续命中时，前一道保留电弧、光核和扩散环，避免碎屑叠满角色牌。
             c.save();
@@ -1176,9 +1227,11 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
             c.save();
             c.globalAlpha *= fade;
             c.globalCompositeOperation = "source-over";
-            c.drawImage(tile || shared, seat.x - 2 * R, seat.y - half, 4 * R, 2 * half);
+            c.translate(seat.x, seat.y);
+            if (pair && seat.sign !== seats[0].sign) c.scale(-1, 1);
+            c.drawImage(tile || shared, -2 * R, -half, 4 * R, 2 * half);
             c.restore();
-          } else field(c, k, dest, R, phaseTime, fade, light || multi, false, seat);
+          } else field(c, k, dest, R, phaseTime, fade, light || multi || smallGates, false, seat);
           flash(c, seat.x, seat.y, reduced ? r : r * (1 + .38 * ramp(0, .16, t)), reduced ? .32 : 1 - ease(0, .215, t));
           if (!reduced && k === 0 && t < .33) {
             const u = 1 - (1 - t / .33) ** 2;
@@ -1199,7 +1252,7 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
 }
 
 // 与实战共用纹理。每次只准备一小块，先准备首轮会用到的紫电。
-createStoneScene.prime = function* (c, low = false) {
+createStoneScene.prime = function* (c, low = false, handheld = false) {
   warmFragments();
   yield;
   while (rays.length < 8) {
@@ -1225,7 +1278,16 @@ createStoneScene.prime = function* (c, low = false) {
   for (let k = 0; k < 6; k++) {
     cloud(k);
     for (const color of [hue[k], hot[k], deep[k], white]) glint(c, 0, 0, 20, 20, color);
-    aura(c, k, [0, 0], 54, .32, 1 << k, low, false);
+    if (handheld && !openingHalos[k]) {
+      // 复用现有的空闲时段。六张透明小图共 1.5 MiB，不持有玩家或手牌引用。
+      const image = document.createElement("canvas");
+      image.width = image.height = 256;
+      const ctx = image.getContext("2d");
+      ctx.lineCap = ctx.lineJoin = "round";
+      aura(ctx, k, [128, 128], 64, .016, 1 << k, low, false);
+      c.drawImage(image, -128, -128);
+      openingHalos[k] = image;
+    } else aura(c, k, [0, 0], 54, .32, 1 << k, low, false);
     yield;
     c.clearRect(-128, -128, 256, 256);
     aim(c, k, [-85, 45], [80, -35], 42, .35, low);

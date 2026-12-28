@@ -199,6 +199,8 @@ export function createSnapCue(animate, click, settled, count = 1) {
 
 // Game integration
 const queues = new WeakMap();
+// 台词跟随选人，握拳和化灰跟随确认。各端只在本地保留这一次原声的进度。
+const snapLines = new WeakMap();
 const confirmed = new WeakSet();
 const tied = new WeakSet();
 
@@ -236,8 +238,16 @@ export function dialogue(actor, killer, snap, sound = true, cue) {
     queues.set(arena, queue);
   }
   const item = (person, index) => ({ actor: person, index, sound, name: speakerName(person) });
-  if (snap) queue.add({ ...item(actor, 0), ...cue });
-  else if (killer && killer !== actor) queue.add(item(killer, 1), item(actor, 2));
+  if (snap) {
+    if (!cue) {
+      const line = { arena };
+      line.done = new Promise(resolve => {
+        cue = { onStart() { line.start = performance.now(); }, onFinish: resolve, onCancel: resolve };
+      });
+      snapLines.set(actor, line);
+    }
+    queue.add({ ...item(actor, 0), ...cue });
+  } else if (killer && killer !== actor) queue.add(item(killer, 1), item(actor, 2));
   else queue.add(item(actor, 2));
 }
 
@@ -249,20 +259,28 @@ function announce(actor, killer, snap, sound) {
   game.addVideo("shuoyeMbVoice", actor, [killer?.dataset?.position ?? null, snap, sound]);
 }
 const snapJobs = new WeakMap();
-export function beginSnap(actor, targets) {
+export function beginSnap(actor, targets, announced = false) {
   if (!actor || !ui.arena) return;
-  // 预热发生在台词队列开始前，不能把首帧的手套和灰化蒙版生成塞进演出中。
+  // 确认时按最终人数补齐预绘，重连到选人中途的客机不再补喊一次。
   lib.shuoyeMB?.play?.primeSnap?.(targets.length, !!lib.config.low_performance);
   // 复用响指广播和录像，各端独立判断主题曲是否已在播放。
   lib.shuoyeMB?.scene?.("music");
   const arena = ui.arena;
+  const line = snapLines.get(actor);
+  snapLines.delete(actor);
+  const early = line?.arena === arena ? line : null;
+  const elapsed = early?.start == null ? 0 : performance.now() - early.start;
+  const windup = early ? Math.max(1050, titanLines[0].ms - elapsed) : announced ? 1050 : 0;
   const job = new Promise(resolve => {
     const complete = () => {
       clearTimeout(fallback);
       resolve();
     };
     const cue = createSnapCue(
-      clock => lib.shuoyeMB.play(actor, 6, targets, 6, 63, 63, !!lib.config.low_performance, .805, clock),
+      clock => {
+        if (windup) clock.windup = windup;
+        return lib.shuoyeMB.play(actor, 6, targets, 6, 63, 63, !!lib.config.low_performance, .805, clock);
+      },
       () => {
         if (arena !== ui.arena || lib.config.background_audio === false || lib.config.volumn_audio === 0) return;
         return game.playAudio({ path: "ext:朔夜/audio/skill/shuoye_mb_click.wav", addVideo: false, video: !!_status.video });
@@ -270,7 +288,14 @@ export function beginSnap(actor, targets) {
       complete, targets.length
     );
     const fallback = setTimeout(() => { cue.onCancel(); complete(); }, 12500 + createTitanAsh.timing(targets.length).finish);
-    dialogue(actor, null, true, true, cue);
+    if (windup) {
+      // 秒选也等最后一个字说完。思考时间较长时，只播放完整的收指动作。
+      cue.onStart();
+      Promise.all([early?.done, new Promise(done => setTimeout(done, windup))]).then(cue.onFinish);
+    } else {
+      // 旧录像只有一次响指事件，仍需在这里补全对白。
+      dialogue(actor, null, true, true, cue);
+    }
   });
   snapJobs.set(actor, job);
   job.then(() => { if (snapJobs.get(actor) === job) snapJobs.delete(actor); });
@@ -278,9 +303,9 @@ export function beginSnap(actor, targets) {
 export function announceSnap(actor, targets) {
   if (!targets) return announce(actor, null, true, true);
   if (game.online || _status.video) return;
-  game.broadcastAll(function (actor, targets) {
-    lib.shuoyeMB?.beginSnap?.(actor, targets);
-  }, actor, targets);
+  game.broadcastAll(function (actor, targets, announced) {
+    lib.shuoyeMB?.beginSnap?.(actor, targets, announced);
+  }, actor, targets, snapLines.has(actor));
   game.addVideo("shuoyeMbSnap", actor, targets.map(t => t.dataset.position));
   return snapJobs.get(actor);
 }

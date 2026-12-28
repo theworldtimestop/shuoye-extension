@@ -2,6 +2,7 @@ import { lib, game, ui, get, _status } from "noname";
 import { protectPhase } from "./weijier_lib.js";
 import { bindBossGear, bossGloveOf, bound, guardGearMethods, protectLoss, returnGear, setBossProgress } from "./miebaEquip.js";
 import { playTitan, landStone } from "./miebaFx.js";
+import { showTitanPortrait, stopPortraits } from "./miebaPortrait.js";
 import { stoneSound } from "./miebaStoneSound.js";
 import { applyScene, sceneSkill } from "./miebaScene.js";
 import { fadeTitanDead as markTitanDead, isTitanDust } from "./miebaAsh.js";
@@ -133,6 +134,7 @@ function fadeTitanDead(target, pending = false) {
   markTitanDead(target, pending, restoreDustSeat);
 }
 function primeTitan(player) {
+  showTitanPortrait(player);
   if (!game.players.includes(player)) return;
   const play = lib.shuoyeMB?.play;
   play?.prime?.(!!lib.config.low_performance);
@@ -150,7 +152,11 @@ lib.shuoyeMB = {
   bindRewrite,
   rememberExits,
   clearExit,
-  scene: applyScene,
+  portrait: showTitanPortrait,
+  scene(cue) {
+    if (cue === "stop") stopPortraits();
+    applyScene(cue);
+  },
   landStone,
   beginSnap,
   fadeTitanDead,
@@ -166,9 +172,11 @@ lib.shuoyeMB = {
 game.videoContent.shuoyeMbVoice = replayDialogue;
 game.videoContent.shuoyeMbSnap = replaySnap;
 game.videoContent.shuoyeMbDust = fadeTitanDead;
+game.videoContent.shuoyeMbStones = showTitanPortrait;
 function fx(p, k, targets = [], n = 0, mask = 0, owned = (1 << count(p)) - 1, cue = 0, caption = null) {
   game.broadcastAll(function (p, k, ts, n, mask, owned, cue, caption) {
     try {
+      if (k === 7) lib.shuoyeMB?.portrait?.(p);
       lib.shuoyeMB?.play?.cancelStoneReveal?.(p);
       lib.shuoyeMB?.play(p, k, ts, n, mask, owned, !!lib.config.low_performance, .805, cue || null, caption || null);
     } catch (e) {
@@ -255,11 +263,16 @@ const limit = (p, name) => (isBoss(p) ? "shuoye_mb_boss_" : "shuoye_mb_") + name
 function useLimited(p, name) {
   const id = limit(p, name);
   p.awakenSkill(id);
+  if (name === "snap") {
+    showTitanPortrait(p);
+    game.addVideo("shuoyeMbStones", p, 6);
+  }
   trackStatus();
   game.broadcast(function (owner, skill) {
     if (!owner) return;
     owner.awakenedSkills.add(skill);
     owner.storage[skill] = true;
+    if (skill.endsWith("_snap")) lib.shuoyeMB?.portrait?.(owner);
   }, p, id);
 }
 const count = p => glove(p)?.storage?.mbStones || 0;
@@ -485,7 +498,7 @@ function installMiebaGuards() {
 installMiebaGuards();
 function syncStones(p, n, card = glove(p)) {
   if (!card) return;
-  game.broadcastAll(function (c, value, owner) {
+  game.broadcastAll(function (c, value, owner, boss) {
     if (c) {
       c.storage ??= {};
       if (value >= 2 && !(c.storage.mbStones >= 2)) lib.shuoyeMB?.rememberExits?.(c);
@@ -493,8 +506,10 @@ function syncStones(p, n, card = glove(p)) {
       c.storage.mbSnapUnlocked = value >= 7;
       if (value >= 7) lib.shuoyeMB?.play?.primeSnap?.(Math.ceil(game.players.length / 2), !!lib.config.low_performance);
     }
-    if (owner) lib.shuoyeMB?.setBossProgress?.(owner, value);
-  }, card, n, card.name === bossIds[2] ? p : null);
+    if (boss && owner) lib.shuoyeMB?.setBossProgress?.(owner, value);
+    lib.shuoyeMB?.portrait?.(owner);
+  }, card, n, p, card.name === bossIds[2]);
+  game.addVideo("shuoyeMbStones", p, n);
   if (n >= 4) protectPhase(_status.event?.getParent?.("phase", true, true));
   if (!_status.connectMode || game.online || !_status.postReconnect || !card.cardid) return;
   trackStatus();
@@ -518,7 +533,10 @@ function syncStones(p, n, card = glove(p)) {
         c.storage.mbSnapUnlocked = num >= 7;
         if (num >= 7) lib.shuoyeMB?.play?.primeSnap?.(Math.ceil(game.players.length / 2), !!lib.config.low_performance);
         const owner = Object.values(lib.playerOL || {}).find(p => p.node?.equips === c.parentNode);
-        if (owner && get.position(c) === "e") owner.markSkill(c.name + "_skill");
+        if (owner && get.position(c) === "e") {
+          owner.markSkill(c.name + "_skill");
+          lib.shuoyeMB?.portrait?.(owner);
+        }
       }
     });
   }, {}, {}];
@@ -906,6 +924,8 @@ async function execute(p, i, e, mask, reactionTarget) {
     const field = pool.filter(x => x.isIn());
     const max = Math.ceil(field.length / 2);
     const prompt = "响指·选择至多" + get.cnNumber(max) + "名角色死亡（不选则随机）";
+    // 选人不等台词播完。确认前不展示大手套，也不发送任何目标。
+    announceSnap(p);
     ts = await targets(p, prompt, pool, 0, max, i, null, true);
     if (!ts) return;
     // 空选确认后由主机从同一批存活角色中抽取，包含先前离场者，排除发动者。
