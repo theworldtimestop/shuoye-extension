@@ -1,5 +1,6 @@
 import { lib, game, ui, get, _status } from "noname";
 import { protectPhase } from "./weijier_lib.js";
+import { bindBossGear, bound, guardGearMethods, protectLoss, returnGear } from "./miebaEquip.js";
 import { playTitan, landStone } from "./miebaFx.js";
 import { stoneSound } from "./miebaStoneSound.js";
 import { applyScene, sceneSkill } from "./miebaScene.js";
@@ -66,7 +67,7 @@ function description(id, { mbStones = 0, mbSnapUnlocked = false } = fullPreview)
 export const translates = {
   shuoye_mieba_boss: "终局之战·灭霸",
   shuoye_mb_boss_tianli: "天力",
-  shuoye_mb_boss_tianli_info: tag + "游戏开始时，你将" + equipmentLinks(bossIds) + "置入装备区，且这些装备不可失去。你的摸牌阶段摸牌数、手牌上限和出牌阶段使用【杀】的次数上限各增加X，X为无限手套的宝石数。",
+  shuoye_mb_boss_tianli_info: tag + "游戏开始时，你将" + equipmentLinks(bossIds) + "置入装备区。这些装备不可失去或改变。若其将离开你的装备区，改为将其置入你的装备区。你的摸牌阶段摸牌数、手牌上限和出牌阶段使用【杀】的次数上限各增加X，X为无限手套的宝石数。",
   shuoye_mieba: "灭霸",
   shuoye_mb_tianli: "天力",
   shuoye_mb_tianli_info: "首轮开始前，你获得并装备" + equipmentLinks(ids) + "。出牌阶段，若这些装备之一在牌堆或弃牌堆，你可弃置两张牌选择获得一件。",
@@ -123,6 +124,8 @@ function primeTitan(player) {
 }
 lib.shuoyeMB = {
   play: playTitan,
+  bindBossGear,
+  returnGear,
   snapCost,
   protectsTurn: p => stoneActive(p, 4),
   timeGuard: p => guardFx(p, 3, p),
@@ -393,9 +396,11 @@ function installMiebaGuards() {
   const proto = lib.element.Player?.prototype || lib.element.player;
   const events = lib.element.GameEvent.prototype;
   if (events.start._shuoyeMbGuard) return;
+  guardGearMethods(proto);
   const start = events.start;
   // 在事件进入触发队列之前过滤，兼容直接构造的阶段事件，不改引擎阶段表。
   events.start = function () {
+    if (this.name === "lose") protectLoss(this);
     if (this.name === "无相无形_skill") adaptArceusChoice(this);
     if (this.name === "trigger" && this.skill === "_zzpt1" && isTitanTraitorMatch(this)) {
       // 在本体弹出技能名之前拦截，免得受虚界保护的角色每回合重复发动空效果。
@@ -1769,16 +1774,13 @@ const xujie = {
 };
 const bossGlove = "shuoye_mb_boss_glove_skill";
 const bossStones = player => player.getEquip(bossIds[2])?.storage?.mbStones || 0;
-function bound(card, owner) {
-  if (!card || !owner || !bossIds.includes(card.name)) return false;
-  // 替换装备判定传 VCard，弃牌、失去、获得判定传实体牌。
-  const equip = owner.getEquip(card.name);
-  return !!equip && (equip === card || equip[equip.cardSymbol] === card || card.cards?.includes(equip));
-}
 skills.shuoye_mb_boss_scene = { ...sceneSkill, ...xujie };
 skills.shuoye_mb_boss_tianli = {
   ...xujie,
-  init: primeTitan,
+  init(player) {
+    primeTitan(player);
+    bindBossGear(player);
+  },
   fixed: true,
   locked: true,
   forced: true,
@@ -1795,6 +1797,9 @@ skills.shuoye_mb_boss_tianli = {
     for (const i of openingOrder) {
       if (!player.getEquip(bossIds[i])) await player.equip(cards[i]);
     }
+    game.broadcastAll(function (p) {
+      lib.shuoyeMB?.bindBossGear?.(p);
+    }, player);
     if (full) {
       syncStones(player, 7, cards[2]);
       if (glove(player) === cards[2]) player.markSkill(gloveSkill(player));
