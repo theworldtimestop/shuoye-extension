@@ -4,11 +4,156 @@ import { lib, game, ui, get, ai, _status } from "noname";
 // 本文件里的函数会经 game.broadcastAll / 技能 content 下发到客机执行，
 // 回调里只允许依赖全局 lib / game / ui / get / _status，禁止引用模块闭包变量。
 export const WJ_EQUIP_ORDER = ["shuoye_wj_yanmodao", "shuoye_wj_beiaowufu", "shuoye_wj_meiyingren", "shuoye_wj_huanjingjian"];
+export const WJ_XUJIE_INFO = "虚界技不可被复制、夺取、改变、失去或无效。本体的虚界技不会因更换武将牌而失去。装备提供的虚界技仅在装备区内且仍有对应技能时生效。你免疫即死效果、失去或跳过阶段、失去体力、失去体力上限和翻面。若获得保护时已背面朝上，保护期间保留朝向，仍正常进行回合。你不会被操控，你的区域不会被废除，受到大于1的伤害时改为1。你获得的牌不可被取消或改为他人获得，你不会获得原本拥有的技能以外的技能。你造成的伤害均视为【绝毁伤害】，你的牌必定可以使用，必定可以响应其他角色的牌。";
 
 // 【虚界技】里「若游戏结算时你与主公均未死亡，且你方阵营未获胜，你取消此次结算」这条已停用：
 // 它靠在 game.over 上挂补丁拦结算，联机时引擎还会把这个补丁的函数本体发给客机执行。
 // 逻辑仍保留在 installXujie 的第 6 步，需要恢复时把这里改成 true 即可。
 export const WJ_OVER_CANCEL_ENABLED = false;
+
+const protectedTurns = new WeakSet();
+function protectXujieTurn(turn) {
+    if (protectedTurns.has(turn)) return;
+    protectedTurns.add(turn);
+    // 引擎会先取消背面角色的回合，再尝试翻回正面。虚界会拦下翻回，导致每回合都被取消。
+    // 只在本次回合读取时豁免，保留其他技能的原值，判定前卸装也能立即恢复正常翻面。
+    const flag = Object.getOwnPropertyDescriptor(turn, "_noTurnOver");
+    if (!flag || (flag.configurable && flag.writable)) {
+        let original = turn._noTurnOver;
+        Object.defineProperty(turn, "_noTurnOver", {
+            configurable: true, enumerable: false,
+            get() {
+                if (this.player?.isTurnedOver() && lib.shuoyeWj.isXujie(this.player)) return true;
+                return original;
+            },
+            set(value) { original = value; }
+        });
+    }
+    // 回合内可直接改写 phaseList（包括原地 splice 和 skipUse-技能名）。
+    // 在引擎每步执行完、读取下一阶段前核对。以实际安排的阶段为准，保留插入、调序和短回合。
+    let planned = (turn.phaseList ?? lib.phaseName).slice();
+    const phaseName = item => item.split(/[|-]/, 1)[0].replace(/^skip/, "phase");
+    turn.pushHandler("onPhase", function (event, option) {
+        if (option.state !== "end" || !Array.isArray(event.phaseList) || event.finished) return;
+        const list = event.phaseList;
+        if (!lib.shuoyeWj.isXujie(event.player)) {
+            planned = list.slice();
+            return;
+        }
+        if (list.length === planned.length && list.every((v, i) => v === planned[i] && !v.startsWith("skip"))) return;
+        for (let i = 0; i < list.length; i++) {
+            if (list[i].startsWith("skip")) list[i] = list[i].replace(/^skip([^-|]+)(?:-[^|]*)?/, "phase$1");
+        }
+        const remaining = list.map(phaseName);
+        for (let i = 0; i < planned.length; i++) {
+            const name = phaseName(planned[i]);
+            const pos = remaining.indexOf(name);
+            if (pos >= 0) remaining.splice(pos, 1);
+            else list.splice(i, 0, planned[i].startsWith("skip") ? name : planned[i]);
+        }
+        planned = list.slice();
+    });
+    // onPhase 只在结算端执行，不将捕获阶段表的函数放进客机收到的父事件。
+    Object.defineProperty(turn, "onPhase", { enumerable: false });
+}
+
+// 与时间宝石共用同一层事件保护。时间宝石防止整回合被强制结束，
+// 虚界技还保护单个阶段。只包装受保护的实例，每次拦截都重新核对装备。
+const guardedPhases = new WeakSet();
+export function protectPhase(event) {
+    if (!event?.player || event.finished) return;
+    const whole = event.name === "phase";
+    const xujie = lib.shuoyeWj.isXujie(event.player);
+    if (!xujie && !(whole && lib.shuoyeMB?.protectsTurn?.(event.player))) return;
+    if (xujie) {
+        event.player.skipList?.remove(event.name);
+        if (event.isSkipped) event.isSkipped = false;
+        if (whole) protectXujieTurn(event);
+    }
+    if (guardedPhases.has(event)) return;
+    guardedPhases.add(event);
+    function forcedEnd() {
+        if (_status.over || _status.event === event || event.finished || event.manager?.tempEvent ||
+            !event.player?.isIn() || (whole && _status.event?.name === "shuoye_mb_skip")) return false;
+        return lib.shuoyeWj.isXujie(event.player) || (whole && lib.shuoyeMB?.protectsTurn?.(event.player));
+    }
+    for (const key of ["cancel", "finish", "untrigger"]) {
+        const original = event[key];
+        Object.defineProperty(event, key, {
+            configurable: true, writable: true, enumerable: false,
+            value(...args) {
+                if (forcedEnd()) return; // GameEvent 是 thenable，返回自身会使 await 等待当前队列。
+                return original.apply(this, args);
+            }
+        });
+    }
+    // 保留本体 step 的暂存语义和正常结束。不能把摸牌阶段的 num 当作回合阶段索引。
+    const step = Object.getOwnPropertyDescriptor(lib.element.GameEvent.prototype, "step");
+    if (step?.set) Object.defineProperty(event, "step", {
+        configurable: true, get: step.get,
+        set(value) {
+            if ((whole ? value >= 8 : value > this.step) && forcedEnd()) return;
+            step.set.call(this, value);
+        }
+    });
+    let finished = event.finished, actor = event.player;
+    Object.defineProperties(event, {
+        finished: {
+            configurable: true, enumerable: true,
+            get() { return finished; },
+            set(value) { if (!value || !forcedEnd()) finished = value; }
+        },
+        player: {
+            configurable: true, enumerable: true,
+            get() { return actor; },
+            set(value) {
+                if (value !== actor && forcedEnd()) {
+                    const current = _status.currentPhase;
+                    queueMicrotask(() => {
+                        if (!finished && _status.currentPhase === value) _status.currentPhase = current;
+                    });
+                    return;
+                }
+                actor = value;
+            }
+        }
+    });
+    if (whole) {
+        let index = event.num;
+        Object.defineProperty(event, "num", {
+            configurable: true, enumerable: true,
+            get() { return index; },
+            set(value) {
+                if (value > (index ?? 0) && forcedEnd() &&
+                    (value >= event.phaseList?.length || lib.shuoyeWj.isXujie(actor))) return;
+                index = value;
+            }
+        });
+    } else if (event.name === "phaseUse") {
+        let skipped = event.skipped;
+        Object.defineProperty(event, "skipped", {
+            configurable: true, enumerable: true,
+            get() { return skipped; },
+            set(value) { if (!value || !forcedEnd()) skipped = value; }
+        });
+    }
+}
+
+// 控制技收尾经常 delete player._trueMe。后续写入仍按当时的虚界状态判定，
+// 非持有者与普通赋值一样产生可写、可删除的自有属性。
+const controlGuard = {
+    configurable: true,
+    get() { return undefined; },
+    set(value) {
+        if (!lib.shuoyeWj.isXujie(this)) {
+            Object.defineProperty(this, "_trueMe", { value, writable: true, enumerable: true, configurable: true });
+        } else if (value) {
+            if (game.me === this) lib.shuoyeWj.installNotMeGuard();
+            game.log(this, "的虚界技", "#y不会被操控");
+        }
+    }
+};
+controlGuard.get._shuoyeWjControlGuard = true;
 
 if (!lib.shuoyeWj) lib.shuoyeWj = {};
 {
@@ -47,7 +192,8 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             cache[key] = list;
             return list;
         },
-        isXujie(player) {
+        // 只缓存武将本身的虚界身份。装备的进出、移交和改名不能写入这个缓存。
+        hasInnateXujie(player) {
             if (!player || typeof player.getSkills != "function") return false;
             // 召唤物（V / 魔影）身上的技能也带 shuoyeXujie 标签，仅仅为了“不可被复制/夺取/无效”，
             // 但它们本身不是虚界持有者：不应该获得“受到>1伤害改为1 / 牌必用必响应 / 取消结算”
@@ -57,12 +203,13 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             // 不能每次都扫一遗技能表，否则多人局会明显卡。
             // 谱尼的圣洁只在真身对应的附加技能槽中生效。不写常驻缓存，离开封印即撤销。
             if (player.additionalSkills?.shuoye_pn_zhenshen && lib.shuoyePuni?.holy(player)) return true;
-            if (typeof player._shuoyeXujie == "boolean") return player._shuoyeXujie;
+            if (typeof player._shuoyeXujie == "boolean" && player._shuoyeXujieName1 === player.name1 &&
+                player._shuoyeXujieName2 === player.name2) return player._shuoyeXujie;
             const check = (list) =>
                 Array.isArray(list) &&
                 list.some((skill) => {
                     const info = lib.skill[skill];
-                    return !!(info && info.shuoyeXujie);
+                    return !!(info && info.shuoyeXujie && !info.equipSkill);
                 });
             // 只认“真的注册在身上的技能”：自己的 skills 数组，或自己武将牌上的技能表。
             // 以前还会扫 getSkills()（包含 tempSkills）、additionalSkills、hidden/invisibleSkills，
@@ -93,8 +240,23 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                     }
                 } catch (e) {}
             }
+            player._shuoyeXujieName1 = player.name1;
+            player._shuoyeXujieName2 = player.name2;
             player._shuoyeXujie = hit;
             return hit;
+        },
+        isXujie(player) {
+            if (lib.shuoyeWj.hasInnateXujie(player)) return true;
+            const equips = player?.vcardsMap?.equips;
+            if (!equips?.length || player.storage?.shuoye_summon || player.storage?.shuoyeBossMinion) return false;
+            // 与 get.skillsFromEquips 的取值顺序一致。只读装备区的当前虚拟牌，
+            // 不遍历 getSkills，避免 mod 递归，也不把手牌、临时复制或已改名的旧装备算进去。
+            for (const card of equips) {
+                const skills = Array.isArray(card.skills) ? card.skills : lib.card[card.name]?.skills;
+                if (!skills) continue;
+                for (const id of skills) if (lib.skill[id]?.shuoyeXujie) return true;
+            }
+            return false;
         },
         // 重新计算缓存（技能增减后调用）
         refreshXujie(player) {
@@ -869,50 +1031,33 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             if (info.shuoyeXujie) return true;
             if (info.equipSkill || info.cardSkill || info.ruleSkill) return true;
             if (info.charlotte || info.silent) return true;
-            const list = (lib.character && lib.character[player.name1] && lib.character[player.name1][3]) || [];
-            const list2 = (lib.character && lib.character[player.name2] && lib.character[player.name2][3]) || [];
-            return list.includes(skill) || list2.includes(skill);
+            const first = lib.character?.[player.name1], second = lib.character?.[player.name2];
+            return !!((first?.skills || first?.[3])?.includes(skill) || (second?.skills || second?.[3])?.includes(skill));
         },
         // ---- 虚界技「不会被操控」----
         // 引擎与各扩展的“操控”统一写 player._trueMe = 操控者（神貂蝉【祸心】、大战七阴、极略、
         // 联机修改、五花木线 都是这个约定），人类玩家还会配合 game.notMe = true + 自动托管。
-        // 所以在虚界持有者身上把 _trueMe 装成拒绝写入的访问器，并拦 game.notMe = true。
-        // 用自有可配置属性（configurable: true）：控制技收尾的 `delete player._trueMe` 仍能生效，
-        // 不会把玩家永久钉在“被操控”状态。
+        // 原型兜底也覆盖刚重连、装备由客机直接移除、以及上一个操控技能刚结束的时机。
         controlGuarded(player) {
-            try {
-                const desc = Object.getOwnPropertyDescriptor(player, "_trueMe");
-                return !!(desc && typeof desc.get === "function");
-            } catch (e) {
-                return false;
-            }
+            const desc = Object.getOwnPropertyDescriptor(player, "_trueMe");
+            if (desc) return typeof desc.get === "function";
+            return !!Object.getOwnPropertyDescriptor(lib.element.Player.prototype, "_trueMe")?.get?._shuoyeWjControlGuard &&
+                lib.shuoyeWj.isXujie(player);
         },
         installControlGuard(player) {
-            if (!player || typeof player !== "object") return;
-            try {
-                if (!lib.shuoyeWj.isXujie(player)) return;
-                // 先把可能已被写入的 _trueMe（普通属性）清掉
-                if (Object.prototype.hasOwnProperty.call(player, "_trueMe") && !lib.shuoyeWj.controlGuarded(player)) {
-                    try {
-                        delete player._trueMe;
-                    } catch (e) {}
+            if (!lib.shuoyeWj.isXujie(player)) return;
+            const desc = Object.getOwnPropertyDescriptor(player, "_trueMe");
+            if (desc && (!desc.configurable || desc.get || desc.set)) return;
+            if (desc?.value && !game.online) {
+                // 先由原技能归还座位、解除托管，再清操控者。自己选自己的额外回合不受影响。
+                for (const id of ["shuoye_mb_control", "huoxin2", "pshuoxin_after", "psbianchi_control", "yuu_lveduo3"]) {
+                    if (player.skills?.includes(id)) player.removeSkill(id);
                 }
-                if (lib.shuoyeWj.controlGuarded(player)) return;
-                Object.defineProperty(player, "_trueMe", {
-                    configurable: true,
-                    enumerable: false,
-                    get() {
-                        return undefined;
-                    },
-                    set(value) {
-                        try {
-                            if (value) game.log(player, "的虚界技", "#y不会被操控");
-                        } catch (e) {}
-                    },
-                });
-                // 只允许退出临时虚界时移除本函数安装的访问器，保留其他扩展的控制属性。
-                Object.getOwnPropertyDescriptor(player, "_trueMe").get._shuoyeWjControlGuard = true;
-            } catch (e) {}
+                if (game.me === player && game.notMe) game.notMe = false;
+            }
+            if (desc) delete player._trueMe;
+            if (!lib.shuoyeWj.controlGuarded(player)) Object.defineProperty(player, "_trueMe", controlGuard);
+            if (game.me === player) lib.shuoyeWj.installNotMeGuard();
         },
         installNotMeGuard() {
             try {
@@ -1102,6 +1247,39 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 }
             } catch (e) {}
             const proto = (lib.element && lib.element.Player && lib.element.Player.prototype) || lib.element.player;
+            if (proto && !("_trueMe" in proto)) Object.defineProperty(proto, "_trueMe", controlGuard);
+            // 这些本体控制技写入失败后仍会点托管、消耗限定技或添加控制标记，须在触发前拦下。
+            if (lib.filter.filterTrigger && !lib.filter.filterTrigger._shuoyeWjControl) {
+                const baseTrigger = lib.filter.filterTrigger;
+                const controls = new Set(["huoxin_control", "pshuoxin", "yuu_lveduo", "psbianchi_control"]);
+                lib.filter.filterTrigger = function (event, player, name, skill) {
+                    if (controls.has(skill) && lib.shuoyeWj.isXujie(event?.player)) return false;
+                    return baseTrigger.apply(this, arguments);
+                };
+                lib.filter.filterTrigger._shuoyeWjControl = true;
+            }
+            // 在回合开始的触发中换将或装备时，本回合已启动，但尚未判断翻面。
+            // 两种来源都要及时补上当前阶段和回合的保护，时间停滞仍单独核对本体。
+            function protectCurrentPhase(player) {
+                if (game.online || _status.video) return;
+                const cur = _status.event;
+                const stage = cur?.getParent?.(e => lib.phaseName.includes(e.name), true, true);
+                const turn = cur?.getParent?.("phase", true, true);
+                if (stage?.player === player) protectPhase(stage);
+                if (turn?.player === player) protectPhase(turn);
+            }
+            if (proto?.addEquipTrigger && !proto.addEquipTrigger._shuoyeWjPatched) {
+                const addEquip = proto.addEquipTrigger;
+                proto.addEquipTrigger = function (card) {
+                    const result = addEquip.apply(this, arguments);
+                    if (card && lib.shuoyeWj.isXujie(this)) {
+                        lib.shuoyeWj.installControlGuard(this);
+                        protectCurrentPhase(this);
+                    }
+                    return result;
+                };
+                proto.addEquipTrigger._shuoyeWjPatched = true;
+            }
             if (proto && typeof proto.damage === "function" && !proto.damage._shuoyeWjPatched) {
                 const baseDamage = proto.damage;
                 proto.damage = function (...args) {
@@ -1158,7 +1336,10 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                     try {
                         if (typeof skill == "string") {
                             const info = lib.skill[skill];
-                            if (info && info.shuoyeXujie && skill !== "shuoye_pn_shengjie") this._shuoyeXujie = true;
+                            if (info?.shuoyeXujie && !info.equipSkill) {
+                                if (skill !== "shuoye_pn_shengjie") delete this._shuoyeXujie;
+                                protectCurrentPhase(this);
+                            }
                         }
                     } catch (e) {}
                     return result;
@@ -2306,8 +2487,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
         priority: -100,
         trigger: { player: "changeSkillsAfter" },
         filter(event, player) {
-            if (typeof lib.shuoyeWj.isXujie != "function") return false;
-            return lib.shuoyeWj.isXujie(player);
+            return lib.shuoyeWj.hasInnateXujie(player);
         },
         content(event, trigger, player) {
             try {
@@ -2442,7 +2622,7 @@ function wjRegisterPoptip() {
         lib.poptip.add({
             id: "shuoye_wj_xujie_term",
             name: "虚界技",
-            info: "均为全局技能，武将牌上不存在此技能，所以不可被复制，夺取，改变，失去，无效，且不会因改变武将牌而失去。拥有此标签的技能拥有者获得如下效果：你免疫即死效果，失去/跳过阶段，失去体力，失去体力上限，翻面，不会被操控，你的区域不会被废除，受到大于1伤害时改为1，你获得的牌不可被取消或改为他人获得，你不会获得除原本拥有技能之外的技能。你造成的伤害均视为【绝毁伤害】，你的牌必定可以使用，必定可以响应其他角色的牌。",
+            info: WJ_XUJIE_INFO,
         });
     } catch (e) {}
 }

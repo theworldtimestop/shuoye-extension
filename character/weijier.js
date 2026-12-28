@@ -1,6 +1,6 @@
 import { lib, game, ui, get, ai, _status } from "noname";
 // 公共函数与虚界技补丁必须先加载（模块顶层会执行安装）
-import "./weijier_lib.js";
+import { WJ_XUJIE_INFO } from "./weijier_lib.js";
 // 【次元斩·绝】的蓝色演出：模块顶层安装 window.shuoyeWjFx 与 lib.shuoyeWj.jueCutscene
 import "./weijier_fx.js";
 // 【评分角标】DMC 风格 D/C/B/A/S/SS/SSS：仅对局里有维吉尔时启用（依赖 lib.shuoyeWj.dispatch）
@@ -411,7 +411,7 @@ const translates = {
     //#noname-kit-end translate:shuoye_wj_hj_wuyueyu
 //#noname-kit-begin translate:shuoye_wj_xujie_term
     shuoye_wj_xujie_term: "虚界技",
-    shuoye_wj_xujie_term_info: `均为全局技能，武将牌上不存在此技能，所以不可被复制，夺取，改变，失去，无效，且不会因改变武将牌而失去。拥有此标签的技能拥有者获得如下效果：你免疫即死效果，失去/跳过阶段，失去体力，失去体力上限，翻面，不会被操控，你的区域不会被废除，受到大于1伤害时改为1，你获得的牌不可被取消或改为他人获得，你不会获得除原本拥有技能之外的技能。你造成的伤害均视为【绝毁伤害】，你的牌必定可以使用，必定可以响应其他角色的牌。`,
+    shuoye_wj_xujie_term_info: WJ_XUJIE_INFO,
 //#noname-kit-end translate:shuoye_wj_xujie_term
 };
 

@@ -255,16 +255,16 @@ function shellArt(c, top, tip) {
   }
 }
 // Draw from fingertips towards the camera. A folded fingertip disappears behind its own PIP joint.
-function digit(c, x, y, length, spread, bend, width, press = 0, flick = 0) {
+function digit(c, x, y, length, spread, bend, width, press = 0, flick = 0, inward = 0) {
   const nodes = [];
   const contact = press + flick;
   for (let i = 0; i < 3; i++) {
     const curl = smooth((bend - [.13, .025, 0][i]) / [.87, .94, .76][i]);
     const theta = curl * [1.09, 2.54, 3.42][i];
     // 捏合时只从中指的第一道铰链向拇指折。近节仍朝上，后两节潜入食指背面。
-    // 中节向右下折到 (48, -94)，末节再落到食指近节后方 (60, -72)。
+    // 中节向右下折到 (43, -95)，末节再落到食指近节后方 (57, -74)。
     // 松开时保留屈曲角，只缩短向掌心投影的长度，避免指尖先向上弹出。
-    const angle = spread * (1 + .075 * i) + contact * [0, 2.21, 2.5][i];
+    const angle = spread * (1 + .075 * i) - inward * i + contact * [0, 2.265, 2.56][i];
     const projection = Math.max(0, cos(theta));
     const len = length * [.462, .291, .247][i] * (i && contact
       ? projection * (1 - contact) + (i === 1 ? .89 : .77) * press : projection);
@@ -295,12 +295,12 @@ function drawShell(c, bend, pinch, kick) {
   // 甲座固定在虎口下缘与掌甲的交界，两节拇指都从这里伸出。
   // 只转动指骨，灵魂宝石和通向腕甲的光纹始终固定在掌根。
   const tx = 80, ty = 32;
-  const aligned = pinch + kick, axis = -.1875 * pinch + .69 * kick;
+  const aligned = pinch + kick, axis = -.21553 * pinch + .69 * kick;
   const proximal = (.69 - .39 * thumb) * (1 - aligned) + axis;
   const distal = (.53 - 1.58 * thumb) * (1 - aligned) + axis;
-  // 两指相抵时从掌侧直达食指后的 (60.2, -72.4)，不再有宝石下方的第三节指甲。
-  const len = 61 - 21 * thumb + 18 * pinch + 21 * kick,
-    tip = 48 - 21 * thumb + 21.25 * pinch + 24 * kick;
+  // 两指内收后，拇指仍沿同一直线抵住中指末端 (56.7, -74.5)。
+  const len = 61 - 21 * thumb + 19 * pinch + 21 * kick,
+    tip = 48 - 21 * thumb + 23 * pinch + 24 * kick;
   const webX = tx + sin(proximal) * len * .68, webY = ty - cos(proximal) * len * .68;
   path(c, [63, -26, 80, -5, webX, webY, tx, ty + 9, 56, 50], "#34212a", line, 1.8);
   plate([51, 15, 77, 4, 98, 17, 99, 34, 88, 49, 58, 64, 43, 46], bronze(71, 33, 55, 63));
@@ -320,8 +320,9 @@ function drawShell(c, bend, pinch, kick) {
     if (j === 3) f *= (1 - aligned) ** 2 + .03 * pinch + .11 * kick;
     const X = x * (1 + .045 * f),
       Y = y + 9 * f;
-    const angle = a * (1 - .84 * f) + (j === 2 ? .058 * pinch : 0);
-    if (j === 3) digit(c, X, Y, L + 35 * pinch + 31 * kick, angle, f, W + 4 * aligned);
+    // 食指从指根向掌心收拢，远端再轻收。中指近节稍斜，仍露出第一道关节。
+    const angle = a * (1 - .84 * f) - (j === 2 ? .038 * pinch : 0);
+    if (j === 3) digit(c, X, Y, L + 35 * pinch + 31 * kick, angle - .175 * pinch - .15 * kick, f, W + 4 * aligned, 0, 0, .034 * aligned);
     else if (j === 2) digit(c, X, Y, L + 6 * pinch, angle, f, W + pinch, pinch, kick);
     else digit(c, X, Y, L, angle, f, W);
     mounts[j] = [X, Y];
@@ -484,8 +485,8 @@ function fist(c, x, y, size, t, mask, owned, snap = false) {
   const sockets = gauntlet(c, f, snap ? 63 : mask, snap ? 63 : owned, pulse, pinch, kick);
   if (snap) {
     c.globalCompositeOperation = "lighter";
-    glow(c, 60, -72, 16, "#ffe07c", .45 * pinch * pulse);
-    glow(c, 60, -72, 104, "#fffbea", .8 * Math.exp(-((t - .935) ** 2) / .0014));
+    glow(c, 57, -74, 16, "#ffe07c", .45 * pinch * pulse);
+    glow(c, 57, -74, 104, "#fffbea", .8 * Math.exp(-((t - .935) ** 2) / .0014));
   }
   c.restore();
   if (!snap) {
@@ -600,15 +601,16 @@ playTitan.prime = function () {
   primed = true;
   queueTitanWork(prepareTitan(), () => { primed = false; });
 };
-  // 响指解锁时预绘张手、捏合、弹指三种定姿。六石发光和手指运动仍逐帧计算。
-  let snapPrimedCount = 0;
-  let snapPrimedLow = null;
+// 响指解锁时按画质分批预绘手套、闪光和灰化裂边。六石和指节仍按当帧姿势绘制。
+const snapPrimed = [-1, -1];
 const stoneRevealRuns = new WeakMap();
 function* prepareSnap(count, low) {
   const cv = document.createElement("canvas");
   cv.width = cv.height = 192;
   const c = cv.getContext("2d");
   if (!c) return;
+  glow(c, 96, 96, 90, "#fff0bb");
+  yield;
   for (const pose of [0, .79, 1]) {
     fist(c, 96, 96, 150, pose, 63, 63, true);
     yield;
@@ -617,18 +619,12 @@ function* prepareSnap(count, low) {
 }
 playTitan.primeSnap = function (count, low) {
   if (typeof document === "undefined" || document.hidden) return;
-  const wanted = Math.max(0, Number(count) || 0);
-  const lowKey = !!low;
-  if (snapPrimedLow === lowKey && snapPrimedCount >= wanted) return;
-  snapPrimedLow = lowKey;
-  snapPrimedCount = Math.max(snapPrimedCount, wanted);
-  // 在响指台词期间完成一次小型同步预热，避免第一帧同时生成手套壳体和灰化蒙版。
-  const cv = document.createElement("canvas");
-  cv.width = cv.height = 192;
-  const c = cv.getContext("2d");
-  if (c) for (const pose of [0, .79, 1]) fist(c, 96, 96, 150, pose, 63, 63, true);
-  createTitanAsh.primeSync?.(wanted, lowKey);
-  queueTitanWork(prepareSnap(wanted, lowKey));
+  const wanted = Math.min(8, Math.max(0, Number(count) || 0)), key = Number(!!low);
+  if (snapPrimed[key] >= wanted) return;
+  snapPrimed[key] = wanted;
+  queueTitanWork(prepareSnap(wanted, !!low), () => {
+    if (snapPrimed[key] === wanted) snapPrimed[key] = -1;
+  });
 };
 playTitan.cancelStoneReveal = function (p) {
   if (p) stoneRevealRuns.delete(p);
@@ -709,11 +705,11 @@ function revealStage(canvas, scene, n, w, h, u, v, captionAt) {
   node.appendChild(canvas);
   return { node, x, y, width, height };
 }
-export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = false, captionAt = .805, clock = null) {
+export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = false, captionAt = .805, clock = null, caption = null) {
   if (typeof document === "undefined" || !document.body) return;
   // 只衔接本机的两段画面。宝石由 roundStart 当场结算，不暂停对局或等其他客户端。
   if (k === 0 && n === 1 && focus?.p === p && focus?.handoff) {
-    return focus.handoff(() => playTitan(p, k, ts, n, mask, owned, low, captionAt, clock));
+    return focus.handoff(() => playTitan(p, k, ts, n, mask, owned, low, captionAt, clock, caption));
   }
   const intro = k === 7 && !n, reveal = k === 7 || (k < 6 && n > 0);
   const casting = k < 6 && !n;
@@ -781,6 +777,12 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   layers.push(stop);
   timer = setTimeout(stop, big && clock ? 7000 + ash.duration : duration + (casting ? 1500 : 500));
   const col = colors[k] || "#ffbf58";
+  if (k < 6) mask |= 1 << k;
+  const lit = ["力量", "空间", "现实", "时间", "心灵", "灵魂"].filter((_, i) => mask & 1 << i);
+  const title = caption || (big ? "响  指" : n === 7 ? "响指 · 已解锁" : k === 7 ? ["天  力", "暴君双刃刀", "泰坦战甲", "无限手套"][n] : k === 8 ? "暴君双刃刀" : k === 9 ? "泰坦战甲" : lit.length === 1 ? (n ? "获得 · " : "") + lit[0] + "宝石" : lit.join(" · "));
+  const F = casting ? Math.min(22, Math.max(14, scene.handSize * .077)) : Math.min(w / (title.length + 5), Math.max(18, Math.min(38, s * .041)));
+  const maxText = casting ? Math.max(64, Math.min(w * (caption ? .9 : .65), scene.handSize * (caption ? 1.33 : .76))) : w;
+  let snapLabel;
   let seed = 127;
   const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
   const stars = Array.from({
@@ -788,7 +790,6 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   }, () => [rand(), rand(), rand(), rand()]);
   const start = performance.now();
   // 分开保留命中位置的轨迹，画面上只留一个手套和一条字幕。
-  if (k < 6) mask |= 1 << k;
   if (casting) hands.set(p, { canvas });
   else if (big || !focus || focus.k !== 6) focus = { p, k, canvas, stop, reveal, handoff: intro ? handoff : null };
   let previous = -Infinity;
@@ -825,12 +826,14 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
       return;
     }
     const interval = now - previous;
-    if (document.hidden || interval < (low ? 31 : 10)) {
+    // 音效起播到响指峰值仅 62ms。低性能模式保留原像素预算，只在弹指时多采几帧。
+    const striking = big && !reduced && impact >= -80 && impact < 150;
+    if (document.hidden || interval < (low ? striking ? 15 : 31 : 10)) {
       id = requestAnimationFrame(draw);
       return;
     }
     late = !light && interval > 27 && interval < 220 ? late + 1 : 0;
-    if (late >= 2 || casting && !stacked && layers.length > 1) {
+    if (late >= 2 && !striking || casting && !stacked && layers.length > 1) {
       if (late >= 2) lightUntil = performance.now() + 6000;
       light = true;
       stacked = casting && layers.length > 1;
@@ -849,7 +852,21 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
       sound?.land();
     }
     if (intro) warmStoneMist();
-    if (big && impact < 0 && age > 260) ash.warm();
+    if (big && impact < 0) {
+      if (captionAt && clock && !snapLabel && age > 450) {
+        // 先把文字、描边和阴影画在小画布上，击响帧只需贴图。
+        const label = document.createElement("canvas"), scale = Math.max(1, d);
+        label.width = Math.ceil((F * (title.length + 6) + 24) * scale);
+        label.height = Math.ceil((F * 1.7 + 24) * scale);
+        const ctx = label.getContext("2d");
+        if (ctx) {
+          const x = label.width / (2 * scale), y = F * 1.2 + 12;
+          ctx.scale(scale, scale);
+          paintCaption(ctx, x, y);
+          snapLabel = { label, x, y, scale };
+        }
+      } else if (age > 260) ash.warm();
+    }
     const opacity = big ? clamp(age / 215) * clamp((ash.duration - impact) / 450) : clamp(t * 10) * clamp((1 - t) * 5);
     if (stage) {
       root.style.opacity = opacity;
@@ -897,8 +914,9 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
         c.restore();
         if (z < .52) {
           c.save();
-          // 暗幕和外围光环可以淡入，手套与六个镶座从第一帧起就以完整亮度出现。
-          c.globalAlpha = 1 - smooth((z - .443) / (.52 - .443));
+          // 弹开约 27ms 后才进入可复用的定姿。避开活动指节和渐变甲片的半透明重绘，
+          // 待定姿后再淡出，仍在响指后 304ms 收尾。台词和击响时点不变。
+          c.globalAlpha = 1 - smooth((impact - 34) / 270);
           c.globalCompositeOperation = "source-over";
           // Hold the middle finger against the thumb until the last syllable has ended.
           const pose = .79 * clamp(age / 1610) + .145 * clamp((impact + 98) / 98) + .065 * clamp(impact / 115);
@@ -985,19 +1003,20 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
       id = requestAnimationFrame(draw);
       return;
     }
-    const lit = ["力量", "空间", "现实", "时间", "心灵", "灵魂"].filter((_, i) => mask & 1 << i);
-    const title = big ? "响  指" : n === 7 ? "响指 · 已解锁" : k === 7 ? ["天  力", "暴君双刃刀", "泰坦战甲", "无限手套"][n] : k === 8 ? "暴君双刃刀" : k === 9 ? "泰坦战甲" : lit.length === 1 ? (n ? "获得 · " : "") + lit[0] + "宝石" : lit.join(" · ");
-    if (!captionAt || big && clock && impact < 0) {
-      id = requestAnimationFrame(draw);
-      return;
+    if (captionAt && !(big && clock && impact < 0)) {
+      if (snapLabel) {
+        const { label, x, y, scale } = snapLabel;
+        c.drawImage(label, w / 2 - x, h * captionAt - y, label.width / scale, label.height / scale);
+      } else paintCaption(c, w / 2, h * captionAt);
     }
-    const F = casting ? Math.min(22, Math.max(14, scene.handSize * .077)) : Math.min(w / (title.length + 5), Math.max(18, Math.min(38, s * .041)));
-    const maxText = casting ? Math.max(64, Math.min(w * .65, scene.handSize * .76)) : w;
+    id = requestAnimationFrame(draw);
+  }
+  function paintCaption(c, center, baseline) {
     c.textAlign = "center";
     c.font = "bold " + F + "px STKaiti, KaiTi, serif";
     const half = Math.min(maxText, c.measureText(title).width) / 2;
-    const x = casting ? Math.max(half + 4, Math.min(w - half - 4, scene.center[0])) : w / 2,
-      y = casting ? Math.min(h - 6, scene.center[1] + scene.handSize * .47 + .63 * F) : h * captionAt;
+    const x = casting ? Math.max(half + 4, Math.min(w - half - 4, scene.center[0])) : center,
+      y = casting ? Math.min(h - 6, scene.center[1] + scene.handSize * .47 + .63 * F) : baseline;
     if (casting) {
       const span = half + F * .95;
       const shade = c.createLinearGradient(x - span, y, x + span, y);
@@ -1023,7 +1042,6 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
     if (!casting || offset + F * 2.25 < Math.min(scene.handSize * .56, x, w - x)) {
       for (const side of [-1, 1]) path(c, [x + side * offset, y - F * .36, x + side * (offset + F * .5), y - F * .42, x + side * (offset + F * 2.25), y - F * .36, x + side * (offset + F * .5), y - F * .3], col);
     }
-    id = requestAnimationFrame(draw);
   }
   id = requestAnimationFrame(draw);
   return stop;

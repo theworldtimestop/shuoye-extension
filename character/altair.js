@@ -1,13 +1,14 @@
 import { lib, game, ui, get, _status } from "noname";
-import "./altairFx.js";
+import { dealTime } from "./altairFx.js";
 
 // 移植自「动漫游戏」dmyx_new_a_er。派生牌、技能、标记均使用独立标识。
 export const intros = { shuoye_altair: "“阿尔泰尔”名字来源为天鹰座α星（Altair，中国称之为牛郎星，在日文中称作“彦星”。）<br>实际身份是以社交游戏《悠久大战巨大天体》中登场的角色“白诘草”为原型创作的二次同人角色“阿尔泰尔”。<br>最早登场于岛崎刹那创作的视频《アルタイル/World Étude》。<br>在阿尔泰尔诞生之际，创造主——岛崎刹那便已悲惨地死去。即便她可脱离自己作品的束缚踏入现实，她也心甘情愿地要为刹那执行《アルタイル/World Etude》中“不如一切都消失就好”的愿望。因而她看似冷静，其实对现实世界有着强烈的怒意，对他人则用虚假的笑容来掩饰自己的想法。<br>称自己的创造主——岛崎刹那为盟友，但阿尔泰尔并非是按照岛崎刹那写下的剧本而行动，而是自己决定的。<br>对其创造主有着无比的敬爱之情，若有人对刹那有丝毫的不敬，则会发怒。对敌人冷酷无情，但对于能理解她的人，则会以善意待之。<br>森罗万象<br>万有之力，万物流转，真界转生之力 从无中生出有，创造和更改实际存在并正确继承了规则的因果，获得无限的能力，甚至是无视物理规则，篡改逻辑、法则、现实、概念等等，但这个能力需要现实这个媒介。 森罗万象是可以从虚无中创造出一切的力量。<br>从无中生出有，从虚无中诞生出一切，从而改变因果，获得无限的可能，从而改变设定，获取各种各样的能力，统称为“森罗万象”。<br>主要武器为军刀，推测每一把军刀象征一种能力，是森罗万象的具体化。但不排除有更多种类的能力未展现。<br>“为吾等的世界带来变革，于诸神之地施行制裁。”" };
 export const characters = {
     shuoye_altair: {
-        sex: "female", group: "shen", hp: 3, maxHp: 3, isAiForbidden: true,
+        sex: "female", group: "shen", hp: 3, maxHp: 3,
         skills: ["sy_alt_yuezhang", "sy_alt_junlin", "sy_alt_zongdao", "sy_alt_zhuyuan"],
         img: "extension/朔夜/image/shuoye_altair.jpg",
+        dieAudios: ["ext:朔夜/audio/altair/voice/altair_die.mp3"],
     },
 };
 export const cards = {
@@ -53,9 +54,32 @@ function sync(p, key, value) {
     (entry[1][p.playerid] ??= {})[key] = value;
 }
 function show(owner, mode = "idle", paths = []) {
+    if (!_status.connectMode) return lib.syAltFx?.play(owner, mode, paths);
     game.broadcastAll(function (p, mode, paths) {
         lib.syAltFx?.play(p, mode, paths);
     }, owner, mode, paths);
+}
+// 主机将同一组台词洗牌，用完一轮再抽。只广播选好的文件名，不等待播放。
+const lines = new Map();
+function speak(name, count = 1) {
+    if (_status.connectMode && game.online) return;
+    if (count > 1) {
+        let bag = lines.get(name);
+        if (!bag?.length) {
+            bag = Array.from({ length: count }, (_, i) => i + 1).randomSort();
+            lines.set(name, bag);
+        }
+        name += bag.pop();
+    }
+    if (!_status.connectMode) return skills._sy_alt_voice.playLine(name);
+    game.broadcastAll(function (line) {
+        lib.skill._sy_alt_voice?.playLine?.(line);
+    }, name);
+}
+let currentVoice;
+// 本机或房主抽一次，两版同场共用。曲名随君临的公开状态同步，重连不重新抽签。
+function pickTheme() {
+    return _status.altairOpeningTrack ??= Math.random() < 0.5 ? "gravityWall" : "shout";
 }
 async function march(event, trigger, player) {
     const seats = game.filterPlayer().sortBySeat(player);
@@ -88,7 +112,7 @@ async function march(event, trigger, player) {
     const duration = lib.config.game_speed === "vvfast" ? launch / 3 : launch;
     show(player, "march", [paths, groups.map(([p, cs]) => [p.playerid, cs.length]), held, duration]);
     if (launch) await game.delay(0, Math.max(0, launch - 28));
-    let since = performance.now();
+    let since = performance.now(), announced = false;
     for (const [p, list] of groups) {
         if (performance.now() - since > 8) {
             await yieldPaint();
@@ -99,6 +123,10 @@ async function march(event, trigger, player) {
         if (cards.length < 2) continue;
         await player.gain(cards, p);
         const lost = cards.filter(c => !knives(p).includes(c)).length;
+        if (lost > 1 && !announced) {
+            announced = true;
+            speak("new_junlin_damage", 2);
+        }
         if (lost > 1 && p.isIn() && player.isIn()) {
             if (performance.now() - since > 8) {
                 await yieldPaint();
@@ -138,6 +166,30 @@ function yieldUI() {
     return new Promise(resolve => globalThis.setTimeout(resolve, 0));
 }
 export const skills = {
+    // 击杀按武将身份和实际死亡来源判断。阵亡交给引擎，只停掉未播完的技能台词。
+    _sy_alt_voice: {
+        trigger: { source: "die", player: "die" },
+        charlotte: true, silent: true, forceDie: true,
+        filter(e, p) {
+            return !e.reserveOut && [p.name, p.name1, p.name2].includes("shuoye_altair") &&
+                (e.player === p || (e.source === p && p.isIn()));
+        },
+        async content(event, trigger, player) {
+            speak(trigger.player === player ? null : "altair_kill");
+        },
+        playLine(line) {
+            if (line && (!lib.config.background_speak || !lib.config.volumn_audio)) return;
+            const audio = line && game.playAudio("ext:朔夜/audio/altair/voice/" + line + ".mp3");
+            if (line && !audio) return;
+            if (currentVoice && !currentVoice.ended) {
+                currentVoice.autoplay = false;
+                currentVoice.oncanplay = null;
+                currentVoice.pause();
+                currentVoice.remove();
+            }
+            currentVoice = audio;
+        },
+    },
     sy_alt_junlin: {
         // 开局顺序固定为君临（布刀）→ 铸源（记名）→ 乐章（创作）。
         trigger: start, priority: 3, forced: true, filter: atStart, group: ["sy_alt_move", "sy_alt_reset"],
@@ -157,20 +209,38 @@ export const skills = {
             const suits = Array.from({ length: 40 }, (_, i) => i % 2 ? "club" : "spade");
             const take = () => game.createCard2(blade, suits.randomRemove(), 1);
             game.broadcastAll(function () { lib.inpile.add("sy_alt_saber"); });
-            sync(player, "sy_alt_active", true);
-            show(player, "opening");
+            sync(player, "sy_alt_active", { theme: pickTheme() });
+            // 演出随房主速度缩放，只用主机时钟。game.delay 在 vvfast 下会自行除以三。
+            const speed = lib.config.game_speed;
+            const pace = ({ fast: 0.88, vfast: 0.74, vvfast: 0.58 })[speed] || 1;
+            const wind = 2300 * pace, deal = dealTime(game.players.length - 1) * pace;
+            const waitUntil = async deadline => {
+                const left = deadline - performance.now();
+                if (left > 0) await game.delay(0, left * (lib.config.game_speed === "vvfast" ? 3 : 1));
+            };
+            const startTime = performance.now();
+            show(player, "opening", [wind, deal]);
+            speak("new_junlin_start");
             if (globalThis.scheduler?.yield) await globalThis.scheduler.yield();
             else await yieldUI();
-            let since = performance.now();
             await player.equip(take());
+            await waitUntil(startTime + wind);
+            const targets = [];
+            let since = performance.now();
             for (const p of game.filterPlayer(t => t !== player).sortBySeat(player.getNext())) {
                 if (!suits.length) break;
                 if (performance.now() - since >= 14) {
                     await yieldUI();
                     since = performance.now();
                 }
-                if (p.isIn()) await place(p, take());
+                if (!p.isIn()) continue;
+                const card = take();
+                await place(p, card);
+                if (knives(p).includes(card)) targets.push(p.playerid);
             }
+            // 仅发送实际落牌的座位，剩余军刀在飞行期间分批生成，结束后再显示铸源选牌。
+            const landing = performance.now() + deal;
+            show(player, "deal", targets);
             const cards = [];
             for (const suit of suits) {
                 if (performance.now() - since >= 14) {
@@ -181,6 +251,7 @@ export const skills = {
             }
             if (cards.length) await game.cardsGotoPile(cards, randomSlot);
             lib.syAltFx?.refresh();
+            await waitUntil(landing);
         },
         ai: { viewHandcard: true, skillTagFilter(p, tag, target) {
             return !!target?.getExpansions && p !== target && target.getExpansions("sy_alt_junlin").length > 0;
@@ -212,6 +283,7 @@ export const skills = {
                 sync(p, "sy_alt_order", control === "停止" ? 1 : -1);
                 game.log(player, "令", p, "的军刀", control);
                 show(player, "order");
+                speak("new_zongdao", 3);
                 return;
             }
             const { targets } = await player.chooseTarget("纵刀 · 选择区域内有军刀的角色", true, function (card, player, target) {
@@ -301,6 +373,7 @@ skills.sy_alt_cast = {
         sync(p, "sy_alt_zhuyuan", rest);
         if (rest.length) p.markSkill("sy_alt_zhuyuan");
         else p.unmarkSkill("sy_alt_zhuyuan");
+        speak("new_zhuyuan", 2);
     },
     chooseButton: {
         dialog(e, p) {
@@ -323,7 +396,7 @@ skills.sy_alt_cast = {
         backup(links, p) {
             return {
                 position: "hes", selectCard: p.getEquip("sy_alt_saber") ? 1 : 2,
-                complexCard: true, popname: true,
+                complexCard: true, popname: true, audio: [], // 使用和打出时都跳过报牌，仅由 consume 播放铸源台词。
                 viewAs: { name: links[0][2], nature: links[0][3] },
                 filterCard: function (card, player) {
                     if (player.getEquip("sy_alt_saber")) return true;
@@ -449,6 +522,7 @@ async function compose(p) {
     sync(t, key, s);
     t.addTempSkill(key, { player: "die" });
     t.markSkill(key);
+    speak("new_yuezhang_enable", 2);
     game.log(p, "为", t, "创作了乐章", "#y" + describe(s).replace("<br>", " "));
 }
 skills.sy_alt_yuezhang = {
@@ -475,6 +549,7 @@ async function endSong(p, key) {
     p.removeSkill(key);
     p.unmarkSkill(key);
     game.log(p, "的乐章失效");
+    speak("new_yuezhang_end", 2);
     const owner = game.players.find(t => t.playerid === s.owner);
     if (owner?.isIn() && owner.hasSkill("sy_alt_yuezhang")) await record(owner, 2);
 }

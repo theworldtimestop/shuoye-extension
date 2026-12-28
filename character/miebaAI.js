@@ -29,6 +29,9 @@ const hand = t => t.countCards("h");
 const danger = t => (t === game.zhu ? 2 : 0) + Math.min(6, hand(t)) * .3 + t.countCards("e") * .45;
 const special = name => /^shuoye_mb_(boss_)?(blade|armor|glove)$/.test(name);
 const needsHelp = t => t.isDamaged() && t.hp <= 1 && !t.hasSkill("shuoye_mb_skip");
+// 已经翻至背面的虚界持有者仍可行动。时间停滞是单独的代价，只有本体虚界技豁免。
+const canTakeExtraTurn = t => (!t.isTurnedOver() || lib.shuoyeWj?.isXujie(t)) &&
+  (!t.hasSkill("shuoye_mb_skip") || lib.shuoyeWj?.hasInnateXujie(t));
 const has = (p, name) => p.countCards("h", { name }) > 0;
 const hostileCard = card => !!card && (get.tag(card, "damage") ||
   ["guohe", "shunshou", "lebu", "bingliang", "zhujinqiyuan"].includes(card.name));
@@ -91,7 +94,7 @@ function benefits(p, opts, movable, canControl) {
     // 先结算所有敌人的绝毁死亡。能清场时可以承受致命代价，阵营不明时保守处理。
     const clear = foes.length <= Math.ceil(alive.length / 2) && alive.every(t => attitude(p, t) !== 0);
     if (clear) return { 8: 40 };
-    if (p.hp > Math.ceil(p.maxHp / 2)) return { 8: 18 };
+    if (p.hp > lib.shuoyeMB.snapCost(p)) return { 8: 18 };
   }
   const best = fn => Math.max(0, ...alive.map(fn));
   for (const i of opts) {
@@ -115,7 +118,7 @@ function benefits(p, opts, movable, canControl) {
         break;
       case 7:
         // 优先自己获得额外回合，不把电脑按原阵营行动的敌人送入额外回合。
-        scores[i] = alive.some(t => attitude(p, t) > 0 && canControl(t, p) && !t.isTurnedOver() && !t.hasSkill("shuoye_mb_skip")) ? 10 : 0;
+        scores[i] = alive.some(t => attitude(p, t) > 0 && canControl(t, p) && canTakeExtraTurn(t)) ? 10 : 0;
         break;
       case 8: scores[i] = 0; break;
     }
@@ -214,7 +217,7 @@ export function target(p, i, t, card) {
     case 4: return t === p ? 10 : a > 0 ? 2 : -1;
     case 5: return a < 0 && !t.hasSkill("shuoye_mb_return") ? danger(t) + hand(t) + 1 : -1;
     case 6: return a > 0 ? a + (t === game.zhu ? 8 : 0) + Math.min(5, t.maxHp) : -1;
-    case 7: return a > 0 && !t.isTurnedOver() && !t.hasSkill("shuoye_mb_skip") ? (t === p ? 15 : 2 + hand(t)) : -1;
+    case 7: return a > 0 && canTakeExtraTurn(t) ? (t === p ? 15 : 2 + hand(t)) : -1;
     case 8: return a < 0 ? 2 + danger(t) + Math.min(8, life(t)) * .5 : -1;
     default: return cardTarget(p, t, card);
   }

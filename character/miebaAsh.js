@@ -70,17 +70,25 @@ function makeEdge(index, low) {
   c.putImageData(data, 0, 0);
   // PNG 编码留给浏览器的异步任务。只有切后台等情况来不及预备时，才在真正扫到该牌时兜底。
   const result = { edge, seed, mask };
+  const ready = data => {
+    if (result.url) return;
+    result.url = "url(" + data + ")";
+    result.mask = null;
+    // 台词期间让浏览器解码裂边。此时不把蒙版或滤镜挂到任何武将牌上。
+    const image = new Image();
+    image.src = data;
+    image.decode?.().catch(() => {});
+  };
   if (mask.toBlob && typeof FileReader === "function") {
     mask.toBlob(blob => {
-      if (!blob || result.url) return;
+      if (result.url) return;
+      if (!blob) return ready(mask.toDataURL());
       const reader = new FileReader();
-      reader.onload = () => {
-        result.url = "url(" + reader.result + ")";
-        result.mask = null;
-      };
+      reader.onload = () => ready(reader.result);
+      reader.onerror = () => { if (!result.url) ready(mask.toDataURL()); };
       reader.readAsDataURL(blob);
     });
-  }
+  } else ready(mask.toDataURL());
   if (index < 8) edges[key] = result;
   return result;
 }
@@ -97,31 +105,36 @@ createTitanAsh.prime = function* (count, low) {
     }
   }
 };
-createTitanAsh.primeSync = function (count, low) {
-  for (let i = 0; i < Math.min(8, count); i++) {
-    const shape = makeEdge(i, low);
-    if (!shape.url && shape.mask) {
-      shape.url = "url(" + shape.mask.toDataURL() + ")";
-      shape.mask = null;
-    }
-  }
-};
-
-function ashMask(target, url, sweepMs) {
-  // An independent, paused animation leaves all existing inline styles untouched.
+function prepareMask(url, sweepMs) {
   const mask = typeof CSS !== "undefined" && CSS.supports("mask-image", "linear-gradient(black,black)");
   const frame = (t, filter) => mask ? {
     offset: t, maskImage: url, maskSize: "100% 300%", maskRepeat: "no-repeat",
     maskPosition: "0% " + (1 - t) * 100 + "%", filter,
   } : { offset: t, opacity: 1 - t, filter };
-  const motion = target.animate([
+  const frames = [
     frame(0, "grayscale(0) sepia(0) brightness(1)"),
     frame(.13, "grayscale(.44) sepia(.26) brightness(1.28)"),
     frame(.52, "grayscale(.91) sepia(.3) brightness(.72)"),
     frame(1, "grayscale(1) sepia(.38) brightness(.32)"),
-  ], { duration: sweepMs, fill: "both", easing: "linear" });
-  motion.pause();
-  return motion;
+  ];
+  const timing = { duration: sweepMs, fill: "both", easing: "linear" };
+  // 先解析关键帧，轮到这名角色时才绑定。时间仍由同一响指时钟驱动。
+  if (typeof KeyframeEffect === "function" && typeof Animation === "function" && document.timeline &&
+    Object.getOwnPropertyDescriptor(KeyframeEffect.prototype, "target")?.set) {
+    try {
+      const effect = new KeyframeEffect(null, frames, timing);
+      const motion = new Animation(effect, document.timeline);
+      return target => {
+        effect.target = target;
+        return motion;
+      };
+    } catch { /* 旧 WebView 只支持 Element.animate */ }
+  }
+  return target => {
+    const motion = target.animate(frames, timing);
+    motion.pause();
+    return motion;
+  };
 }
 
 let smokeTexture;
@@ -161,12 +174,15 @@ function makeFlakes({ edge, seed }, density, sweepMs) {
 }
 
 function disintegrate(target, index, density, low, reduced, sweepMs) {
-  let motion, rect, shape, flakes, plume, finished = false, swept = false;
+  let motion, bindMask, rect, shape, flakes, plume, finished = false, swept = false;
   function prepare() {
-    if (shape) return;
-    shape = makeEdge(index, low);
-    flakes = makeFlakes(shape, density, sweepMs);
-    if (!reduced) plume = smoke();
+    if (!shape) {
+      shape = makeEdge(index, low);
+      flakes = makeFlakes(shape, density, sweepMs);
+      if (!reduced) plume = smoke();
+    }
+    if (!bindMask && shape.url && target.animate) bindMask = prepareMask(shape.url, sweepMs);
+    return !!bindMask || !target.animate;
   }
   function measure() {
     // 灰化扫完或已结算死亡后，余烬从最后的牌面位置继续飘散。
@@ -188,13 +204,16 @@ function disintegrate(target, index, density, low, reduced, sweepMs) {
     if (ms < 0 || !rect?.width || !rect.height) return;
     const { left, top, width: w, height: h } = rect;
     // 跳过蓄力或从后台切回来时，直接补齐尚未准备的部分。
-    prepare();
+    if (!shape) prepare();
     const { edge } = shape;
     if (!finished && !swept) {
       if (!motion && target.animate) {
-        shape.url ??= "url(" + shape.mask.toDataURL() + ")";
-        shape.mask = null;
-        motion = ashMask(target, shape.url, sweepMs);
+        if (!bindMask) {
+          shape.url ??= "url(" + shape.mask.toDataURL() + ")";
+          shape.mask = null;
+          bindMask = prepareMask(shape.url, sweepMs);
+        }
+        motion = bindMask(target);
       }
       if (motion) motion.currentTime = Math.min(ms, sweepMs);
       swept = ms >= sweepMs;
@@ -267,14 +286,18 @@ export function createTitanAsh(targets, low, reduced) {
   const { sweepMs, finish } = createTitanAsh.timing(targets.length);
   const density = low ? 330 : 900;
   const cards = players.map((target, i) => disintegrate(target, i, reduced ? 48 : density, low, reduced, sweepMs));
-  let index = 0;
+  const pending = cards.slice();
   return {
     duration: finish + 690,
     // 在台词期间每帧只准备一份素材。保持原来的响指和灰化时点。
     warm() {
-      if (index >= cards.length) return;
-      if (!reduced && !smokeTexture) smoke();
-      else cards[index++].prepare();
+      if (!pending.length) return;
+      if (!reduced && !smokeTexture) {
+        smoke();
+        return;
+      }
+      const card = pending.shift();
+      if (!card.prepare()) pending.push(card);
     },
     draw(c, ms) {
       // 依次扫过角色牌。只有前一张牌剩下的余烬可以与下一张重叠。

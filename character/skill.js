@@ -31,12 +31,25 @@ lib.shuoyeEquipSync = {
     },
     restore(charges, used) {
         for (const seat of Object.values(lib.playerOL || {})) {
+            // reinit 对实体装备也会调用 goto，造成刚重连的半秒内 getEquip 读不到牌。
+            // 不依赖手套已有宝石。只清除已放回本人装备栏的实体牌状态，不碰虚拟装备材料。
+            const slot = seat.node?.equips;
+            for (const card of slot?.children || []) {
+                if (!card.isViewAsCard && card.destiny === slot &&
+                    (card.name?.startsWith("shuoye_mb_") || lib.shuoyeWj?.equipOrder?.includes(card.name))) card.fix();
+            }
             const equips = seat.getVCards("e");
             // 革命可与原装备同栏。两者中任意一件先离场，都要按原引用收回它的技能。
             const shared = new Set(equips.filter(e => e.storage?.shuoye_geming).flatMap(e => get.subtypes(e, false)));
             for (const equip of equips) {
                 if (!equip.vcardID || !lib.vcardOL) continue;
                 if (equip.name?.startsWith("shuoye_") || (shared.size && get.subtypes(equip, false).some(s => shared.has(s)))) {
+                    // reinit 有时把 VCard 连同方法复制成普通对象。后续按 ID 同步会先删掉
+                    // 全部自有属性，换人装备时就没有 initID。原位补回原型以保留装备栏引用。
+                    const proto = lib.element.VCard.prototype;
+                    if (Object.getPrototypeOf(equip) === Object.prototype && equip.initID === proto.initID && Object.isExtensible(equip)) {
+                        Object.setPrototypeOf(equip, proto);
+                    }
                     lib.vcardOL[equip.vcardID] = equip;
                 }
             }

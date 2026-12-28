@@ -44,9 +44,10 @@ export function trackStatus() {
           }
           if (skill === "shuoye_mb_control") {
             const owner = lib.playerOL[source];
-            if (!owner) continue;
+            if (!owner || (owner !== actor && lib.shuoyeWj?.isXujie(actor))) continue;
             if (owner !== actor && !actor._trueMe) actor._trueMe = owner;
           }
+          if (skill === "shuoye_mb_skip" && lib.shuoyeWj?.hasInnateXujie(actor)) continue;
           actor.skills.add(skill);
           if (!actor.marks?.[skill]) actor.markSkill(skill, null, null, true);
         }
@@ -88,6 +89,7 @@ export function beginControl(t, owner) {
   game.broadcastAll(function (actor, master) {
     if (!actor || !master) return;
     actor._trueMe = master;
+    if (actor._trueMe !== master) return;
     if (!_status.connectMode && game.me === actor && !game.notMe) {
       actor._mbNotMe = true;
       game.notMe = true;
@@ -108,7 +110,7 @@ export function endControl(t) {
     lib.shuoyeMB?.returnSeat(actor);
     if (actor._mbNotMe) {
       delete actor._mbNotMe;
-      delete game.notMe;
+      game.notMe = false;
     } else if (game.me === actor && owner && (!_status.connectMode || game.onlineID === owner.playerid || actor._mbLocalSwap)) {
       game.swapPlayerAuto(owner);
     }

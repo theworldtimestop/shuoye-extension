@@ -648,7 +648,20 @@ function startSlash(layer, box, lowPerf, startAt) {
         // 目标在边缘时，沿刀的方向移动起点，避免前半段在屏外空挥。
         const center = (w / 2 - box.x) * dx + (h / 2 - box.y) * dy;
         const reach = (Math.abs(dx) * w + Math.abs(dy) * h) / 2 + 75 * unit;
-        return { at, dx, dy, offset, bow: bow * unit, sign, center, reach,
+        // 色散只出现在起手五刀，暖色和紫色都留在画面内，冷白刀心保持原样。
+        let spectrum, opposite;
+        if (i < 5) {
+            const x = box.x + center * dx, y = box.y + center * dy;
+            const radius = reach * .75;
+            spectrum = ctx.createLinearGradient(x - dx * radius, y - dy * radius, x + dx * radius, y + dy * radius);
+            opposite = ctx.createLinearGradient(x - dx * radius, y - dy * radius, x + dx * radius, y + dy * radius);
+            const hues = ["#ff2462", "#ff942d", "#fff84a", "#21ff9e", "#20cfff", "#8954ff", "#ff3bd7"];
+            hues.forEach((color, j) => {
+                spectrum.addColorStop(j / 6, color);
+                opposite.addColorStop(j / 6, hues[(j + 4) % hues.length]);
+            });
+        }
+        return { at, dx, dy, offset, bow: bow * unit, sign, center, reach, spectrum, opposite,
             span: i === 1 ? 106 : i === 12 ? 65 : 81, split: false };
     });
     const dust = Array.from({length: lowPerf ? 90 : 330}, () =>
@@ -710,6 +723,21 @@ function startSlash(layer, box, lowPerf, startAt) {
             ctx.strokeStyle = "rgba(106,166,255," + (.09 + .2 * hot) + ")";
             ctx.lineWidth = (4 + 15 * hot) * unit;
             ctx.stroke(path);
+            if (cut.spectrum && age < 320) {
+                const shift = (2.6 + hot * 2.7) * unit;
+                ctx.save();
+                ctx.globalCompositeOperation = "screen";
+                ctx.globalAlpha *= .66 * clamp((320 - age) / 190);
+                ctx.lineWidth = Math.max(1.35, 2.7 * unit);
+                ctx.translate(-dy * shift, dx * shift);
+                ctx.strokeStyle = cut.spectrum;
+                ctx.stroke(path);
+                ctx.translate(dy * shift * 2, -dx * shift * 2);
+                ctx.globalAlpha *= .74;
+                ctx.strokeStyle = cut.opposite;
+                ctx.stroke(path);
+                ctx.restore();
+            }
             ctx.fillStyle = "rgba(223,239,255," + (.91 + .09 * hot) + ")";
             ctx.fill(path);
         }

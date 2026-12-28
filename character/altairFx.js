@@ -9,6 +9,33 @@ const colors = ["#53dcff", "#ff345d"];
 const cache = new Map();
 // 音效只在本机播放。不同动作各复用一个播放器，齐移和归刃每批各响一次。
 const sounds = new Map();
+// 复用游戏的音乐播放器和音量。两版同场只播一份，不保存或覆盖玩家的音乐设置。
+const themeRoot = "ext:朔夜/audio/altair/bgm/";
+let theme, musicPlayer, stopMix;
+function beginTheme(active) {
+    const bgm = ui.backgroundMusic;
+    if (!bgm || !game.playBackgroundMusic || lib.config.background_music === "music_off" ||
+        _status._aozhan || _status.tempMusic || _status.over) return;
+    // 只认扩展内这两首。旧版重连状态只有 true 时仍使用原曲。
+    theme = themeRoot + (active?.theme === "shout" ? "shout.mp3" : "gravityWall.mp3");
+    musicPlayer = bgm;
+    _status.tempMusic = theme;
+    bgm.addEventListener("error", endTheme, { once: true });
+    game.playBackgroundMusic()?.catch?.(endTheme);
+    const track = bgm.src;
+    stopMix = mixTheme(bgm, ui.window, () => _status.tempMusic === theme && bgm.src === track);
+}
+function endTheme() {
+    musicPlayer?.removeEventListener("error", endTheme);
+    musicPlayer = null;
+    stopMix?.();
+    stopMix = null;
+    const owned = theme && _status.tempMusic === theme;
+    theme = null;
+    if (!owned) return;
+    delete _status.tempMusic;
+    if (ui.backgroundMusic && !_status._aozhan) game.playBackgroundMusic()?.catch?.(() => {});
+}
 function clip(name) {
     if (!sounds.has(name)) sounds.set(name, new globalThis.Audio((lib.assetURL || "") + "extension/朔夜/audio/altair/" + name + ".mp3"));
     return sounds.get(name);
@@ -154,7 +181,7 @@ function standby(g, q, t) {
         g.restore();
     }
 }
-function orbit(g, q, offensive, order, t) {
+function orbit(g, q, offensive, order, t, opacity = 1) {
     const red = +(order === 1), col = colors[red];
     const x = q.cx, y = q.cy + q.h * (offensive ? 0.045 : 0.015);
     const rx = q.w * (offensive ? 0.59 : 0.63), ry = q.h * (offensive ? 0.22 : 0.226);
@@ -163,6 +190,7 @@ function orbit(g, q, offensive, order, t) {
     const spin = order === -1 ? -1 : 1;
     for (const back of [true, false]) {
         g.save();
+        g.globalAlpha = opacity;
         if (back) {
             g.beginPath(); g.rect(-5, -5, g.canvas.width + 10, g.canvas.height + 10);
             g.rect(q.cx - q.w * 0.47, q.cy - q.h * 0.48, q.w * 0.94, q.h * 0.96); g.clip("evenodd");
@@ -177,7 +205,7 @@ function orbit(g, q, offensive, order, t) {
             const angle = offensive ? Math.atan2(ry * dy, rx * dx) - Math.PI / 2 : 0;
             const len = offensive ? q.l * (0.33 + 0.43 * Math.abs(dx)) : q.l * (0.59 + dy * 0.105);
             const r = offensive ? len * 0.36 : 0;
-            sword(g, b - r * Math.sin(angle), c + r * Math.cos(angle) + Math.sin(t * 3 + i) * 2, len, angle, red, back ? 0.63 : 0.97, t, i);
+            sword(g, b - r * Math.sin(angle), c + r * Math.cos(angle) + Math.sin(t * 3 + i) * 2, len, angle, red, opacity * (back ? 0.63 : 0.97), t, i);
             spark(g, b, c, 2 + 2 * Math.sin(t * 3 + i), col);
         }
         g.restore();
@@ -345,8 +373,176 @@ function recall(g, path, turnTime, ms, t) {
     }
     if (ms >= 0) for (const hit of marks) slash(g, hit.x, hit.y, angle, hit.span, ms - hit.start, 0);
 }
+// 开局演出与实体牌分开。主机确认实际收刀座位后才飞出，常态悬刀在落位时接管。
+let opening;
+const blendAngle = (a, b, f) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * f;
+function burst(g, x, y, r, strength) {
+    if (r < 1 || strength <= 0) return;
+    g.save(); g.globalAlpha = strength;
+    g.drawImage(light("flare"), x - r, y - r, 2 * r, 2 * r);
+    g.restore();
+}
+// 用相反方向和不同俯角投影两层刀阵。起落缓动，中段匀速，避免越转越快看不清刀身。
+function formation(q, u, outer, n, i, pose) {
+    const rad = Math.min(q.w * 1.16, q.h * 0.88, height * 0.295, width * 0.31);
+    const cx = Math.max(rad * 0.7, Math.min(width - rad * 0.7, q.cx));
+    const cy = Math.max(rad * 0.76, Math.min(height - rad * 0.76, q.cy));
+    const j = outer ? i : i + n;
+    const seed = (j * 0.618034) % 1;
+    const drop = clamp((u - 0.093 * seed) / 0.15);
+    const draw = ease(clamp((u - 0.224 - seed * 0.032) / 0.113));
+    const v = clamp((u - 0.313) / 0.687);
+    const spin = v < 0.12 ? v*v / 0.24 : v > 0.88 ? 0.88 - (1-v)*(1-v) / 0.24 : v - 0.06;
+    const a = tau * i / (outer ? n : 8) + (outer ? 0.16 : 0.48) + (outer ? 2 : -2.35) * tau * spin / 0.88;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const incline = outer ? -0.18 + 0.22 * Math.sin(v * tau) : 0.31 - 0.17 * Math.sin(v * tau);
+    const depth = sa * (outer ? 0.66 : 0.76);
+    const dx = ca * Math.cos(incline) - depth * Math.sin(incline);
+    const dy = ca * Math.sin(incline) + depth * Math.cos(incline);
+    const sx = Math.min(1, (dx < 0 ? cx : width - cx) / (1.34 * rad));
+    const sy = Math.min(1, (dy < 0 ? cy : height - cy) / (0.96 * rad));
+    const pull = Math.sin(Math.PI * clamp((u - 0.19) / 0.145));
+    const r = rad * (outer ? 0.97 : 0.50) * (1 + 0.06 * Math.sin(v * tau * 2) + 0.035 * Math.cos(i * 4));
+    const length = (outer ? 0.68 : 0.398) * rad * (0.92 + 0.105 * sa + 0.045 * Math.cos(3 * a));
+    const tx = q.cx + (ca * (outer ? 0.78 : 0.53) * (1 - 0.38 * pull) + (seed - 0.5) * 0.11) * q.w;
+    const ty = q.cy + sa * q.h * 0.215 - q.h * 0.1;
+    const land = 1 - (1 - drop * drop) ** 2;
+    pose.x = mix(tx, cx + dx * sx * r, draw);
+    pose.y = mix(mix(-rad * 0.62, ty, land) + Math.sin(Math.PI * clamp((u - 0.093 * seed - 0.15) / 0.061)) * 0.045 * rad, cy + dy * sy * r, draw);
+    pose.a = blendAngle(0, Math.atan2(dy * sy, dx * sx) - Math.PI / 2, draw);
+    pose.l = mix(q.l * (outer ? 0.99 : 0.72), length * (0.65 + 0.35 * Math.min(sx, sy)), draw);
+    pose.opacity = (0.8 + sa * 0.17) * (outer ? 1 : 0.91);
+    pose.fall = Math.sin(Math.PI * drop);
+    pose.speed = (outer ? 1 : -1) * clamp(Math.min(v, 1 - v) * 9);
+    pose.seed = j;
+    // 后排经过人物面部时压暗，保留上方的刀锋与近侧的金色护手。
+    if (sa < 0 && Math.abs(pose.x - q.cx) < q.w * 0.5) {
+        pose.opacity *= 1 + sa * 0.4 * clamp(1 - Math.abs(pose.y - q.cy) / (q.h * 0.58));
+    }
+}
+// 预留出屏、短暂停顿和回落的时间，逐刀间隔最多合计 700 毫秒。
+const travelTime = 900;
+export function dealTime(count) {
+    return travelTime + Math.min(7, Math.max(0, count - 1)) * 100;
+}
+// 取朝向场内的一段外阵，按顺时针顺序发射。出屏方向与收刀座位无关。
+function aimDeal(me, state) {
+    const slots = new Map(), n = state.n;
+    const targets = state.targets.filter(id => seats.has(id) && seats.get(id) !== me);
+    const count = Math.min(n, targets.length);
+    const aim = Math.atan2(height / 2 - me.cy, width / 2 - me.cx) - Math.PI / 2;
+    let best = -Infinity, center = 0;
+    const b = {};
+    for (let i = 0; i < n; i++) {
+        formation(me, 1, true, n, i, b);
+        const score = Math.cos(b.a - aim);
+        if (score > best) { best = score; center = i; }
+    }
+    const first = center - Math.floor(count / 2);
+    for (let i = 0; i < count; i++) {
+        slots.set((first + i + n) % n, { id: targets[i], rank: i / Math.max(1, count - 1) });
+    }
+    return slots;
+}
+// 沿刀尖射线求屏幕边界。越过边界后再多飞一个刀身，确保刀柄也完全出画。
+function launchBlade(g, b, age, t) {
+    if (age <= 0) return sword(g, b.x, b.y, b.l, b.a, 0, b.opacity, t, b.seed);
+    const dx = -Math.sin(b.a), dy = Math.cos(b.a);
+    const edgeX = dx > 0 ? width - b.x : b.x, edgeY = dy > 0 ? height - b.y : b.y;
+    const distance = Math.min(edgeX / Math.max(0.0001, Math.abs(dx)), edgeY / Math.max(0.0001, Math.abs(dy))) + b.l;
+    const pull = Math.sin(Math.PI * clamp(age / 84));
+    const v = clamp((age - 50) / 250);
+    const d = distance * v * (0.36 + 0.64 * v) - pull * b.l * 0.13;
+    const x = b.x + dx * d, y = b.y + dy * d;
+    const tail = Math.min(Math.max(0, d), b.l * 2.7, distance * 0.52);
+    trail(g, x, y, dx * tail, dy * tail, 3.6, 1 - ease(clamp((v - 0.78) / 0.22)));
+    sword(g, x, y, b.l, b.a, 0, mix(b.opacity, 1, clamp(age / 60)), t, b.seed);
+    burst(g, x + dx * b.l * 0.48, y + dy * b.l * 0.48, b.l * 0.32 * pull, pull);
+}
+// 最后一把完全离场后才从屏幕上缘再次入画。刀尖朝下，落点跟随当前牌位及悬浮相位。
+function dropBlade(g, q, age, t) {
+    const v = clamp(age / 310);
+    const end = q.y + Math.sin(t * 2.5 + q.seed) * q.l * 0.046;
+    const y = mix(-0.71 * q.l, end, v * (0.39 + 0.61 * v));
+    const tail = Math.min(q.l * 2.1, (end + q.l) * 0.56) * (1 - ease(clamp((age - 284) / 90)));
+    if (age < 374) trail(g, q.x, y, 0, tail, 3.3, 0.93);
+    if (age < 310) sword(g, q.x, y, q.l, 0, 0, 1, t, q.seed);
+    else hover(g, q, 1, 0, t);
+    const flash = Math.sin(Math.PI * clamp((age - 280) / 150));
+    burst(g, q.x, y + q.l * 0.49, q.l * 0.41 * flash, flash);
+}
+function sendBlade(g, me, state, i, slot, f, t) {
+    const q = seats.get(slot.id);
+    if (!q) return;
+    const span = state.duration - travelTime;
+    const ms = f * state.duration, age = ms - slot.rank * span;
+    if (age < 300) {
+        formation(me, 1, true, state.n, i, state.pose);
+        launchBlade(g, state.pose, age, t);
+    } else {
+        const fall = ms - span - 360 - slot.rank * Math.min(span, 100);
+        if (fall >= 0) dropBlade(g, q, fall, t);
+    }
+}
+function paintOpening(g, me, now, t) {
+    const state = opening, age = now - state.start;
+    const u = clamp(age / state.wind), f = clamp((now - state.launch) / state.deal);
+    if (f >= 1 || age > state.wind + state.deal + 1300) {
+        opening = null;
+        refresh();
+        return false;
+    }
+    if (now >= state.launch && !state.slots) {
+        state.slots = aimDeal(me, state);
+        state.duration = dealTime(state.slots.size);
+        if (state.slots.size && f < 0.55) cue("march");
+    }
+    const fade = ease(clamp(f / 0.36));
+    if (fade && me.armed) orbit(g, me, false, 0, t, fade);
+    const b = state.pose;
+    for (let j = 0; j < state.n + 8; j++) {
+        const outer = j < state.n, i = outer ? j : j - state.n;
+        const slot = outer && state.slots?.get(i);
+        if (slot) { sendBlade(g, me, state, i, slot, f, t); continue; }
+        if (fade === 1) continue;
+        formation(me, u, outer, state.n, i, b);
+        const x = mix(b.x, me.cx, fade * 0.6), y = mix(b.y, me.cy, fade * 0.6);
+        const alpha = b.opacity * (1 - fade);
+        if (b.fall > 0) trail(g, x, y, 0, Math.min(height * 0.48, me.h * 2.4) * b.fall, 3.1, b.fall * 0.88);
+        const tx = x - Math.sin(b.a) * b.l * 0.46, ty = y + Math.cos(b.a) * b.l * 0.46;
+        if (b.speed && !lib.config.low_performance) {
+            // 刀锋留下一小段随角速度展开的蓝色残影。
+            const lag = b.speed * (outer ? 0.105 : 0.145);
+            const ox = x - me.cx, oy = y - me.cy;
+            const bx = x + lag * oy * (outer ? 1.4 : 1.22), by = y - lag * ox * (outer ? 0.7 : 0.82);
+            const a = b.a - lag;
+            g.save();
+            g.translate(bx, by);
+            g.rotate(a + Math.PI / 2);
+            g.globalAlpha = alpha * Math.abs(b.speed) * 0.46;
+            g.drawImage(light("slash"), -0.24 * b.l, -0.09 * b.l, 0.75 * b.l, 0.18 * b.l);
+            g.restore();
+        }
+        sword(g, x, y, b.l * (1 - fade * 0.42), b.a, 0, alpha, t, b.seed);
+        if (b.speed && (j % 3 === 0 || !lib.config.low_performance)) {
+            spark(g, tx, ty, (2.6 + 2.4 * Math.sin(t * 12 + j)) * Math.abs(b.speed), "#b4efff");
+        }
+    }
+    const flash = Math.sin(Math.PI * clamp((u - 0.207) / 0.11));
+    if (flash > 0.001) {
+        g.save();
+        g.translate(me.cx, me.cy - me.h * 0.09);
+        g.rotate(-0.58 + 0.16 * flash);
+        burst(g, 0, 0, me.w * 0.84 * flash, flash);
+        g.rotate(0.67);
+        burst(g, 0, 0, me.w * 0.48 * flash, flash * 0.8);
+        g.restore();
+    }
+    return true;
+}
+
 let layer, ctx, frame, owner, motion, last = 0, measured = -Infinity;
-let width, height, ox = 0, oy = 0, scale, wake, openingUntil = 0;
+let width, height, ox = 0, oy = 0, scale, wake;
 const seats = new Map();
 const impacts = new Map();
 function strike(id, amount) {
@@ -407,7 +603,7 @@ function paint(now) {
     // 暂离、死亡时暂停绘制。回场或复活后自动恢复，不在场外空转。
     if (!owner.isIn()) {
         layer.style.visibility = "hidden";
-        motion = null;
+        motion = opening = null;
         impacts.clear();
         if (!wake && globalThis.MutationObserver) {
             wake = new globalThis.MutationObserver(() => {
@@ -424,13 +620,14 @@ function paint(now) {
     if (layer.isConnected === false && document.body) document.body.appendChild(layer);
     if (layer.style?.visibility === "hidden") layer.style.visibility = "";
     frame = requestAnimationFrame(paint);
-    if (document.hidden || now - last < (motion || impacts.size ? 14 : now < openingUntil ? 48 : lib.config.low_performance ? 48 : 30)) return;
+    if (document.hidden || now - last < (motion || impacts.size ? 14 : opening ? (lib.config.low_performance ? 28 : 14) : lib.config.low_performance ? 48 : 30)) return;
     last = now;
-    if (now - measured > (now < openingUntil ? 90 : motion ? 360 : 145)) { measure(); measured = now; }
+    if (now - measured > (motion ? 360 : 145)) { measure(); measured = now; }
     if (!width) return;
     const g = ctx, t = now / 1000, me = seats.get(owner.playerid);
     g.clearRect(0, 0, width, height);
     if (!me) return;
+    if (opening && paintOpening(g, me, now, t)) return;
     const age = motion ? now - motion.start : Infinity;
     const elapsed = age - (motion?.travel || 0);
     const flying = age - (motion?.launch || 0);
@@ -485,7 +682,7 @@ function stop() {
         else globalThis.clearTimeout(warmTask);
     }
     wake = warmTask = cardArt = null;
-    openingUntil = 0;
+    opening = null;
     layer?.remove();
     layer = ctx = owner = motion = null;
     width = height = last = 0;
@@ -510,8 +707,22 @@ function play(p, mode, data) {
         wake = null;
         frame = requestAnimationFrame(paint);
     }
+    if (p !== owner || mode === "march" || mode === "order") opening = null;
     owner = p;
-    if (mode === "opening") { openingUntil = performance.now() + 500; warm(); }
+    if (mode === "opening") {
+        warm();
+        beginTheme(p.storage.sy_alt_active);
+        motion = null;
+        impacts.clear();
+        const [wind, deal] = data || [];
+        opening = wind > 0 && deal > 0 ? {
+            start: performance.now(), wind, deal, launch: Infinity,
+            n: Math.max(10, Math.min(39, game.players.length - 1)), pose: {},
+        } : null;
+    } else if (mode === "deal" && opening) {
+        opening.targets = data;
+        opening.launch = Math.max(opening.start + opening.wind, performance.now());
+    }
     if (mode === "opening" || mode === "order") cue(mode);
     measured = -Infinity;
     if (mode === "march") {
@@ -541,7 +752,7 @@ function restore(rows) {
             const p = lib.playerOL?.[id];
             if (!p?.storage) continue;
             Object.assign(p.storage, values);
-            if (values.sy_alt_active) play(p);
+            if (values.sy_alt_active) { beginTheme(values.sy_alt_active); play(p); }
             for (const [k, v] of Object.entries(values)) {
                 if ((k.startsWith("sy_alt_song_") && v) || (k === "sy_alt_zhuyuan" && v?.length)) p.markSkill(k);
             }
@@ -550,4 +761,72 @@ function restore(rows) {
     requestAnimationFrame(apply);
 }
 lib.syAltFx = { play, strike, restore, stop, warm, refresh };
-lib.onover.push(stop);
+lib.onover.push(stop, endTheme, () => { delete _status.altairOpeningTrack; });
+
+// 只混合本局抽中的曲子，不替换引擎音频函数。滑块是上限，台词结束后平滑回到伴奏音量。
+function mixTheme(bgm, root, ownsTrack) {
+    const backing = 0.42, speech = 0.13;
+    const voices = new Set(), finish = ["ended", "pause", "error", "abort", "emptied"];
+    let base = bgm.volume, written = base, gain = backing, raf, hold, disposed = false;
+    function apply() {
+        // 引擎、用户或其他扩展在播放中改变音量时，遵循它们最新的值。
+        if (bgm.volume !== written) base = bgm.volume;
+        const volume = base * gain;
+        if (bgm.volume !== volume) bgm.volume = volume;
+        written = bgm.volume;
+    }
+    function fade(to, ms) {
+        cancelAnimationFrame(raf);
+        if (gain === to) return;
+        const from = gain, start = performance.now();
+        function step(now) {
+            if (!ownsTrack()) return dispose();
+            const k = clamp((now - start) / ms);
+            gain = mix(from, to, ease(k));
+            apply();
+            if (k < 1) raf = requestAnimationFrame(step);
+        }
+        raf = requestAnimationFrame(step);
+    }
+    function release({ target }) {
+        if (!voices.delete(target)) return;
+        for (const name of finish) target.removeEventListener(name, release);
+        // 上一句被下一句打断时，不让伴奏在两句之间突然升高。
+        if (!disposed && !voices.size) hold = globalThis.setTimeout(() => fade(backing, 540), 140);
+    }
+    function listen({ target }) {
+        if (!ownsTrack()) return dispose();
+        if (target === bgm || target.tagName !== "AUDIO" || target.paused || target.muted ||
+            !target.volume || voices.has(target)) return;
+        const path = (target.currentSrc || target.src).split(/[?#]/)[0];
+        if (!/\/audio\/(?:skill|die|voice|altair\/voice)\//i.test(path) &&
+            !/\/extension\/[^/]+\/audio\/(?![^/]*bgm)[^/]+\.(?:mp3|ogg|wav|m4a)$/i.test(path)) return;
+        globalThis.clearTimeout(hold);
+        voices.add(target);
+        for (const name of finish) target.addEventListener(name, release);
+        if (voices.size === 1) fade(speech, 65);
+    }
+    function update() {
+        if (!ownsTrack()) return dispose();
+        if (bgm.volume !== written) apply();
+    }
+    function dispose() {
+        if (disposed) return;
+        disposed = true;
+        cancelAnimationFrame(raf);
+        globalThis.clearTimeout(hold);
+        for (const target of voices) release({ target });
+        root.removeEventListener("play", listen, true);
+        root.removeEventListener("playing", listen, true);
+        bgm.removeEventListener("volumechange", update);
+        bgm.removeEventListener("loadstart", update);
+        if (bgm.volume === written) bgm.volume = base;
+    }
+    root.addEventListener("play", listen, true);
+    root.addEventListener("playing", listen, true);
+    bgm.addEventListener("volumechange", update);
+    bgm.addEventListener("loadstart", update);
+    apply();
+    for (const target of root.querySelectorAll("audio")) listen({ target });
+    return dispose;
+}
