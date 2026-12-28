@@ -4,7 +4,7 @@ import { bindBossGear, bossGloveOf, bound, guardGearMethods, protectLoss, return
 import { playTitan, landStone } from "./miebaFx.js";
 import { stoneSound } from "./miebaStoneSound.js";
 import { applyScene, sceneSkill } from "./miebaScene.js";
-import { fadeTitanDead } from "./miebaAsh.js";
+import { fadeTitanDead as markTitanDead, isTitanDust } from "./miebaAsh.js";
 import { titanAudio, titanLines, announceSnap, beginSnap, dialogue, confirmDeath, farewell, replayDialogue, replaySnap } from "./miebaVoice.js";
 import { askAs, beginControl, canControl, endControl, keepCallbacksLocal, returnSeat, routeSkill, trackStatus } from "./miebaControl.js";
 import { chooseDestination, destinations, isPaired } from "./pairedTargets.js";
@@ -117,6 +117,21 @@ ids.forEach((id, i) => {
   translates[id + "_skill_info"] = translates[id + "_info"];
 });
 playTitan.sound = stoneSound;
+// 只修复绕过复活入口、直接改阵亡状态的情况。沿用原座位，不再触发一次阵亡或奖惩。
+function restoreDustSeat(target) {
+  if (target.removed || (!game.players.includes(target) && !game.dead.includes(target))) return false;
+  target.classList.add("dead", "out");
+  if (target.hp > 0) target.hp = 0;
+  if (game.players.includes(target)) {
+    game.players.remove(target);
+    game.dead.add(target);
+    game.arrangePlayers();
+  }
+  return true;
+}
+function fadeTitanDead(target, pending = false) {
+  markTitanDead(target, pending, restoreDustSeat);
+}
 function primeTitan(player) {
   if (!game.players.includes(player)) return;
   const play = lib.shuoyeMB?.play;
@@ -128,6 +143,7 @@ lib.shuoyeMB = {
   returnGear,
   setBossProgress,
   snapCost,
+  canRevive,
   protectsTurn: p => stoneActive(p, 4),
   timeGuard: p => guardFx(p, 3, p),
   ensureScheme,
@@ -209,11 +225,9 @@ const stoneImpact = {
   priority: -1000,
   trigger: { player: ["damageBegin4", "damageZero", "recoverBegin", "reviveBegin", "rewriteDiscardResult", "equipBefore", "addJudgeBefore"] },
   filter(event) {
-    return event.name === "revive" && event.player.dataset.shuoyeMbDust === "1" || pendingHits.has(hitKey(event));
+    return pendingHits.has(hitKey(event));
   },
   async content(event, trigger) {
-    // 仅在模式直接发起复活事件时允许结算。选人时仍由本体排除已离场的角色。
-    if (trigger.name === "revive" && trigger.player.dataset.shuoyeMbDust === "1") trigger.includeOut = true;
     const key = hitKey(trigger);
     const hits = pendingHits.get(key);
     if (!hits) return;
@@ -407,12 +421,17 @@ function installMiebaGuards() {
       // 在本体弹出技能名之前拦截，免得受虚界保护的角色每回合重复发动空效果。
       if (lib.shuoyeWj?.isXujie(this.player)) this.cancelled = true;
     } else if (this.name === "_zzpt1" && isTitanTraitorMatch(this)) this.setContent(changeByTraitor);
-    if (this.player && (this.name === "rest" || this.name === "phase" || lib.phaseName.includes(this.name))) {
-      const blocked = this.name === "rest" ? stopExit(this.player, true) : blocksInterruption(this.getParent("phase", true), this.player);
-      if (blocked) {
+    // 事件复活和休整会直接改写名单，必须在执行内容及触发回场技能前拦住。
+    const returning = this.name === "revive" || this.name === "rest";
+    const dustReturn = (returning || this.name === "restEnd") && isTitanDust(this.player);
+    if (this.player && (dustReturn || returning || this.name === "phase" || lib.phaseName.includes(this.name))) {
+      const blocked = dustReturn || (returning
+        ? lib.shuoyeDihuang?.blockRevival?.(this.player)
+        : blocksInterruption(this.getParent("phase", true), this.player));
+      if ((this.name === "rest" && stopExit(this.player, true)) || blocked) {
         this._cancelled = this.finished = true;
         this.resolve();
-      } else if (this.name !== "rest") protectPhase(this);
+      } else if (!returning) protectPhase(this);
     }
     return start.call(this);
   };
@@ -430,11 +449,18 @@ function installMiebaGuards() {
     }
     return insertPhase.apply(this, arguments);
   };
+  // 有的亡灵技可在离场后发动，直接调用 revive 或先调用 in(true)。
+  const revive = proto.revive;
+  proto.revive = function () {
+    if (isTitanDust(this)) return this;
+    return revive.apply(this, arguments);
+  };
   const out = proto.out, enter = proto.in;
   proto.out = function () {
     if (!stopExit(this)) return out.apply(this, arguments);
   };
   proto.in = function () {
+    if (isTitanDust(this)) return;
     const result = enter.apply(this, arguments);
     if (!this.classList.contains("out")) previousExits.delete(this);
     return result;
@@ -583,7 +609,7 @@ function available(p) {
   });
 }
 function canRevive(t) {
-  return t.isDead() && !t.isOut() && !t.dataset.shuoyeMbDust;
+  return t.isDead() && !t.isOut() && !t.dataset.shuoyeMbDust && !lib.shuoyeDihuang?.revivalLocked?.(t);
 }
 function mindTargets(e) {
   if (isPaired(e.card)) return game.filterPlayer(t => destinations(e.card, e.player, t).length > 0);
@@ -974,7 +1000,8 @@ async function execute(p, i, e, mask, reactionTarget) {
       // waitNext 在当前事件返回后 shift 队首。不要 unshift 到正在执行的回合前面。
       t.insertPhase("shuoye_mb_pending");
       break;
-    case 8:
+    case 8: {
+      const ownerStorage = p.storage;
       useLimited(p, "snap");
       await announceSnap(p, ts);
       // 选定的角色已经按顺序化灰。第一名角色的 dieAfter 就可能判胜，先让所有端留住消失状态。
@@ -989,12 +1016,13 @@ async function execute(p, i, e, mask, reactionTarget) {
         }, x);
         if (x.isDead()) game.addVideo("shuoyeMbDust", x);
       }
-      // 等所有目标的绝毁死亡结算完成。发动者已经阵亡时不再对其扣血。
-      if (p.isIn()) {
+      // 发动者可能选自己。替补复用原座位，uninit 已重建 storage，不能由新将支付代价。
+      if (p.isIn() && p.storage === ownerStorage) {
         const cost = snapCost(p);
         if (cost > 0) await p.loseHp(cost).set("shuoyeWjForce", !!lib.shuoyeWj?.isXujie(p));
       }
       break;
+    }
     case 9:
     case 10:
       prepareHit(e, p, 0, mask);
@@ -1239,6 +1267,7 @@ const menuSkill = {
     const { opts, cap } = menu(p);
     if (!cs.length || cs.length > cap || !validCost(p, cs, activeFor(p))) return;
     // 支付前记录版本，确认发动后才占用本轮次数。
+    const ownerStorage = p.storage;
     const limited = yangLimited(glove(p)?.name);
     const priorities = titanAI.automated(p) ? botPlan(p).scores : null;
     busy.add(p);
@@ -1247,7 +1276,7 @@ const menuSkill = {
       const cost = p.discard(cs).set("mbCost", "glove");
       await cost;
       const paid = paidCount(cost, cs);
-      if (!p.isIn() || !paid) return;
+      if (!p.isIn() || p.storage !== ownerStorage || !paid) return;
       chosen = await pickGems(p, opts, Math.min(paid, cap), paid, priorities, limited);
     } finally {
       busy.delete(p);
@@ -1255,7 +1284,10 @@ const menuSkill = {
     if (!chosen.length) return;
     if (limited) spendStones(p, chosen);
     const mask = chosen.reduce((m, i) => i === 8 ? 63 : m | stoneBits[i], 0);
-    for (const i of chosen) if (p.isIn()) await execute(p, i, null, mask);
+    for (const i of chosen) {
+      if (_status.over || !p.isIn() || p.storage !== ownerStorage) break;
+      await execute(p, i, null, mask);
+    }
   },
   ai: {
     order(item, p) {

@@ -127,7 +127,7 @@ function benefits(p, opts, movable, canControl) {
         scores[i] = foes.some(t => !t.hasSkill("shuoye_mb_return") && hand(t)) ? 6.6 : 0;
         break;
       case 6:
-        scores[i] = game.dead.some(t => !t.isOut() && !t.dataset.shuoyeMbDust && attitude(p, t) > 0) ? 14 : 0;
+        scores[i] = game.dead.some(t => lib.shuoyeMB.canRevive(t) && attitude(p, t) > 0) ? 14 : 0;
         break;
       case 7:
         // 优先自己获得额外回合，不把电脑按原阵营行动的敌人送入额外回合。

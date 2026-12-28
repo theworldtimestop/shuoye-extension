@@ -5619,7 +5619,7 @@ function shuoyeDeathConditionSkills(player) {
         const info = lib.skill[skill];
         if (!info || info.superCharlotte) continue;
         let hit = matchTrigger(info.trigger);
-        // 免死也可能写在 subSkill 里（菜月昴【死亡回归】、六魂花存档等）：
+        // 免死也可能写在 subSkill 里。
         // 摘掉父技能后，expandSkills 就不再展开这些子技能
         if (!hit && info.subSkill) {
             for (const key in info.subSkill) {
@@ -5635,52 +5635,232 @@ function shuoyeDeathConditionSkills(player) {
     return list;
 }
 
-// 这几种复活/休整会先跳过模式判胜。绝毁封住复活时，也要阻止对应的预留。
-// 不强清 noDieAfter / reserveOut，召唤物、身份延后结算和其他阵亡技仍按原规则处理。
-function shuoyeReservesRevival(skill, player) {
-    switch (skill) {
-        case "tongling力量解放_die": case "tongling力量解放":
-        case "siwanghuigui_yzs_dieBefore": case "siwanghuigui_yzs_revive":
-        case "zshy_AJhuanhun":
-            return true;
-        case "mbmowang": case "qlmowang": case "zshy_mowang":
-            return player.getStorage(skill.replace("mowang", "danggu")).length > 0;
-        case "zhuanshi_yzs_die":
-            // 【转世】只屏蔽 dieAfter2。保留其他模式的免击杀奖惩，单挑须能换将。
-            return get.mode() === "single" && _status.mode === "normal";
-        default:
-            return false;
+// 只处理本人在 dieBefore 申请跳过判胜、同一技能在 dieAfter 有唯一强制后续的情况。
+// 不猜测技能名，也不执行技能的 filter。无法配对时交给复活入口和模式补判。
+function shuoyeWatchDeathRequests(death, queue) {
+    const p = death.player;
+    if (!queue?.doingList || game.online || shuoyeSkipDeathResult(p)) return;
+    const rootOf = skill => lib.skill[skill]?.sourceSkill || skill;
+    const listens = (skill, name) => {
+        const events = lib.skill[skill]?.trigger?.player;
+        return Array.isArray(events) ? events.includes(name) : events === name;
+    };
+    const after = new Map();
+    const hooks = [...(lib.hook.globalskill.player_dieAfter || []), ...(lib.hook[p.playerid + "_player_dieAfter"] || [])];
+    for (const skill of new Set(hooks)) {
+        const info = lib.skill[skill];
+        if (!info?.forceDie || !info.forced) continue;
+        const root = rootOf(skill);
+        after.set(root, after.has(root) ? null : skill);
     }
+    if (!after.size) return;
+    const pairs = new Map();
+    for (const group of queue.doingList) {
+        for (const item of group.todoList) {
+            if (item.player !== p) continue;
+            const info = lib.skill[item.skill];
+            if (!info?.forceDie || !info.forced || !listens(item.skill, "dieBefore")) continue;
+            const next = after.get(rootOf(item.skill));
+            if (next) pairs.set(item.skill, next);
+        }
+    }
+    if (!pairs.size) return;
+    const flags = new Map();
+    for (const key of ["noDieAfter", "reserveOut", "noDieAfter2"]) {
+        if (key in death) continue;
+        const writers = new Set();
+        let value;
+        const read = () => value;
+        Object.defineProperty(death, key, {
+            configurable: true, get: read,
+            set(v) {
+                value = v;
+                const current = _status.event;
+                if (!v) writers.clear();
+                else writers.add(current?.player === p && current._trigger === death && current.triggername === "dieBefore" ? current.name : null);
+            },
+        });
+        flags.set(key, { writers, read });
+    }
+    return apply => {
+        const reserved = new Set();
+        for (const [key, flag] of flags) {
+            const desc = Object.getOwnPropertyDescriptor(death, key);
+            if (!desc?.configurable || desc.get !== flag.read) flags.delete(key);
+        }
+        // 预留离场还可用于增援，须有本人的休整触发。单独免除击杀奖惩也不算自救。
+        if (apply && !shuoyeSkipDeathResult(p)) {
+            for (const skill of pairs.keys()) {
+                if (flags.get("reserveOut")?.writers.has(skill)) {
+                    if (listens(skill, "rest")) reserved.add(skill);
+                } else if (flags.get("noDieAfter")?.writers.has(skill)) reserved.add(skill);
+            }
+        }
+        for (const [key, { writers, read }] of flags) {
+            delete death[key];
+            // 同一标志也可能由其他角色或另一项规则设置，必须保留其决定。
+            if (read() !== undefined && (!writers.size || [...writers].some(skill => !reserved.has(skill)))) death[key] = read();
+        }
+        return new Set([...reserved].map(skill => pairs.get(skill)));
+    };
 }
 // 单挑与对决把替补出场排在 die 的同级队列，await die 返回前它就会执行。
 // 只在同席替补真正出场时解除复活封锁，不能提前放行死者的 dieAfter 技能。
-function shuoyeAllowReplacement(death) {
+function shuoyeReplacement(death, queue) {
     const seat = death.player;
-    const replacement = death.parent?.next.find(next =>
+    return queue?.find(next =>
         (next.name === "replacePlayerSingle" && next.player === seat) ||
         (["replacePlayer", "replacePlayerTwo"].includes(next.name) && next.source === seat));
+}
+function shuoyeAllowReplacement(death, queue = death.parent?.next) {
+    const replacement = shuoyeReplacement(death, queue);
     if (!replacement) return;
     replacement.insert(async function (event) {
         const death = event.shuoyeDeath;
         if (!death.player.isDead()) return;
         death.shuoyeReplacing = true;
-        game.broadcastAll(function (p) { p._shuoyeForceDying = false; }, death.player);
+        // 选人期间仍要挡住旧将的复活。两种模式都以 revive(null, false) 接着 uninit/init 换将。
+        game.broadcastAll(function (p) { p._shuoyeForceDying = "replace"; }, death.player);
     }, { shuoyeDeath: death });
+}
+// 复活也可能排在 die 同级的后续事件中，此时按父事件回溯找不到原来的 die。
+// 本次绝毁期间只跟踪这一席。关联留在结算端，客机只收到复活封锁状态。
+const shuoyeForcedDeaths = new WeakMap();
+// 只查询，不记录尝试。时间宝石列候选时不能把查看菜单当成一次被拦截的复活。
+function shuoyeRevivalLocked(player) {
+    return !!(player?._shuoyeForceDying || (player?.storage?.shuoye_wj_jue_locking && player.isDead()));
+}
+function shuoyeBlockRevival(player) {
+    if (!shuoyeRevivalLocked(player)) return false;
+    const death = shuoyeForcedDeaths.get(player);
+    if (death) death.shuoyeBlockedRevive = true;
+    return true;
+}
+function shuoyeOutsideResult(p) {
+    return p._noCheckResult || p.storage?.shuoye_summon ||
+        p.name1 === "shuoye_liixiang" || p.name2 === "shuoye_liixiang";
+}
+function shuoyeSkipDeathResult(p) {
+    return shuoyeOutsideResult(p) || p.storage?.pszhaoluan_pending || p.storage?.isSub ||
+        (p._source && p._source !== p && get.itemtype(p._source) === "player");
+}
+// 只观察本次真正的阵亡。扩展自行调过 dieAfter 就不再补调，保留实例属性或原型继承。
+const shuoyePendingResults = new WeakMap();
+function shuoyeWatchResult(death) {
+    const p = death.player, original = p.dieAfter;
+    if (typeof original !== "function" || shuoyeOutsideResult(p) || game.online) return;
+    const prior = Object.getOwnPropertyDescriptor(p, "dieAfter");
+    if (prior ? !prior.configurable || !prior.writable : !Object.isExtensible(p)) return;
+    const observed = function (...args) {
+        // dieBefore 中角色尚未离开存活名单，等本体移除后再让模式判胜。
+        if (this === p && !p.isDead()) {
+            death.shuoyeDeferredResult = true;
+            return;
+        }
+        shuoyeRestoreResult(death);
+        return original.apply(this, args);
+    };
+    Object.defineProperty(p, "dieAfter", { configurable: true, writable: true, enumerable: false, value: observed });
+    shuoyePendingResults.set(death, { observed, prior });
+}
+function shuoyeRestoreResult(death) {
+    const pending = shuoyePendingResults.get(death);
+    if (!pending) return false;
+    shuoyePendingResults.delete(death);
+    const p = death.player;
+    if (p.dieAfter !== pending.observed) return false; // 换人或其他技能已接管
+    if (pending.prior) Object.defineProperty(p, "dieAfter", pending.prior);
+    else delete p.dieAfter;
+    return true;
+}
+function shuoyeReleaseDeathLock(player) {
+    if (!player._shuoyeForceDying) return;
+    game.broadcastAll(function (p) {
+        if (p) p._shuoyeForceDying = false;
+    }, player);
+}
+// 判胜会停住当前事件，await die 后面的 finally 可能不再运行。只清本次绝毁的临时状态。
+if (Array.isArray(lib.onover)) lib.onover.push(() => {
+    if (game.online) return;
+    for (const p of game.players.concat(game.dead)) {
+        const death = shuoyeForcedDeaths.get(p);
+        if (!death) continue;
+        shuoyeForcedDeaths.delete(p);
+        shuoyeRestoreResult(death);
+        shuoyeReleaseDeathLock(p);
+    }
+});
+// 常规单挑的换将事件可能无条件排入队列，须先补判。其他情况等死亡队列全部结束。
+function shuoyeQueueResult(death) {
+    if (death.shuoyeResultQueued || death.shuoyeReplacing || game.online || _status.over) return;
+    death.shuoyeResultQueued = true;
+    const check = game.createEvent("shuoyeDeathResult", false, death.parent);
+    check.shuoyeDeath = death;
+    check.setContent(shuoyeRecoverResult);
+    return check;
+}
+async function shuoyeRecoverResult(event) {
+    const death = event.shuoyeDeath, p = death.player;
+    const missed = shuoyeRestoreResult(death);
+    if (game.online || _status.over || death.shuoyeReplacing || p.removed || !p.isDead() ||
+        !game.dead.includes(p) || game.players.includes(p) || _status._rest_return?.[p.playerid] ||
+        shuoyeSkipDeathResult(p)) return;
+    const mode = get.mode(), single = mode === "single";
+    // 单挑先确认唯一的真实对手。只忽略明确不参与胜负的召唤物，保留其他增援。
+    if (single && (p.enemy?.enemy !== p || !game.players.includes(p.enemy) || !p.enemy.isAlive() ||
+        shuoyeOutsideResult(p.enemy) || game.players.some(q => q !== p.enemy && !shuoyeOutsideResult(q)))) return;
+    if (!death.shuoyeBlockedRevive && !death.shuoyeDeferredResult && (!single || _status.brawl || death.reserveOut)) return;
+    const normal = single && _status.mode === "normal";
+    const reserves = normal ? _status.characterChoice?.[p.identity] : null;
+    if (normal && !Array.isArray(reserves)) return;
+    const queue = event.parent?.next;
+    const queued = shuoyeReplacement(death, queue);
+    if (queued && (!single || reserves?.length > 3)) return;
+    if (missed) await p.dieAfter(death.source);
+    // 仅单挑用第二个回调出替补。身份局等用它发奖惩，不能重放。
+    if (_status.over || !p.isDead() || queued) return;
+    if (reserves?.length > 3 && (death.noDieAfter2 || death.reserveOut) &&
+        !shuoyeReplacement(death, queue) && typeof p.dieAfter2 === "function") {
+        await p.dieAfter2(death.source);
+    }
+    if (single || mode === "versus") shuoyeAllowReplacement(death, queue);
 }
 function shuoyeGuardForcedDeath(die) {
     const trigger = die.trigger;
+    let readRequests, blocked;
+    shuoyeForcedDeaths.set(die.player, die);
+    if (die.name === "die") shuoyeWatchResult(die);
     // 只在主机上处理这一次 die，局部方法不随事件序列化。
     Object.defineProperty(die, "trigger", {
         configurable: true, writable: true,
         value(name) {
+            if (readRequests && (name === "dieBegin" || name === "dieOmitted")) {
+                // 其他规则提前结束事件时也要还原临时属性。
+                blocked = readRequests(name === "dieBegin");
+                readRequests = null;
+            }
+            // 引擎先处理模式 dieAfter 再触发 die。此处取样，避免把更晚的标记当成漏判。
+            if (name === "die" && (this.noDieAfter || this.reserveOut) && shuoyePendingResults.has(this)) {
+                this.shuoyeMissedResult = true;
+                if (this.parent && get.mode() === "single" && _status.mode === "normal" &&
+                    !this.noDieAfter2 && !this.reserveOut) shuoyeQueueResult(this);
+            }
             const queue = trigger.apply(this, arguments);
-            if (name === "dieBefore" || name === "dieAfter") {
+            if (name === "dieBefore") readRequests = shuoyeWatchDeathRequests(this, queue);
+            if (name === "dieAfter" && blocked?.size) {
                 for (const group of queue?.doingList || []) {
                     group.todoList = group.todoList.filter(item =>
-                        item.player !== this.player || !shuoyeReservesRevival(item.skill, this.player));
+                        item.player !== this.player || !blocked.has(item.skill));
+                }
+                blocked = null;
+            }
+            if (name === "dieAfter" && !game.online) {
+                const mode = get.mode();
+                if (mode === "single" || mode === "versus") shuoyeAllowReplacement(this);
+                if (mode === "single" && _status.mode === "normal" && (this.noDieAfter2 || this.reserveOut)) {
+                    this.shuoyeMissedReplacement = true;
                 }
             }
-            if (name === "dieAfter" && ["single", "versus"].includes(get.mode())) shuoyeAllowReplacement(this);
             return queue;
         },
     });
@@ -5704,12 +5884,13 @@ async function shuoyeForceDeath(target, source) {
             if (!p || p._shuoyeReviveHook) return;
             p._shuoyeReviveOriginal = p.revive;
             p.revive = function () {
-                if (this._shuoyeForceDying) return this;
-                // 【次元斩·绝】窗口内同样禁止复活（用户确认：除了给的那张【不屈】，其它都不生效）：
-                // 标记名必须是 shuoye_wj_jue_locking（与 weijier_lib.js 的体力锁同一个键），
-                // 少一个 j 就永远拦不住。标记持续到本回合结束，所以这回合里该角色
-                // 既不能靠自己的复活技、也不能被别人救援拉回来。
-                if (this.storage && this.storage.shuoye_wj_jue_locking) return this;
+                // 仅模式正式换将的这一次调用可以穿过旧将的【次元斩·绝】体力锁。
+                if (this._shuoyeForceDying === "replace" && arguments[0] === null && arguments[1] === false) {
+                    this._shuoyeForceDying = false;
+                } else if (this._shuoyeForceDying) {
+                    if (!game.online) lib.shuoyeDihuang.blockRevival(this);
+                    return this;
+                } else if (this.storage?.shuoye_wj_jue_locking) return this;
                 var fn = this._shuoyeReviveOriginal;
                 if (typeof fn !== "function") return this;
                 return fn.apply(this, arguments);
@@ -5721,7 +5902,7 @@ async function shuoyeForceDeath(target, source) {
         }, target, true);
     } catch (e) {}
     const dieOnce = function () {
-        // 优先调用引擎原型上的 die：绕过角色实例上被改写的 die（如 FGO 的 player.die = function(){}）
+        // 优先调用引擎原型上的 die，避免实例覆盖导致死亡流程缺失。
         const base = lib.element && lib.element.player && typeof lib.element.player.die === "function" ? lib.element.player.die : null;
         const evt = base ? base.call(target, reason) : target.die(reason);
         if (!evt) return null;
@@ -5759,7 +5940,13 @@ async function shuoyeForceDeath(target, source) {
             }
             const evt = dieOnce();
             if (!evt) break;
-            await evt;
+            try {
+                await evt;
+                if (evt.shuoyeMissedResult || evt.shuoyeMissedReplacement) await shuoyeQueueResult(evt);
+            } finally {
+                shuoyeForcedDeaths.delete(target);
+                shuoyeRestoreResult(evt);
+            }
             if (evt.shuoyeReplacing) {
                 banned.length = 0; // 旧将的技能不能还给替补，也不要重杀替补。
                 return true;
@@ -5768,9 +5955,7 @@ async function shuoyeForceDeath(target, source) {
     } finally {
         // 解除复活封锁（广播，保持客机一致）
         try {
-            if (target._shuoyeForceDying) game.broadcastAll(function (p) {
-                if (p) p._shuoyeForceDying = false;
-            }, target);
+            shuoyeReleaseDeathLock(target);
         } catch (e) {}
         // 没死成：把无视掉的技能还回去
         if (!target.isDead() && target.isAlive() && banned.length) {
@@ -5795,6 +5980,8 @@ if (!lib.shuoyeDihuang) {
     lib.shuoyeDihuang = {
         juehui: (target, num, source, replay = false, jueBurst = false) => shuoyeJuehuiDamage(target, num, source, replay, jueBurst),
         forceDeath: (target, source) => shuoyeForceDeath(target, source),
+        revivalLocked: shuoyeRevivalLocked,
+        blockRevival: shuoyeBlockRevival,
         deathSkills: (player) => shuoyeDeathConditionSkills(player),
     };
 }

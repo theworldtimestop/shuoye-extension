@@ -4,14 +4,19 @@ const clamp = x => Math.max(0, Math.min(1, x));
 const palette = ["#201c23", "#342f33", "#615e5e", "#89827c", "#b7b4ae", "#e4d8c2", "#ffb353"];
 let ashStyle;
 const activeMasks = new WeakMap();
-const dustLocks = new WeakMap();
+const dustLocks = new WeakSet();
+
+// pending 只交接演出。单挑和对决的正式替补会在确认阵亡前复用这个座位。
+export function isTitanDust(target) {
+  return dustLocks.has(target) || target?.dataset?.shuoyeMbDust === "1";
+}
 
 // 先交接已扫完的蒙版，再让绝毁进入 dieAfter。终局可能在这里直接中止事件队列。
 // 确认阵亡后再设为离场，保留 game.dead 和座次，不打断本体的死亡结算。
-export function fadeTitanDead(target, pending = false) {
+export function fadeTitanDead(target, pending = false, restoreSeat) {
   if (!target?.classList) return;
+  if (dustLocks.has(target)) return;
   if (pending !== true && !target.classList.contains("dead")) {
-    dustLocks.get(target)?.();
     delete target.dataset.shuoyeMbDust;
     activeMasks.get(target)?.();
     return;
@@ -21,7 +26,6 @@ export function fadeTitanDead(target, pending = false) {
     ashStyle.textContent = '[data-shuoye-mb-dust]{visibility:hidden!important;opacity:0!important;pointer-events:none!important;transition-property:none!important}';
     document.head.appendChild(ashStyle);
   }
-  if (dustLocks.has(target)) return;
   target.dataset.shuoyeMbDust = pending === true ? "pending" : "1";
   activeMasks.get(target)?.();
   if (pending === true) return;
@@ -33,12 +37,16 @@ export function fadeTitanDead(target, pending = false) {
     if (!alreadyOut) target.classList.remove("out");
     delete target.dataset.shuoyeMbDust;
   };
-  // 若模式直接重建或复活这一席，只清除响指自身的离场状态。
+  // 仅观察这名已化灰者。手工删掉 dead/out 也不能让原武将重新回场。
+  const storage = target.storage, name = target.name1;
   const observe = new MutationObserver(() => {
-    if (!target.classList.contains("dead")) clear();
+    if (!target.classList.contains("dead")) {
+      if ((target.storage !== storage && target.name1 !== name) || !restoreSeat?.(target)) return clear();
+    } else if (!target.classList.contains("out")) target.classList.add("out");
+    if (target.dataset.shuoyeMbDust !== "1") target.dataset.shuoyeMbDust = "1";
   });
-  dustLocks.set(target, clear);
-  observe.observe(target, { attributes: true, attributeFilter: ["class"] });
+  dustLocks.add(target);
+  observe.observe(target, { attributes: true, attributeFilter: ["class", "data-shuoye-mb-dust"] });
 }
 
 // 裂边只取决于目标序号和画质，缓存常用的前八个位置。缓存不持有角色或动画节点。

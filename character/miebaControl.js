@@ -20,7 +20,10 @@ function publicEffects() {
     if (actor.tempSkills.shuoye_mb_used_yang && actor.storage.shuoye_mb_used_yang) {
       flags.shuoye_mb_used_yang = actor.storage.shuoye_mb_used_yang;
     }
-    if (actor.isDead() && actor.dataset.shuoyeMbDust) flags.shuoye_mb_dust = true;
+    // 选替补途中旧将已经阵亡，仍是临时隐藏。重连不能提前锁死这个座位。
+    const dust = actor.dataset.shuoyeMbDust;
+    if (dust === "pending") flags.shuoye_mb_dust = "pending";
+    else if (dust === "1" && actor.isDead()) flags.shuoye_mb_dust = true;
     for (const skill of actor.awakenedSkills) {
       if (/^shuoye_mb_(boss_)?(snap|revive)$/.test(skill)) flags[skill] = true;
     }
@@ -42,7 +45,7 @@ export function trackStatus() {
             continue;
           }
           if (skill === "shuoye_mb_dust") {
-            lib.shuoyeMB?.fadeTitanDead?.(actor);
+            lib.shuoyeMB?.fadeTitanDead?.(actor, source === "pending");
             continue;
           }
           if (/^shuoye_mb_(boss_)?(snap|revive)$/.test(skill)) {

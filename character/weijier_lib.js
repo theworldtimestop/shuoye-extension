@@ -436,8 +436,10 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             );
             // 蓝色演出 + 台词：台词播到第 8 秒才结算伤害（演出/等待的实现见 weijier_fx.js）
             if (typeof lib.shuoyeWj.jueCutscene == "function") await lib.shuoyeWj.jueCutscene(player, target);
+            // 单挑和对决会原位换将。新将的 storage 已由 uninit 重建，不承担旧将的剩余记录。
+            const lockedStorage = target.storage;
             for (const item of doubled) {
-                if (!target.isAlive()) break;
+                if (_status.over || !target.isAlive() || target.storage !== lockedStorage) break;
                 const base = typeof item.num === "number" && isFinite(item.num) && item.num > 0 ? item.num : 1;
                 const hp = typeof target.hp === "number" && isFinite(target.hp) ? target.hp : 0;
                 // 单次最多把体力打到 -1（hp + 1 就是打到 -1 所需的量），不再往下压
@@ -1658,7 +1660,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                             next.player = this;
                             next.reason = reason;
                             next.setContent(function (event, trigger, player) {
-                                return lib.shuoyeWj.worldTrigger(player, event.reason);
+                                return lib.shuoyeWj.worldTrigger(player, event.reason, event.shuoyeForceDie === true);
                             });
                             return next;
                         }
@@ -2568,7 +2570,7 @@ lib.skill.shuoye_wj_xujie_copyguard = {
 // 「V的世界」的流程入口（由 lib.shuoyeWj.installXujie 里的 die 补丁调用）
 // 每次加载都重新赋值（热重载时 lib.shuoyeWj 已存在，写成 if (!...) 的话新版永远不生效）
 if (lib.shuoyeWj) {
-    lib.shuoyeWj.worldTrigger = async function (player, reason) {
+    lib.shuoyeWj.worldTrigger = async function (player, reason, forced = false) {
         if (!player || player.isDead()) return;
         const accepted = await player
             .chooseBool("是否发动【“V的世界”】：回满体力并召唤“V”？")
@@ -2579,7 +2581,8 @@ if (lib.shuoyeWj) {
         if (!accepted.bool) {
             // 先打“已拒绝”标记再 die：die 补丁看见这个标记就不再走【“V的世界”】分支
             player.storage.shuoye_wj_shijie_refuse = true;
-            await player.die(reason);
+            // 绝毁会在外层继续创建受保护的 die，另开普通死亡会让同席替补也被封锁。
+            if (!forced) await player.die(reason);
             return;
         }
         lib.shuoyeHeroFx?.(player, "sy:shuoye_wj_shijie");
