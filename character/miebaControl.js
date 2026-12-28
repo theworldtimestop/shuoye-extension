@@ -17,6 +17,9 @@ function publicEffects() {
       if (actor.skills.includes(skill)) flags[skill] = true;
     }
     if (actor.skills.includes("shuoye_mb_control")) flags.shuoye_mb_control = (masters.get(actor) || actor).playerid;
+    if (actor.tempSkills.shuoye_mb_used_yang && actor.storage.shuoye_mb_used_yang) {
+      flags.shuoye_mb_used_yang = actor.storage.shuoye_mb_used_yang;
+    }
     if (actor.isDead() && actor.dataset.shuoyeMbDust) flags.shuoye_mb_dust = true;
     for (const skill of actor.awakenedSkills) {
       if (/^shuoye_mb_(boss_)?(snap|revive)$/.test(skill)) flags[skill] = true;
@@ -33,6 +36,11 @@ export function trackStatus() {
         const actor = lib.playerOL?.[id];
         if (!actor) continue;
         for (const [skill, source] of Object.entries(flags)) {
+          if (skill === "shuoye_mb_used_yang") {
+            actor.tempSkills[skill] = { global: "roundStart" };
+            actor.storage[skill] = source;
+            continue;
+          }
           if (skill === "shuoye_mb_dust") {
             lib.shuoyeMB?.fadeTitanDead?.(actor);
             continue;
@@ -57,20 +65,45 @@ export function trackStatus() {
   // 仅发送读出的纯数据。取值函数只在房主本地运行。
   Object.defineProperty(item, 1, { enumerable: true, configurable: true, get: publicEffects });
 }
-// get.eventInfoOL 会枚举父事件和它的 _trigger。用牌动画依赖房主的局部变量，
-// 客机只需牌、角色、目标等数据。保留原函数和调用方式，仅在询问期间暂时不枚举它们。
-export function keepAnimationsLocal(use) {
-  if (!_status.connectMode || game.online || use?.name !== "useCard") return;
+// 代操只把选择交给客机。选人和选按钮的本地事件也会调用结果回调，
+// 转发这些函数会重复结算，或因拿不到房主的局部变量而无法回包。
+const hostCallbacks = new Map([
+  ["chooseToUse", ["oncard", "onresult"]],
+  ["chooseToRespond", ["onresult"]],
+  ["chooseTarget", ["onresult"]],
+  ["chooseButton", ["callback"]],
+  ["chooseUseTarget", ["oncard"]],
+  ["useCard", ["_playCardAnimation", "_playThrowAnimation", "_playTargetAnimation", "_playUseCardAnimation",
+    "oncard", "_oncancel", "sortTarget", "_triggerTo"]]
+]);
+const localEntry = (keys, entry) => keys.includes(entry?.[0]) && typeof entry[1] === "function";
+const localOptions = (keys, args) => args?.length === 1 && keys.some(key => typeof args[0]?.[key] === "function") &&
+  get.itemtype(args[0]) == null;
+const ratingFields = ["ai", "ai1", "ai2", "processAI"];
+// get.eventInfoOL 还会枚举父事件和它的 _trigger。临时隐藏回调及含有回调的
+// 构造参数和 set 记录，事件本身保留其他字段。房主的原函数、数组和调用方式都不变。
+export function keepCallbacksLocal(...events) {
+  if (!_status.connectMode || game.online) return;
   const hidden = [];
-  for (const key of ["_playCardAnimation", "_playThrowAnimation", "_playTargetAnimation", "_playUseCardAnimation"]) {
-    const field = Object.getOwnPropertyDescriptor(use, key);
-    if (!field?.enumerable || !field.configurable || typeof field.value !== "function") continue;
-    Object.defineProperty(use, key, { enumerable: false });
-    hidden.push(key);
+  for (const event of events) {
+    const callbacks = hostCallbacks.get(event?.name);
+    if (!callbacks) continue;
+    const keys = [...callbacks, ...ratingFields];
+    for (const key of [...keys, "_args", "_set"]) {
+      const field = Object.getOwnPropertyDescriptor(event, key);
+      if (!field?.enumerable || !field.configurable) continue;
+      if (key === "_args") {
+        if (!localOptions(keys, field.value)) continue;
+      } else if (key === "_set") {
+        if (!Array.isArray(field.value) || !field.value.some(entry => localEntry(keys, entry))) continue;
+      } else if (typeof field.value !== "function") continue;
+      Object.defineProperty(event, key, { enumerable: false });
+      hidden.push([event, key]);
+    }
   }
   return () => {
-    for (const key of hidden) {
-      if (Object.getOwnPropertyDescriptor(use, key)?.configurable) Object.defineProperty(use, key, { enumerable: true });
+    for (const [event, key] of hidden) {
+      if (Object.getOwnPropertyDescriptor(event, key)?.configurable) Object.defineProperty(event, key, { enumerable: true });
     }
   };
 }
@@ -149,21 +182,53 @@ export function askAs(actor, name, args, sets, parent, state) {
     console.warn("朔夜·灵魂宝石：额外回合选择交还托管", error);
   }
 }
+// chooseUseTarget 会把 get.effect_use 放进选人事件。它和下列原生评分函数
+// 引用了模块内的 CacheContext，不能直接发送源码。客机调用自己的 get 即可。
+function peerRating(value) {
+  if (typeof value !== "function") return value;
+  if (value === get.effect_use) return (...args) => get.effect_use(...args);
+  if (value === get.effect) return (...args) => get.effect(...args);
+  if (value === get.attitude) return (...args) => get.attitude(...args);
+  if (value === get.order) return (...args) => get.order(...args);
+  if (value === get.cacheOrder) return (...args) => get.cacheOrder(...args);
+  if (value === get.cacheEffect) return (...args) => get.cacheEffect(...args);
+  if (value === get.cacheEffectUse) return (...args) => get.cacheEffectUse(...args);
+  return value;
+}
+// 客机要从参数重建当前选择，保留 filterCard、filterTarget、filterButton 等筛选条件。
+function decisionArgs(e) {
+  const args = (e._args || []).map(peerRating);
+  const keys = hostCallbacks.get(e.name) || [];
+  const sets = (e._set || []).filter(entry => !localEntry(keys, entry))
+    .map(([key, value]) => [key, peerRating(value)]);
+  if (localOptions([...keys, ...ratingFields], args)) {
+    const options = { ...args[0] };
+    for (const key of keys) if (typeof options[key] === "function") delete options[key];
+    for (const key of ratingFields) if (typeof options[key] === "function") options[key] = peerRating(options[key]);
+    args[0] = options;
+  }
+  return { args, sets };
+}
 function request(e, actor, owner, resolve) {
   if (!owner.isOnline() || lib.node?.torespond?.[owner.playerid]) {
     e.result = "ai";
     resolve?.("ai");
     return e;
   }
-  const restore = keepAnimationsLocal(e.parent?.name === "useCard" ? e.parent : e.parent?._trigger);
+  const { args, sets } = decisionArgs(e);
+  // 原生 chooseButton 在 send() 后删除 callback，假定由客机执行。
+  // 代操时由房主保管，收到选择或超时托管后交还原事件，仍按原生时机调用一次。
+  const buttonCallback = e.name === "chooseButton" && e.callback;
+  const restore = keepCallbacksLocal(e.parent, e.parent?._trigger);
   try {
     owner.send(function (actor, name, args, sets, parent, state) {
       if (lib.shuoyeMB?.askAs) lib.shuoyeMB.askAs(actor, name, args, sets, parent, state);else game.send("result", "ai");
-    }, actor, e.name, e._args || [], e._set || [], get.stringifiedResult(e.parent), get.skillState(actor));
+    }, actor, e.name, args, sets, get.stringifiedResult(e.parent), get.skillState(actor));
   } finally {
     restore?.();
   }
   owner.wait(result => {
+    if (typeof buttonCallback === "function" && !e.callback) e.callback = buttonCallback;
     owner.send(function (actor) {
       lib.shuoyeMB?.returnSeat(actor);
     }, actor);

@@ -242,28 +242,42 @@ function crystal(c, k, x, y, r, t, a = 1, faces) {
   flare(c, -.41 + .38 * sin(t * 5), -.57, .93, k, .94);
   c.restore();
 }
-function debris(c, k, t, count, inward = false) {
+// 紫晶碎片每帧都会翻转。把不同宽度下的五个切面预绘到同一张小图里。
+let fragments;
+function warmFragments() {
+  if (fragments) return;
+  const image = document.createElement("canvas");
+  image.width = 8 * 48; image.height = 56;
+  const b = image.getContext("2d");
+  b.lineCap = b.lineJoin = "round";
+  for (let i = 0; i < 8; i++) {
+    const width = .35 + .65 * i / 7;
+    b.setTransform(20, 0, 0, 20, 48 * i + 24, 28);
+    const A = [-width, -.4], B = [.12, -1.25], C = [width, -.23], D = [.26, .85], E = [-.34, .48], O = [.25, -.16];
+    flat(b, [A, B, C, D, E], "#100f1c");
+    flat(b, [A, B, O, E], deep[0], .72);
+    flat(b, [B, C, O], hot[0], .59);
+    flat(b, [C, D, O], hue[0], .37);
+    stroke(b, [E, A, B, C], hot[0], .11, .85);
+  }
+  fragments = image;
+}
+function debris(c, t, count) {
   c.save();
+  c.globalCompositeOperation = "source-over";
   const alpha = c.globalAlpha;
   for (let j = 0; j < count; j++) {
     const s = hash(j + 82), a = j * 2.39996 + s * .6;
-    const age = ramp(s * .33, .67 + .33 * hash(j * 7 + 3), t);
-    if (age <= 0 || age >= 1) continue;
-    const u = inward ? 1 - age : age;
+    const u = ramp(s * .33, .67 + .33 * hash(j * 7 + 3), t);
+    if (u <= 0 || u >= 1) continue;
     const reach = (.65 + hash(17 * j + 4) * .98) * (1 - (1 - u) ** 2);
     const p = reach + .06, X = cos(a) * p, Y = sin(a) * p + .24 * u * u;
     const R = .013 + .082 * hash(j * 13) ** 2;
-    const angle = 5 * u + j, width = .35 + .65 * abs(cos(12 * u + a));
+    const angle = 5 * u + j, tile = Math.round(7 * abs(cos(12 * u + a)));
     c.save();
-    c.globalAlpha = alpha * sin(PI * age) ** .5;
-    c.translate(X, Y); c.scale(R, R); c.rotate(angle);
-    c.globalCompositeOperation = "source-over";
-    const A = [-width, -.4], B = [.12, -1.25], C = [width, -.23], D = [.26, .85], E = [-.34, .48], O = [.25, -.16];
-    flat(c, [A, B, C, D, E], "#100f1c");
-    flat(c, [A, B, O, E], deep[k], .72);
-    flat(c, [B, C, O], hot[k], .59);
-    flat(c, [C, D, O], hue[k], .37);
-    stroke(c, [E, A, B, C], hot[k], .11, .85);
+    c.globalAlpha = alpha * sin(PI * u) ** .5;
+    c.translate(X, Y); c.rotate(angle);
+    c.drawImage(fragments, tile * 48, 0, 48, 56, -1.2 * R, -1.4 * R, 2.4 * R, 2.8 * R);
     c.restore();
   }
   c.restore();
@@ -284,8 +298,12 @@ function arcs(c, k, a, b, j, phase, amplitude, w, opacity, branches = false, ben
     arcs(c, k, p, [p[0] + cos(d) * R, p[1] + sin(d) * R], j + i, phase, R * .42, w * .45, opacity * .82);
   }
 }
+// 轨迹仍逐粒计算。相近的线宽和亮度合并描边，复用本机的坐标数组。
+const sparkWidths = [.003, .0036, .0055, .0086, .0123];
+const sparkLines = Array.from({ length: sparkWidths.length * 6 }, () => []);
 function sparks(c, k, t, n, orbit = false, inward = false, scale = 1) {
   const base = c.globalAlpha;
+  for (const line of sparkLines) line.length = 0;
   for (let j = 0; j < n; j++) {
     const h = hash(193 + j), v = hash(j + 3), s = hash(516 + j);
     const u = frac(t * (.65 + h * .95) + s);
@@ -294,9 +312,27 @@ function sparks(c, k, t, n, orbit = false, inward = false, scale = 1) {
     const R = (orbit ? .84 + h * .26 + .07 * sin(j + t * 11) : .04 + (1 - (1 - p) ** 2) * (v * .97 + .52)) * scale;
     const x = cos(a) * R, y = sin(a) * R;
     const q = orbit ? a + PI / 2 : a, len = (.01 + h ** 4 * .136) * (orbit ? 1 : 1 - .66 * p);
-    c.globalAlpha = base * (.5 + h * .5) * sin(PI * u);
-    stroke(c, [[x, y], [x + cos(q) * len, y + sin(q) * len]], s < .27 ? white : s < .6 ? hot[k] : hue[k], .003 + s ** 4 * .011, .92);
-    if (s > .91) glint(c, x, y, .07, .07, hot[k], .78);
+    const opacity = (.5 + h * .5) * sin(PI * u);
+    const style = s < .27 ? 0 : s < .6 ? 1 : s < .78 ? 2 : s < .91 ? 3 : 4;
+    sparkLines[style * 6 + min(5, floor(opacity * 6))].push(x, y, x + cos(q) * len, y + sin(q) * len);
+    if (s > .91) {
+      c.globalAlpha = base * opacity;
+      glint(c, x, y, .07, .07, hot[k], .78);
+    }
+  }
+  for (let i = 0; i < sparkLines.length; i++) {
+    const line = sparkLines[i];
+    if (!line.length) continue;
+    const style = floor(i / 6);
+    c.globalAlpha = base * .92 * (i % 6 + .5) / 6;
+    c.strokeStyle = style === 0 ? white : style === 1 ? hot[k] : hue[k];
+    c.lineWidth = sparkWidths[style];
+    c.beginPath();
+    for (let j = 0; j < line.length; j += 4) {
+      c.moveTo(line[j], line[j + 1]);
+      c.lineTo(line[j + 2], line[j + 3]);
+    }
+    c.stroke();
   }
   c.globalAlpha = base;
 }
@@ -360,7 +396,7 @@ function power(c, t, low, back) {
     arc(c, 0, 0, r, hot[0], .013, 1 - p);
     arc(c, 0, 0, r * 1.04, hot[0], .004, 1 - p);
   }
-  if (!back) debris(c, 0, t, low ? 13 : 34);
+  if (!back) debris(c, t, low ? 13 : 34);
   sparks(c, 0, t * .8, low ? 42 : 104);
   c.save(); c.rotate(-.2);
   flare(c, 0, 0, 1.47, 0, pressure);
@@ -992,7 +1028,10 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
   function draw(c, progress, bits, foreground, hand, sharedSockets, light = low) {
     // 跳过开场或重连时，每帧只算一小段星云。时间刻盘和现实立绘也在飞行期间准备。
     if (cloudRows < cloudSize) warmStoneMist();
-    if (k === 0) warmRay();
+    if (k === 0) {
+      warmRay();
+      if (!n) warmFragments();
+    }
     if (k === 2 && warming < seats.length) {
       const seat = seats[warming++];
       seat.image = portraitOf(seat.node);
@@ -1000,7 +1039,8 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
     if (k === 3 && !n && !light && !multi && warming < 3 && progress > .04) dial(warming++, false);
     const landed = progress >= .45;
     const z = !reduced ? progress : n ? (unlock ? .615 : .31) : (landed ? .56 : .33);
-    if (!n && (!landed || k !== 1 && z < .82)) {
+    // 力量在命中前跟随立绘，此后固定落点，避免扣血震动期间反复强制读取布局。
+    if (!n && (!landed || k > 1 && z < .82)) {
       const rect = portraitBox(p);
       if (rect) { center[0] = handX(rect.x); center[1] = handY(rect.y); }
     }
@@ -1085,7 +1125,7 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
       for (const seat of seats) {
         const { r, node, phase } = seat;
         // Space keeps the two original gates in place while the players swap seats.
-        if (k !== 1 && node?.isConnected && z < .57) {
+        if (k !== 1 && (k !== 0 || !landed) && node?.isConnected && z < .57) {
           const b = portraitBox(node);
           if (b) { seat.x = b.x; seat.y = b.y; }
         }
@@ -1132,6 +1172,8 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
 
 // 与实战共用纹理。每次只准备一小块，先准备首轮会用到的紫电。
 createStoneScene.prime = function* (c) {
+  warmFragments();
+  yield;
   while (rays.length < 8) {
     warmRay();
     yield;

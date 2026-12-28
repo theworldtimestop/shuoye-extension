@@ -713,6 +713,7 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   }
   const intro = k === 7 && !n, reveal = k === 7 || (k < 6 && n > 0);
   const casting = k < 6 && !n;
+  const powerCast = casting && k === 0;
   if ((reveal || casting) && focus?.k === 6) return;
   if (focus?.reveal) focus.stop();
   if (reveal) playTitan.prime();
@@ -732,8 +733,12 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   const { x: left, y: top, width, height } = stage || { x: 0, y: 0, width: w, height: h };
   const budget = reveal ? 1020000 : casting ? 1080000 : big ? 1600000 : 1920000;
   const leanBudget = reveal ? 460000 : casting ? 540000 : 860000;
-  let light = low || performance.now() < lightUntil, late = 0, stacked = false;
-  let d = Math.min(devicePixelRatio || 1, light ? 1 : 1.6, Math.sqrt((light ? leanBudget : budget) / (width * height)));
+  // 连续发动时直接按共用预算建画布，不在首帧重新分配像素。
+  let stacked = casting && layers.length > 0, late = 0;
+  let light = low || stacked || performance.now() < lightUntil;
+  // 给自己减伤时画布虽小，手套和碎裂波却叠在同一处。仅在降载时限制局部像素密度。
+  const leanScale = powerCast ? Math.min(1, 244 / scene.handSize) : 1;
+  let d = Math.min(devicePixelRatio || 1, light ? leanScale : 1.6, Math.sqrt((stacked ? budget / 3 : light ? leanBudget : budget) / (width * height)));
   canvas.width = Math.ceil(width * d);
   canvas.height = Math.ceil(height * d);
   if (casting) canvas.style.cssText = `position:fixed;left:${left}px;top:${top}px;width:${width}px;height:${height}px;z-index:1000000;pointer-events:none;contain:strict;will-change:opacity`;
@@ -782,7 +787,7 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   const title = caption || (big ? "响  指" : n === 7 ? "响指 · 已解锁" : k === 7 ? ["天  力", "暴君双刃刀", "泰坦战甲", "无限手套"][n] : k === 8 ? "暴君双刃刀" : k === 9 ? "泰坦战甲" : lit.length === 1 ? (n ? "获得 · " : "") + lit[0] + "宝石" : lit.join(" · "));
   const F = casting ? Math.min(22, Math.max(14, scene.handSize * .077)) : Math.min(w / (title.length + 5), Math.max(18, Math.min(38, s * .041)));
   const maxText = casting ? Math.max(64, Math.min(w * (caption ? .9 : .65), scene.handSize * (caption ? 1.33 : .76))) : w;
-  let snapLabel;
+  let captionImage;
   let seed = 127;
   const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
   const stars = Array.from({
@@ -828,7 +833,9 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
     const interval = now - previous;
     // 音效起播到响指峰值仅 62ms。低性能模式保留原像素预算，只在弹指时多采几帧。
     const striking = big && !reduced && impact >= -80 && impact < 150;
-    if (document.hidden || interval < (low ? striking ? 15 : 31 : 10)) {
+    // 命中回调刚画完短闪时，让本帧先显示扣血和短闪，避免同一帧再清屏重绘。
+    const flashed = powerCast && linked && !stop.land && stage.painted && performance.now() - arrival < 10;
+    if (document.hidden || flashed || interval < (low ? striking ? 15 : 31 : 10)) {
       id = requestAnimationFrame(draw);
       return;
     }
@@ -838,7 +845,7 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
       light = true;
       stacked = casting && layers.length > 1;
       // 同一时间至多三条轨迹，共用单个普通施法的像素预算。
-      const scale = Math.min(d, 1, Math.sqrt((stacked ? budget / 3 : leanBudget) / (width * height)));
+      const scale = Math.min(d, leanScale, Math.sqrt((stacked ? budget / 3 : leanBudget) / (width * height)));
       if (scale < d) {
         d = scale;
         canvas.width = Math.ceil(width * d);
@@ -852,24 +859,23 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
       sound?.land();
     }
     if (intro) warmStoneMist();
-    if (big && impact < 0) {
-      if (captionAt && clock && !snapLabel && age > 450) {
-        // 先把文字、描边和阴影画在小画布上，击响帧只需贴图。
-        const label = document.createElement("canvas"), scale = Math.max(1, d);
-        label.width = Math.ceil((F * (title.length + 6) + 24) * scale);
-        label.height = Math.ceil((F * 1.7 + 24) * scale);
-        const ctx = label.getContext("2d");
-        if (ctx) {
-          const x = label.width / (2 * scale), y = F * 1.2 + 12;
-          ctx.scale(scale, scale);
-          paintCaption(ctx, x, y);
-          snapLabel = { label, x, y, scale };
-        }
-      } else if (age > 260) ash.warm();
-    }
+    // 宝石和装备在起手时、响指在台词时预绘，命中后不重复测字、描边和模糊阴影。
+    if (captionAt && !captionImage && (casting || k >= 8 || big && impact < 0 && clock && age > 450)) {
+      const label = document.createElement("canvas"), scale = Math.max(1, d);
+      const half = captionHalf(c);
+      label.width = Math.ceil((2 * half + F * 6 + 24) * scale);
+      label.height = Math.ceil((F * 1.7 + 24) * scale);
+      const ctx = label.getContext("2d");
+      if (ctx) {
+        const x = label.width / (2 * scale), y = F * 1.2 + 12;
+        ctx.scale(scale, scale);
+        paintCaption(ctx, x, y, half);
+        captionImage = { label, x, y, half, scale };
+      }
+    } else if (big && impact < 0 && age > 260) ash.warm();
     const opacity = big ? clamp(age / 215) * clamp((ash.duration - impact) / 450) : clamp(t * 10) * clamp((1 - t) * 5);
     if (stage) {
-      root.style.opacity = opacity;
+      if (stage.opacity !== opacity) root.style.opacity = stage.opacity = opacity;
       if (reduced && !casting && stage.painted) {
         id = requestAnimationFrame(draw);
         return;
@@ -1004,19 +1010,26 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
       return;
     }
     if (captionAt && !(big && clock && impact < 0)) {
-      if (snapLabel) {
-        const { label, x, y, scale } = snapLabel;
-        c.drawImage(label, w / 2 - x, h * captionAt - y, label.width / scale, label.height / scale);
-      } else paintCaption(c, w / 2, h * captionAt);
+      const half = captionImage?.half ?? captionHalf(c);
+      const x = captionX(half);
+      const y = casting ? Math.min(h - 6, scene.center[1] + scene.handSize * .47 + .63 * F) : h * captionAt;
+      if (captionImage) {
+        const { label, scale } = captionImage;
+        c.drawImage(label, x - captionImage.x, y - captionImage.y, label.width / scale, label.height / scale);
+      } else paintCaption(c, x, y, half);
     }
     id = requestAnimationFrame(draw);
   }
-  function paintCaption(c, center, baseline) {
+  function captionHalf(c) {
+    c.font = "bold " + F + "px STKaiti, KaiTi, serif";
+    return Math.min(maxText, c.measureText(title).width) / 2;
+  }
+  function captionX(half) {
+    return casting ? Math.max(half + 4, Math.min(w - half - 4, scene.center[0])) : w / 2;
+  }
+  function paintCaption(c, x, y, half) {
     c.textAlign = "center";
     c.font = "bold " + F + "px STKaiti, KaiTi, serif";
-    const half = Math.min(maxText, c.measureText(title).width) / 2;
-    const x = casting ? Math.max(half + 4, Math.min(w - half - 4, scene.center[0])) : center,
-      y = casting ? Math.min(h - 6, scene.center[1] + scene.handSize * .47 + .63 * F) : baseline;
     if (casting) {
       const span = half + F * .95;
       const shade = c.createLinearGradient(x - span, y, x + span, y);
@@ -1039,7 +1052,8 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
     c.fillText(title, x, y, maxText);
     c.shadowBlur = 0;
     const offset = half + F * .55;
-    if (!casting || offset + F * 2.25 < Math.min(scene.handSize * .56, x, w - x)) {
+    const center = captionX(half);
+    if (!casting || offset + F * 2.25 < Math.min(scene.handSize * .56, center, w - center)) {
       for (const side of [-1, 1]) path(c, [x + side * offset, y - F * .36, x + side * (offset + F * .5), y - F * .42, x + side * (offset + F * 2.25), y - F * .36, x + side * (offset + F * .5), y - F * .3], col);
     }
   }

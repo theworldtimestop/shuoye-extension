@@ -28,11 +28,12 @@ const life = t => t.hp + (t.hujia || 0);
 const hand = t => t.countCards("h");
 const danger = t => (t === game.zhu ? 2 : 0) + Math.min(6, hand(t)) * .3 + t.countCards("e") * .45;
 const special = name => /^shuoye_mb_(boss_)?(blade|armor|glove)$/.test(name);
-const needsHelp = t => t.isDamaged() && t.hp <= 1 && !t.hasSkill("shuoye_mb_skip");
+const addsSkip = t => !t.hasSkill("shuoye_mb_skip") && !lib.shuoyeWj?.hasInnateXujie(t);
 // 已经翻至背面的虚界持有者仍可行动。时间停滞是单独的代价，只有本体虚界技豁免。
 const canTakeExtraTurn = t => (!t.isTurnedOver() || lib.shuoyeWj?.isXujie(t)) &&
   (!t.hasSkill("shuoye_mb_skip") || lib.shuoyeWj?.hasInnateXujie(t));
 const has = (p, name) => p.countCards("h", { name }) > 0;
+const rescueCard = (p, t, c) => get.name(c, p) === "tao" || t === p && get.name(c, p) === "jiu";
 const hostileCard = card => !!card && (get.tag(card, "damage") ||
   ["guohe", "shunshou", "lebu", "bingliang", "zhujinqiyuan"].includes(card.name));
 const supportCard = card => !!card && ["tao", "taoyuan", "wuzhong", "zengbin", "wugu"].includes(card.name);
@@ -75,6 +76,18 @@ function powerValue(p, t) {
   if (attitude(p, t) >= 0 || get.damageEffect(t, p, p) <= 0) return 0;
   return (life(t) <= 1 ? 13 : life(t) === 2 ? 8.1 : 6.5) + danger(t) * .14;
 }
+// 发动和选人使用相同的判断。已有时间停滞不会叠加，自救也只算自己一次。
+function healValue(p, t) {
+  if (!t.isIn() || !t.isDamaged() || t.hp <= 0 || attitude(p, t) <= 0) return -1;
+  const self = p === t;
+  const skips = Number(addsSkip(p)) + Number(!self && addsSkip(t));
+  const missing = t.maxHp - t.hp;
+  const need = t.hp === 1 ? 15 : t.hp === 2 ? 12.5 : t.hp * 2 <= t.maxHp ? 10.5 : missing >= 2 ? 9 : 7;
+  let value = need + (self ? .7 : t === game.zhu ? .5 : 0) - skips * (t.hp <= 2 ? 1 : 1.7);
+  // 有桃仍可用便宜牌回血，但不把自己的桃或低血量时最后一张闪当作回血费用。
+  if (self && has(p, "tao")) value = Math.min(9.8, value - (missing === 1 && skips ? 2 : 0));
+  return value;
+}
 function swapPair(p, foes) {
   const far = foes.find(t => !p.inRange(t));
   if (!far || !has(p, "sha")) return [];
@@ -94,7 +107,9 @@ function benefits(p, opts, movable, canControl) {
     // 先结算所有敌人的绝毁死亡。能清场时可以承受致命代价，阵营不明时保守处理。
     const clear = foes.length <= Math.ceil(alive.length / 2) && alive.every(t => attitude(p, t) !== 0);
     if (clear) return { 8: 40 };
-    if (p.hp > lib.shuoyeMB.snapCost(p)) return { 8: 18 };
+    const left = p.hp - lib.shuoyeMB.snapCost(p);
+    // 无法清场时保留其他宝石的候选，不能指望尚未结算的回血来支付致命代价。
+    if (left > 0) scores[8] = left === 1 ? 11 : 18;
   }
   const best = fn => Math.max(0, ...alive.map(fn));
   for (const i of opts) {
@@ -104,9 +119,7 @@ function benefits(p, opts, movable, canControl) {
         scores[i] = spaceMove(p, movable) ? 7.5 : swapPair(p, foes).length ? 5.4 : 0;
         break;
       case 2: scores[i] = best(t => rewriteValue(p, t)); break;
-      case 3:
-        scores[i] = !has(p, "tao") && alive.some(t => attitude(p, t) > 0 && needsHelp(t)) ? 8.6 : 0;
-        break;
+      case 3: scores[i] = best(t => healValue(p, t)); break;
       case 4:
         scores[i] = foes.some(t => life(t) <= 1) ? 9.4 : foes.length ? 7.1 : lib.inpile.includes("wuzhong") ? 6 : 0;
         break;
@@ -120,7 +133,7 @@ function benefits(p, opts, movable, canControl) {
         // 优先自己获得额外回合，不把电脑按原阵营行动的敌人送入额外回合。
         scores[i] = alive.some(t => attitude(p, t) > 0 && canControl(t, p) && canTakeExtraTurn(t)) ? 10 : 0;
         break;
-      case 8: scores[i] = 0; break;
+      case 8: scores[i] ??= 0; break;
     }
   }
   return scores;
@@ -130,7 +143,8 @@ function paymentCosts(p, skill) {
   const cost = new Map();
   const reserve = new Set();
   for (const c of p.getCards("he")) {
-    if (!lib.filter.cardDiscardable(c, p, skill)) continue;
+    // 与玩家选牌共用过滤条件。无限手套不能支付自身，天力回收仍按天力的规则。
+    if (!lib.skill[skill].filterCard(c, p)) continue;
     const name = get.name(c, p);
     let value = price(p, c);
     // 多选时单独保留一张闪、无懈，不能把两张都当作多余牌。
@@ -158,7 +172,7 @@ export function recoveryPlan(p, salvage, skill) {
   return decision;
 }
 
-export function plan(p, menu, movable, canControl, limited, skill) {
+export function plan(p, menu, movable, canControl, stoneBits, skill) {
   const e = _status.event;
   const cacheable = e?.name === "chooseToUse" && e.player === p;
   if (cacheable && decisions.has(e)) return decisions.get(e);
@@ -166,13 +180,20 @@ export function plan(p, menu, movable, canControl, limited, skill) {
   if (_status.over || game.players.length < 2) return { count: 0, scores: {}, order: 0 };
   const scores = benefits(p, opts, movable, canControl);
   const { cost, sorted, prices } = paymentCosts(p, skill);
-  // 普通模式逐项评估，前一项改变战局后再决定下一项。阳间模式合并有收益的多选。
-  const max = limited && !scores[8] ? cap : Math.min(cap, 1);
+  // 响指改变体力和存活人数，时间回血可能跳过灵魂的额外回合，先结算一项再重评。
+  const separate = scores[8] || scores[3] && scores[7] && addsSkip(p);
+  const max = stoneBits && !separate ? cap : Math.min(cap, 1);
   let count = Math.min(max, prices.length), top = 0;
   const considerReality = scores[2] > 0;
   while (count > 0) {
     if (considerReality) scores[2] = realityAfter(p, sorted.slice(0, count));
-    const values = opts.map(i => scores[i] || 0).sort((a, b) => b - a);
+    // 阳间模式每颗只为最高收益的一项备牌，避免同时为回复和复活或两项灵魂效果付费。
+    const best = new Map();
+    for (const i of opts) {
+      const key = stoneBits?.[i] ?? i;
+      best.set(key, Math.max(best.get(key) || 0, scores[i] || 0));
+    }
+    const values = [...best.values()].sort((a, b) => b - a);
     top = values[0];
     // 逐步减少支付张数，直到每一项都值得其费用。多选时给后续防守预留余量。
     if (prices.slice(0, count).every((v, i) => values[i] > 0 && v + i * .6 < values[i])) break;
@@ -213,7 +234,7 @@ export function target(p, i, t, card) {
       return pair.includes(t) ? 5 : t === p ? -2 : -1;
     }
     case 2: return rewriteValue(p, t);
-    case 3: return a > 0 && t.isDamaged() ? (needsHelp(t) ? 10 : 2) + (t === p ? 1 : 0) : -1;
+    case 3: return healValue(p, t);
     case 4: return t === p ? 10 : a > 0 ? 2 : -1;
     case 5: return a < 0 && !t.hasSkill("shuoye_mb_return") ? danger(t) + hand(t) + 1 : -1;
     case 6: return a > 0 ? a + (t === game.zhu ? 8 : 0) + Math.min(5, t.maxHp) : -1;
@@ -254,22 +275,29 @@ export function timeSign(p, e) {
   return (attitude(p, e.player) > 0) !== (e.name === "lose") ? 0 : 1;
 }
 function reactionValue(p, i, e, limited) {
-  const t = i === 11 ? e.target : e.player;
+  const t = i === 11 ? (e.target || e.targets[0]) : e.player;
   const a = attitude(p, t);
   const lethal = e.num >= life(t);
   switch (i) {
     case 9: return a < 0 && !lethal ? (e.num + 1 >= life(t) ? 11 : limited ? 4.6 : 6.6) : 0;
     case 10: return e.num >= life(p) ? 14 : life(p) <= 2 ? 9 : limited ? 5.4 : 7;
-    case 11: return a < 0 && !limited && t.countCards("he") ? (t.countCards("e") ? 6.3 : 4.9) : 0;
+    case 11:
+      if (a >= 0 || !t.countCards("he")) return 0;
+      // 阳间模式只和力量的其他用途比较，优先保留斩杀所需的加伤。
+      if (limited) return t.countCards("e") && life(t) > 2 ? 5.8 : 0;
+      return t.countCards("e") ? 6.3 : 4.9;
     case 12: {
-      const use = e.getParent("useCard", true);
+      const use = e.name === "useCard" ? e : e.getParent("useCard", true);
       if (!use || !hostileCard(e.card) || use.targets?.some(x => attitude(p, x) <= 0)) return 0;
       return life(p) <= 1 ? 12 : 7.4;
     }
     case 13:
-      if (!a || limited) return 0;
+      if (!a) return 0;
+      if (e.name === "lose" && a > 0 && e.cards.some(c => special(c.name))) return 9;
+      // 每轮只有一次时间效果时，不为普通摸弃牌放弃回血、救援和复活。
+      if (limited) return 0;
       if (e.name === "lose" && a < 0 && !t.countCards("he", c => !e.cards.includes(c) && lib.filter.cardDiscardable(c, t, "shuoye_mb_react"))) return 0;
-      return e.name === "lose" && a > 0 && e.cards.some(c => special(c.name)) ? 9 : 4.5;
+      return 4.5;
     case 14: {
       if (!hostileCard(e.card) && !supportCard(e.card) || get.info(e.card)?.singleCard) return 0;
       if (get.tag(e.card, "damage") && t.hasSkill("shuoye_mb_return")) return 0;
@@ -284,7 +312,12 @@ function reactionValue(p, i, e, limited) {
       if (!change || !game.players.some(x => x.isIn() && cardTarget(p, x, e.card) > 0)) return 0;
       return change >= 2 ? 9.6 : limited ? 5 : 6.3;
     }
-    case 15: return a > 0 && t.hp === 0 ? 15 : 0;
+    case 15: {
+      if (a <= 0 || t.hp > 0) return 0;
+      // 自救时保命优先，普通装备也可救急。负体力时须有继续救回的手段。
+      if (t.hp < 0 && p.countCards("h", c => rescueCard(p, t, c)) < -t.hp) return 0;
+      return t === p ? 40 : 15;
+    }
     default: return 0;
   }
 }
@@ -292,6 +325,7 @@ export function react(p, i, e, limited) {
   let value;
   return c => {
     value ??= reactionValue(p, i, e, limited);
+    if (i === 15 && e.player.hp < 0 && rescueCard(p, e.player, c)) return -1;
     return value > 0 ? value - price(p, c) : -1;
   };
 }

@@ -5,7 +5,7 @@ import { stoneSound } from "./miebaStoneSound.js";
 import { applyScene, sceneSkill } from "./miebaScene.js";
 import { fadeTitanDead } from "./miebaAsh.js";
 import { titanAudio, titanLines, announceSnap, beginSnap, dialogue, confirmDeath, farewell, replayDialogue, replaySnap } from "./miebaVoice.js";
-import { askAs, beginControl, canControl, endControl, keepAnimationsLocal, returnSeat, routeSkill, trackStatus } from "./miebaControl.js";
+import { askAs, beginControl, canControl, endControl, keepCallbacksLocal, returnSeat, routeSkill, trackStatus } from "./miebaControl.js";
 import { chooseDestination, destinations, isPaired } from "./pairedTargets.js";
 import * as titanAI from "./miebaAI.js";
 export const characters = {
@@ -49,10 +49,11 @@ const gemColors = ["#cb8bff", "#69c3ff", "#ff8084", "#69ecab", "#ffe07b", "#ffa8
 const snapColor = "#ffedb1";
 const unlockNames = [...gems.map(name => "【" + name + "宝石】"), "【响指】"];
 const colored = (text, i) => `<span style="color:${gemColors[i] || snapColor}">${text}</span>`;
-const details = ["造成伤害时令其+1，受到伤害时令其-1，对一名角色使用牌时弃置其一张牌。出牌阶段限一次，你可对一名角色造成一点伤害。", "出牌阶段限一次，你可令两名角色交换位置，或移动场上一张牌。其他角色无法移出游戏。", "每回合限一次，当你成为牌的目标时，可修改其牌名。出牌阶段限一次，你可观看并修改一名角色区域内所有牌的牌名。", "限定技，出牌阶段，你可令一名角色复活。每回合限一次，你可令获得/弃置的牌+/-1。出牌阶段限一次或一名角色濒死时，你可令其回复一点体力。你与其各跳过自己的下个回合。本体拥有虚界技者免跳，仅靠装备获得虚界技者仍须跳过。你的回合无法被强制结束或插入他人阶段或回合。", "每轮限一次，一名角色使用非装备牌时，你可为其重新指定任意个目标。出牌阶段限一次，你可令一名角色视为对任意单目标使用一张任意牌。", "每轮限一次，你可操控一名角色进行一个额外回合。此回合内基本或普通锦囊牌均可选其自己为目标。出牌阶段限一次，你可令一名角色下次使用伤害牌目标改为自己。"];
-const snap = "限定技，出牌阶段，你可选择场上至多一半（向上取整）角色死亡，然后失去体力上限一半的体力。若你不是灭霸且本体拥有虚界技，则不失去体力。以此法化为灰烬的角色在阵亡期间不能被选为目标。";
+const details = ["造成伤害时令其+1，受到伤害时令其-1，对一名角色使用非装备牌时弃置其一张牌。出牌阶段限一次，你可对一名角色造成一点伤害。", "出牌阶段限一次，你可令两名角色交换位置，或移动场上一张牌。其他角色无法移出游戏。", "每回合限一次，当你成为牌的目标时，可修改其牌名。出牌阶段限一次，你可观看并修改一名角色区域内所有牌的牌名。", "限定技，出牌阶段，你可令一名角色复活。每回合限一次，你可令获得/弃置的牌+/-1。出牌阶段限一次或一名角色濒死时，你可令其回复一点体力。你与其各跳过自己的下个回合。", "每轮限一次，一名角色使用非装备牌时，你可为其重新指定任意个目标。出牌阶段限一次，你可令一名角色视为对任意单目标使用一张任意牌。", "每轮限一次，你可操控一名角色进行一个额外回合。此回合内基本或普通锦囊牌均可选其自己为目标。出牌阶段限一次，你可令一名角色下次使用伤害牌目标改为自己。"];
+const snap = "限定技，出牌阶段，你可选择场上至多一半（向上取整）角色死亡，然后失去体力上限一半的体力。";
 // 只限制普通手套。挑战模式中普通灭霸与 BOSS 可以同时在场。
 const yangLimited = id => id === ids[2] && !!lib.shuoyeIf?.qumoshi?.();
+const yangRule = "阳间模式下，每颗宝石每轮只能发动其中一个效果一次，主动与触发效果共用该宝石的次数。常驻效果和响指不占宝石次数。";
 const unlockOrder = unlockNames.map(colored).join("");
 const effectLine = (effect, i) => "<br>" + colored(unlockNames[i] + "：" + effect, i);
 const gemLines = details.map(effectLine);
@@ -60,8 +61,8 @@ const snapLine = effectLine(snap, gems.length);
 const fullPreview = { mbStones: gems.length, mbSnapUnlocked: true };
 // 卡牌、武将和天力链接默认展示全部彩色说明，局内手套传入自身的收集进度。
 function description(id, { mbStones = 0, mbSnapUnlocked = false } = fullPreview) {
-  return "每轮游戏开始时，此装备依次获得" + unlockOrder + "。" + (yangLimited(id) ? "每轮限一次，" : "") +
-    "当你需要时，可弃置至多宝石数张牌，发动等量效果。" +
+  return "每轮游戏开始时，此装备依次获得" + unlockOrder + "。" +
+    "当你需要时，可弃置至多宝石数张牌（无限手套除外），发动等量效果。" + (yangLimited(id) ? yangRule : "") +
     gemLines.slice(0, mbStones).join("") + (mbSnapUnlocked ? snapLine : "");
 }
 export const translates = {
@@ -473,10 +474,30 @@ function mark(p, k, until = "phaseAfter") {
     global: until
   });
 }
-const timeCostHint = "，各跳过下个回合（本体拥有虚界技者免跳）";
+const timeCostHint = "，各跳过下个回合";
 const active = ["力量·造成伤害", "空间·交换座次或移动牌", "现实·重写区域牌", "时间·回复体力" + timeCostHint, "心灵·令其用牌", "灵魂·反噬", "时间·复活", "灵魂·操控额外回合", "响指"];
 const names = [...active, "力量·伤害+1", "力量·伤害-1", "力量·弃置目标的牌", "现实·修改来牌", "时间·调整牌数", "心灵·重选目标", "时间·救援濒死角色" + timeCostHint];
 const levels = [1, 2, 3, 4, 5, 6, 4, 6, 6, 1, 1, 1, 3, 4, 5, 4];
+// 同一颗宝石的各项效果共用一位。响指的解锁需要六石，演出会点亮六石，但不消耗任何一位。
+const stoneBits = levels.map((level, i) => i === 8 ? 0 : 1 << (level - 1));
+const yangKey = "shuoye_mb_used_yang";
+function usedStones(p) {
+  return yangLimited(glove(p)?.name) ? p.storage[yangKey] || 0 : 0;
+}
+function syncUsedStones(p, mask) {
+  game.broadcastAll(function (owner, key, value) {
+    if (value) owner.storage[key] = value;
+    else delete owner.storage[key];
+  }, p, yangKey, mask);
+}
+// 结算第一项前先占用整组，防止嵌套事件重复发动。
+function spendStones(p, chosen) {
+  const bits = chosen.reduce((mask, i) => mask | stoneBits[i], 0);
+  if (!bits) return;
+  if (!p.tempSkills[yangKey]) mark(p, "yang", "roundStart");
+  syncUsedStones(p, (p.storage[yangKey] || 0) | bits);
+  trackStatus();
+}
 const skipGivenIn = new WeakMap();
 function skipNextTurn(t) {
   if (!t?.isIn() || lib.shuoyeWj?.hasInnateXujie(t) || t.hasSkill("shuoye_mb_skip")) return false;
@@ -491,11 +512,13 @@ function zoneCards(t) {
 function movable(card) {
   return !/^shuoye_mb_boss_(blade|armor|glove)$/.test(card.name);
 }
-function canPay(p) {
-  if (busy.has(p)) return false;
-  const card = glove(p);
-  if (!card?.storage?.mbStones || yangLimited(card.name) && spent(p, "yang")) return false;
-  return p.countCards("he", c => lib.filter.cardDiscardable(c, p, "shuoye_mb_glove_skill")) > 0;
+const isGlove = c => c.name === ids[2] || c.name === bossIds[2];
+function gloveFee(c, p, skill) {
+  return !isGlove(c) && lib.filter.cardDiscardable(c, p, skill);
+}
+function canPay(p, skill, reserved) {
+  return !busy.has(p) && count(p) > 0 &&
+    p.countCards("he", c => !reserved?.includes(c) && gloveFee(c, p, skill)) > 0;
 }
 // chooseToDiscard 的 bool 只表示按了确定。绯红之王等可以在 loseBefore
 // 减少或取消这次弃置，须按 lose 实际从手牌和装备区移出的牌结算。
@@ -505,9 +528,10 @@ function paidCount(cost, selected) {
   return selected?.some(c => paid?.includes(c)) ? new Set(paid).size : 0;
 }
 function available(p) {
-  if (!canPay(p)) return [];
+  if (!canPay(p, activeFor(p))) return [];
+  const used = usedStones(p);
   return active.map((_, i) => i).filter(i => {
-    if (count(p) < levels[i] || spent(p, i)) return false;
+    if (count(p) < levels[i] || (used & stoneBits[i]) || spent(p, i)) return false;
     switch (i) {
       case 1:
         return game.players.length > 1 || p.canMoveCard(null, false, movable);
@@ -535,6 +559,12 @@ function mindTargets(e) {
   if (!get.info(e.card)?.deadTarget) return game.filterPlayer();
   return game.filterPlayer2(t => lib.filter.targetEnabled(e.card, e.player, t));
 }
+function canRedirect(use) {
+  const pool = mindTargets(use);
+  if (!pool.length) return false;
+  if (use.targets.length > 1 || pool.some(t => !use.targets.includes(t))) return true;
+  return isPaired(use.card) && destinations(use.card, use.player, pool[0]).some(t => t !== use.addedTarget);
+}
 const handledReactions = new WeakMap();
 function reactionSlot(e) {
   // 只合并同一次用牌的指向询问。五谷逐人获得、实际伤害和弃牌各按本次事件去重。
@@ -557,12 +587,16 @@ function timeLabel(e) {
   return name + seat + (e.name === "lose" ? " 失去牌" : " 获得牌");
 }
 function reaction(e, p, n) {
-  if (!canPay(p)) return [];
+  // 心灵在用牌时对全场生效。未解锁、已使用或没有原目标时保留后续的指向时机。
   if (reactionWasHandled(e, p)) return [];
-  if (n === "loseBefore" && e.player === p && !p.countCards("he", c => !e.cards?.includes(c) && lib.filter.cardDiscardable(c, p, gloveSkill(p)))) return [];
+  if (n === "useCard" && (count(p) < levels[14] || !e.targets?.length || e.all_excluded ||
+      !e.card || get.type(e.card) === "equip" || spent(p, 14))) return [];
+  const used = usedStones(p);
+  if (n === "useCard" && (used & stoneBits[14])) return [];
+  if (!canPay(p, gloveSkill(p), n === "loseBefore" && e.player === p ? e.cards : null)) return [];
   const a = [];
   const add = i => {
-    if (!a.includes(i) && levels[i] <= count(p)) a.push(i);
+    if (!(used & stoneBits[i]) && !a.includes(i) && levels[i] <= count(p)) a.push(i);
   };
   if (n === "dying" && e.player?.isIn() && e.player.hp <= 0) add(15);
   // 同一伤害事件的来源和受伤者窗口合并。自伤时一次列出加伤和减伤。
@@ -570,19 +604,18 @@ function reaction(e, p, n) {
     if (e.source === p && !spent(p, 9)) add(9);
     if (e.player === p && !spent(p, 10)) add(10);
   }
-  // 同一张牌的目标窗口合并，避免用牌后连续弹出弃牌、改名、重选目标三个窗口。
-  if (n === "useCardToPlayered" || n === "useCardToTarget" || n === "useCard") {
-    const use = e.getParent("useCard", true) || e;
-    const card = use.card || e.card;
-    const targets2 = use.targets || e.targets || [];
-    const target = e.target || targets2[0];
-    if (n === "useCardToPlayered" && targets2.length === 1 && target?.countDiscardableCards(p, "he")) add(11);
-    if ((n === "useCardToTarget" || n === "useCardToPlayered") && target === p && card && !spent(p, 12)) add(12);
-    if (card && get.type(card) !== "equip" && targets2.length && !spent(p, 14)) {
-      const pool = mindTargets({ card, player: use.player || e.player, targets: targets2 });
-      if (pool.length && (targets2.length > 1 || pool.some(t => !targets2.includes(t)) ||
-          isPaired(card) && destinations(card, use.player || e.player, pool[0]).some(t => t !== use.addedTarget))) add(14);
-    }
+  // 在原 useCard 上同时更新主目标、成对指向和双刃刀记录。子事件只共享 targets 数组。
+  if (n === "useCard") {
+    if (!canRedirect(e)) return [];
+    // 同次可发动的弃牌、改名、重选合并询问。旁观者只能使用心灵。
+    if (e.player === p && e.targets.length === 1 && e.targets[0]?.countDiscardableCards(p, "he")) add(11);
+    if (e.targets.includes(p) && !spent(p, 12)) add(12);
+    add(14);
+  } else if (n === "useCardToPlayered" || n === "useCardToTarget") {
+    // 与上方心灵合并窗口一致，按实际使用的牌判断。装备当【杀】使用仍可发动。
+    if (n === "useCardToPlayered" && e.targets?.length === 1 && e.card && get.type(e.card) !== "equip" &&
+        e.target?.countDiscardableCards(p, "he")) add(11);
+    if (e.target === p && e.card && !spent(p, 12)) add(12);
   }
   // 摸牌只调整 draw，不再重复处理其 gain。死亡清场和支付手套本身的费用均不询问。
   if (e.player?.isIn?.() && !spent(p, 13) && count(p) >= 4) {
@@ -592,7 +625,7 @@ function reaction(e, p, n) {
         !e.getParent().mbCost && !e.getParent("chooseToDiscard", true)?.mbCost;
     if (changing && !e.getParent("shuoye_mb_react", true) && !e.getParent("shuoye_mb_boss_react", true)) add(13);
   }
-  return a.filter(i => levels[i] <= count(p));
+  return a;
 }
 async function targets(p, msg, list, min, max, effect, card, meta = false) {
   const upper = Math.min(list.length, max);
@@ -779,7 +812,7 @@ function renameCard(owner, card, name) {
   }, owner, card, name, pos);
   if (pos !== "h") trackRewrite(card[card.cardSymbol]);
 }
-async function execute(p, i, e, mask) {
+async function execute(p, i, e, mask, reactionTarget) {
   let pool = game.players.slice(),
     ts = [],
     t;
@@ -835,7 +868,7 @@ async function execute(p, i, e, mask) {
     if (i < 6) mark(p, i, "phaseUseAfter");
     if (i === 7) mark(p, i, "roundStart");
   } else {
-    t = i === 13 || i === 15 ? e.player : e.target || e.player;
+    t = reactionTarget;
     ts = [t];
     if (i === 14) mark(p, i, "roundStart");
     else if (i === 12 || i === 13) mark(p, i);
@@ -940,7 +973,7 @@ async function execute(p, i, e, mask) {
       break;
     case 12:
       {
-        const use = e.getParent("useCard", true);
+        const use = e.name === "useCard" ? e : e.getParent("useCard", true);
         if (!use) break;
         const n = await chooseName(p, "现实·修改来牌名称", false, use.player, use.targets);
         if (!n || n === use.card.name) break;
@@ -977,7 +1010,15 @@ async function execute(p, i, e, mask) {
         else if (add) e.cards.push(extra);
         else {
           const removed = e.cards.pop();
-          if (e.name === "gain" && removed?.original === "c" && !removed.parentNode) {
+          // 开局天力从特殊区生成新装备，减掉的一张没有原持有者可退还。
+          // 放到弃牌堆供天力回收，普通摸牌、回收及别的技能的特殊区牌不受影响。
+          if (e.name === "gain" && removed?.parentNode === ui.special && ids.includes(removed.name) &&
+              e.getParent()?.name === "shuoye_mb_tianli") {
+            await game.cardsDiscard(removed);
+            if (removed.parentNode === ui.discardPile) game.broadcast(function (card) {
+              if (card && (!card.parentNode || card.parentNode === ui.special)) card.discard();
+            }, removed);
+          } else if (e.name === "gain" && removed?.original === "c" && !removed.parentNode) {
             ui.cardPile.insertBefore(removed, ui.cardPile.firstChild);
             game.updateRoundNumber();
           }
@@ -1004,20 +1045,46 @@ const recoverId = "shuoye_mb_tianli_use",
   activeId = "shuoye_mb_glove_use",
   bossActiveId = "shuoye_mb_boss_glove_use";
 const activeFor = p => isBoss(p) ? bossActiveId : activeId;
+function choiceCount(opts, limited) {
+  return limited ? new Set(opts.map(i => stoneBits[i])).size : opts.length;
+}
+// 客机会执行这个筛选器，所需数据随选择事件下发。允许先取消再改选同一颗的另一项。
+function filterStoneButton(button) {
+  const e = _status.event, i = Number(button.link);
+  const bits = e.mbStoneBits;
+  return e.mbStoneOptions.includes(i) && (!bits || !ui.selected.buttons.some(b => b !== button && bits[b.link] === bits[i]));
+}
+function limitChoices(next, opts, limited) {
+  return next.set("complexSelect", true).set("mbStoneOptions", opts)
+    .set("mbStoneBits", limited ? stoneBits : null).set("filterButton", filterStoneButton);
+}
+// 房主按选择顺序复核。主动效果已付费，断线时从其余合法项补齐。触发效果只为有效选择付费。
+function selectedEffects(links, opts, cap, limited, fill = false) {
+  const choices = new Map();
+  const list = Array.isArray(links) ? links : [];
+  for (const link of fill ? list.concat(opts) : list) {
+    const i = Number(link);
+    const key = limited ? stoneBits[i] : i;
+    if (!opts.includes(i) || choices.has(key)) continue;
+    choices.set(key, i);
+    if (choices.size === cap) break;
+  }
+  return [...choices.values()];
+}
 function menu(p) {
   if (game.online && _status.event?.shuoyeMbMenu) return _status.event.shuoyeMbMenu;
   const opts = available(p);
-  return { opts, cap: Math.min(opts.length, count(p)) };
+  return { opts, cap: Math.min(choiceCount(opts, yangLimited(glove(p)?.name)), count(p)) };
 }
 function botPlan(p) {
-  return titanAI.plan(p, menu, movable, canControl, yangLimited(glove(p)?.name), activeFor(p));
+  return titanAI.plan(p, menu, movable, canControl, yangLimited(glove(p)?.name) ? stoneBits : null, activeFor(p));
 }
 function botRecovery(p) {
   return titanAI.recoveryPlan(p, salvage, recoverId);
 }
 function validCost(p, cs, skill) {
   const owned = p.getCards("he");
-  return cs.every(c => owned.includes(c) && lib.filter.cardDiscardable(c, p, skill));
+  return cs.every(c => owned.includes(c) && lib.skill[skill].filterCard(c, p));
 }
 function label(i) {
   const [gem, action] = names[i].split("·");
@@ -1086,10 +1153,12 @@ const recoverSkill = {
     }
   }
 };
-async function pickGems(p, opts, num, paid, priorities) {
+async function pickGems(p, opts, num, paid, priorities, limited) {
   const buttons = opts.map(i => [String(i), label(i)]);
-  const prompt = "无限手套 · 已弃" + get.cnNumber(paid) + "张，请选择" + get.cnNumber(num) + "项宝石效果";
+  const prompt = "无限手套 · 已弃" + get.cnNumber(paid) + "张，请选择" + get.cnNumber(num) + "项宝石效果" +
+    (limited && num > 1 ? "（每颗宝石至多一项）" : "");
   const next = p.chooseButton([prompt, [buttons, "textbutton"]], true, num);
+  if (limited) limitChoices(next, opts, true);
   const score = {
     0: 8,
     1: 1,
@@ -1108,10 +1177,7 @@ async function pickGems(p, opts, num, paid, priorities) {
     if (priorities && b.link === "2") return reality ??= titanAI.realityAfter(p);
     return (priorities || score)[b.link] || 0;
   }, b => _status.event.mbPriority[b.link] || 0).forResult();
-  const ids = Array.from(new Set((r.links || []).map(Number))).filter(i => opts.includes(i));
-  // 托管或断线时已付费，按可用项补齐。客户端无权增加次数或选未解锁的宝石。
-  for (const i of opts) if (ids.length < num && !ids.includes(i)) ids.push(i);
-  return ids.slice(0, num);
+  return selectedEffects(r.links, opts, num, limited, true);
 }
 const menuSkill = {
   ...payment,
@@ -1120,14 +1186,13 @@ const menuSkill = {
   },
   prompt(e, p) {
     const { cap } = menu(p);
-    return "先弃置" + (cap === 1 ? "一" : "至多" + get.cnNumber(cap)) + "张牌，再选择等量宝石效果。";
+    return "先弃置" + (cap === 1 ? "一" : "至多" + get.cnNumber(cap)) + "张牌（无限手套除外），再选择等量宝石效果。";
   },
   filter(e, p) {
-    const id = activeFor(p);
-    return menu(p).cap > 0 && p.countCards("he", c => lib.filter.cardDiscardable(c, p, id)) > 0;
+    return menu(p).cap > 0 && (!game.online || canPay(p, activeFor(p)));
   },
   filterCard(c, p) {
-    return lib.filter.cardDiscardable(c, p, activeFor(p));
+    return gloveFee(c, p, activeFor(p));
   },
   selectCard() {
     return [1, menu(_status.event.player).cap];
@@ -1141,23 +1206,23 @@ const menuSkill = {
     const p = player, cs = Array.from(new Set(event.cards || []));
     const { opts, cap } = menu(p);
     if (!cs.length || cs.length > cap || !validCost(p, cs, activeFor(p))) return;
-    // 手套本身也可能被弃作费用，支付前记录版本，确认发动后才占用本轮次数。
+    // 支付前记录版本，确认发动后才占用本轮次数。
     const limited = yangLimited(glove(p)?.name);
     const priorities = titanAI.automated(p) ? botPlan(p).scores : null;
     busy.add(p);
     let chosen;
     try {
-      const cost = p.discard(cs).set("mbCost", true);
+      const cost = p.discard(cs).set("mbCost", "glove");
       await cost;
       const paid = paidCount(cost, cs);
       if (!p.isIn() || !paid) return;
-      chosen = await pickGems(p, opts, Math.min(paid, cap), paid, priorities);
+      chosen = await pickGems(p, opts, Math.min(paid, cap), paid, priorities, limited);
     } finally {
       busy.delete(p);
     }
     if (!chosen.length) return;
-    if (limited) mark(p, "yang", "roundStart");
-    const mask = chosen.reduce((m, i) => i === 8 ? 63 : m | 1 << levels[i] - 1, 0);
+    if (limited) spendStones(p, chosen);
+    const mask = chosen.reduce((m, i) => i === 8 ? 63 : m | stoneBits[i], 0);
     for (const i of chosen) if (p.isIn()) await execute(p, i, null, mask);
   },
   ai: {
@@ -1175,18 +1240,41 @@ const menuSkill = {
     }
   }
 };
+// 客机只回传选择，房主在真正弃牌前再核对归属、费用和正在失去的牌。
+async function payReaction(p, id, reserved, amount, prompt, priority, rate) {
+  const choice = p.chooseToDiscard("he", amount, "chooseonly", function (c) {
+    return !_status.event.mbReserved.includes(c);
+  }, prompt).set("mbCost", "glove").set("mbReserved", reserved).set("mbPriority", priority);
+  const pay = await titanAI.advise(choice, rate, c => _status.event.mbPriority - get.value(c)).forResult();
+  if (!pay.bool || !p.isIn() || pay.cards?.length !== amount || new Set(pay.cards).size !== amount) return false;
+  const owned = p.getCards("he");
+  if (!pay.cards.every(c => owned.includes(c) && !reserved.includes(c) && gloveFee(c, p, id))) return false;
+  const cost = p.discard(pay.cards).set("mbCost", "glove").set("discarder", p);
+  await cost;
+  return p.isIn() && paidCount(cost, pay.cards) >= amount;
+}
 async function react(p, e, n) {
   const choices = reaction(e, p, n);
   if (!choices.length) return;
   markReactionHandled(e, p);
-  const reserved = e.name === "lose" && Array.isArray(e.cards) ? e.cards : [];
+  // 心灵先改目标时，力量仍对本次触发时的唯一目标弃牌。
+  const originalTarget = e.name === "useCard" ? e.targets[0] : e.target;
+  const targetFor = i => i === 11 ? originalTarget : i === 12 ? p : e.player;
+  const priorityFor = i => {
+    const t = targetFor(i);
+    const friendly = get.attitude(p, t) > 0;
+    if (i === 15 && (p === t || friendly)) return 12;
+    if (i === 10 || !friendly && (i === 9 || i === 11)) return 7;
+    return 0;
+  };
+  const reserved = p.getCards("he", c => isGlove(c) || e.name === "lose" && e.cards?.includes(c));
   const id = gloveSkill(p);
   const limited = yangLimited(glove(p)?.name);
   busy.add(p);
   try {
     if (choices.length > 1) {
       const fees = p.getCards("he", c => !reserved.includes(c) && lib.filter.cardDiscardable(c, p, id));
-      const amount = Math.min(choices.length, fees.length);
+      const amount = Math.min(choiceCount(choices, limited), fees.length);
       if (!amount) return;
       // 仅在本机托管评分时计算。第二项要按第二张可弃牌估价，不能重复使用同一张便宜牌。
       const scores = new Map();
@@ -1198,12 +1286,7 @@ async function react(p, e, n) {
       const yes = await titanAI.advise(ask, () => choices.some(i => score(i, 0) > 0), () => true).forResult();
       if (!yes.bool) return;
       const buttons = choices.map(i => [String(i), label(i)]);
-      const select = p.chooseButton(["无限手套 · 依次选择要发动的效果", [buttons, "textbutton"]], true, [1, amount])
-        .set("complexSelect", true)
-        .set("mbReactOptions", choices)
-        .set("filterButton", function (button) {
-          return _status.event.mbReactOptions?.includes(Number(button.link));
-        })
+      const select = limitChoices(p.chooseButton(["无限手套 · 依次选择要发动的效果", [buttons, "textbutton"]], true, [1, amount]), choices, limited)
         .set("filterOk", function () {
           return ui.selected.buttons.length > 0;
         });
@@ -1213,39 +1296,28 @@ async function react(p, e, n) {
         if ((i === 12 || i === 14) && ui.selected.buttons.some(b => b.link === "12" || b.link === "14")) return -1;
         return score(i, ui.selected.buttons.length);
       }, () => 0).forResult();
-      const order = Array.from(new Set((picked.links || []).map(Number))).filter(i => choices.includes(i)).slice(0, amount);
+      const order = selectedEffects(picked.links, choices, amount, limited);
       if (!order.length) return;
-      const priority = Math.max(...order.map(i => {
-        const other = i === 13 || i === 15 ? e.player : e.target || e.player;
-        const friendly = get.attitude(p, other) > 0;
-        return i === 15 && (p === other || friendly) ? 12 : i === 9 && !friendly || i === 10 || i === 11 && !friendly ? 7 : 0;
-      }));
-      const cost = p.chooseToDiscard("he", order.length, function (c) {
-        return !_status.event.mbReserved.includes(c);
-      }, "无限手套 · 选择弃置" + get.cnNumber(order.length) + "张牌").set("mbCost", true).set("mbReserved", reserved).set("mbPriority", priority);
-      const pay = await titanAI.advise(cost, c => Math.max(...order.map(i => titanAI.react(p, i, e, limited)(c))), c => _status.event.mbPriority - get.value(c)).forResult();
-      if (!pay.bool || paidCount(cost, pay.cards) < order.length || !p.isIn()) return;
-      if (limited) mark(p, "yang", "roundStart");
+      const priority = Math.max(...order.map(priorityFor));
+      const prompt = "无限手套 · 选择弃置" + get.cnNumber(order.length) + "张牌";
+      const rates = order.map(i => titanAI.react(p, i, e, limited));
+      if (!await payReaction(p, id, reserved, order.length, prompt, priority, c => Math.max(...rates.map(rate => rate(c))))) return;
+      if (limited) spendStones(p, order);
       p.logSkill(id);
       for (const i of order) {
         if (!p.isIn()) break;
-        await execute(p, i, e, 1 << levels[i] - 1);
+        await execute(p, i, e, stoneBits[i], targetFor(i));
       }
       return;
     }
     const i = choices[0];
-    const other = i === 13 || i === 15 ? e.player : e.target || e.player;
-    const friendly = get.attitude(p, other) > 0;
-    const priority = i === 15 && (p === other || friendly) ? 12 : i === 9 && !friendly || i === 10 || i === 11 && !friendly ? 7 : 0;
+    const priority = priorityFor(i);
     const effect = i === 13 ? "时间宝石 · " + timeLabel(e) + "，调整牌数" : names[i];
-    const cost = p.chooseToDiscard("he", 1, function (c) {
-      return !_status.event.mbReserved.includes(c);
-    }, "无限手套 · " + effect + "，是否弃置一张牌发动？").set("mbCost", true).set("mbReserved", reserved).set("mbPriority", priority);
-    const pay = await titanAI.advise(cost, titanAI.react(p, i, e, limited), c => _status.event.mbPriority - get.value(c)).forResult();
-    if (!pay.bool || !paidCount(cost, pay.cards) || !p.isIn()) return;
-    if (limited) mark(p, "yang", "roundStart");
+    const prompt = "无限手套 · " + effect + "，是否弃置一张牌发动？";
+    if (!await payReaction(p, id, reserved, 1, prompt, priority, titanAI.react(p, i, e, limited))) return;
+    if (limited) spendStones(p, [i]);
     p.logSkill(id);
-    await execute(p, i, e, 1 << levels[i] - 1);
+    await execute(p, i, e, stoneBits[i], targetFor(i));
   } finally {
     busy.delete(p);
   }
@@ -1456,6 +1528,14 @@ export const skills = {
   shuoye_mb_glove_skill: {
     equipSkill: true,
     group: ["shuoye_mb_round", "shuoye_mb_react", activeId],
+    mod: {
+      cardDiscardable(card, player) {
+        if (!isGlove(card)) return;
+        // 绯红之王等会在 loseBefore 追加费用，限制只跟随这次手套支付。
+        const cost = _status.event?.getParent?.("discard", true);
+        if (cost?.mbCost === "glove" && cost.player === player) return false;
+      }
+    },
     mark: true,
     marktext: "∞",
     intro: {
@@ -1467,7 +1547,8 @@ export const skills = {
         const progress = card?.storage || {};
         const n = progress.mbStones || 0;
         const status = !progress.mbSnapUnlocked ? "未解锁" : p.awakenedSkills.includes(limit(p, "snap")) ? "已发动" : "已解锁";
-        const owned = gems.slice(0, n).map(colored).join(" · ");
+        const used = usedStones(p);
+        const owned = gems.slice(0, n).map((name, i) => colored(name + (used & (1 << i) ? "（本轮已用）" : ""), i)).join(" · ");
         return "已收集 " + n + "/6　响指" + status + (owned ? "<br>" + owned : "") + "<br>" + description(card?.name, progress);
       }
     },
@@ -1509,13 +1590,13 @@ export const skills = {
       source: "damageBegin1",
       player: ["damageBegin4", "useCardToPlayered"],
       target: "useCardToTarget",
-      global: ["drawBegin", "gainBefore", "loseBefore", "dying"]
+      global: ["useCard", "drawBegin", "gainBefore", "loseBefore", "dying"]
     },
     filter(e, p, n) {
       return reaction(e, p, n).length > 0;
     },
     async content(event, trigger, player) {
-      const restore = keepAnimationsLocal(trigger);
+      const restore = keepCallbacksLocal(trigger);
       try {
         await react(player, trigger, event.triggername);
       } finally {
@@ -1634,7 +1715,18 @@ export const skills = {
     charlotte: true
   }
 };
-for (const k of [...names.keys(), "yang"]) skills["shuoye_mb_used_" + k] = {
+skills[yangKey] = {
+  charlotte: true,
+  onremove(p) {
+    // 阵亡会清除临时技能。保留本轮记录，避免同轮复活并重新装备后重复发动。
+    if (_status.event?.name === "die" && p.isDead() && p.storage[yangKey]) {
+      mark(p, "yang", "roundStart");
+      return;
+    }
+    syncUsedStones(p, 0);
+  }
+};
+for (const k of names.keys()) skills["shuoye_mb_used_" + k] = {
   charlotte: true
 };
 for (const [k, v] of Object.entries({
