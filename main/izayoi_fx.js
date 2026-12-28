@@ -479,8 +479,8 @@ const KNIFE_CLASS = "shj-izayoi-flying-knife";
 const KNIFE_TRAIL_CLASS = "shj-izayoi-knife-trail";
 const HITFX_CLASS = "shj-izayoi-hit-fx";
 const KNIFE_WAIT = 7500, KNIFE_FROZEN_WAIT = 20000;
-const KNIFE_THRUST = 110, KNIFE_PIN = 480, KNIFE_DISSOLVE = 240;
-const KNIFE_HIT_MS = KNIFE_THRUST + KNIFE_PIN + KNIFE_DISSOLVE;
+const KNIFE_PIN = 590, KNIFE_DISSOLVE = 240;
+const KNIFE_HIT_MS = KNIFE_PIN + KNIFE_DISSOLVE;
 const KNIFE_MISS_MS = 210;
 const flyingKnives = new Set(), knifeResults = new Map();
 let knifeFrame = 0, knifeIdle = 0, lastKnifeFrame = -Infinity;
@@ -610,11 +610,12 @@ function paintKnife(item, now, end, z) {
 		item.path = knifePath(item.from, end, item.slot);
 	}
 	const {node, inner, path, light} = item;
-	const flight = knifePart((now - item.born) / item.flightMs);
-	const elapsed = now - item.at;
-	const hit = item.outcome === "hit" && elapsed >= 0;
+	// 首个 RAF 的帧时间可能早于本帧内收到的伤害，已经落定的刀不能退回飞行中。
+	const hit = item.outcome === "hit";
+	const elapsed = hit ? Math.max(0, now - item.at) : now - item.at;
+	const flight = hit ? 1 : knifePart((now - item.born) / item.flightMs);
 	const miss = item.outcome === "miss" && elapsed >= 0;
-	const fade = hit ? knifePart((elapsed - KNIFE_THRUST - KNIFE_PIN) / KNIFE_DISSOLVE) :
+	const fade = hit ? knifePart((elapsed - KNIFE_PIN) / KNIFE_DISSOLVE) :
 		miss ? knifePart(elapsed / KNIFE_MISS_MS) : 0;
 	if (fade >= 1) {
 		node.style.visibility = "hidden";
@@ -623,9 +624,9 @@ function paintKnife(item, now, end, z) {
 		return false;
 	}
 	node.style.visibility = "";
-	// 先加速刺入，在刀尖处止住，有很轻的回弹；完整刀身停留后才淡出。
-	const u = knifePart(elapsed / KNIFE_THRUST);
-	const thrust = hit ? u * u * (1.91 - .91 * u) + .042 * Math.sin(Math.PI * knifePart((elapsed - KNIFE_THRUST) / 85)) : 0;
+	// 扣血当帧刀尖已经刺入，只把轻微回弹、停留和淡出留给后续帧。
+	const recoil = knifePart(elapsed / 85);
+	const thrust = hit ? 1 + .042 * Math.sin(Math.PI * recoil) : 0;
 	const pose = knifePose(path, flight, thrust);
 	const size = path.size / z, x = pose.x / z, y = pose.y / z;
 	const phase = hit ? "hit" : miss ? "fade" : flight === 1 ? "wait" : "fly";
@@ -642,8 +643,8 @@ function paintKnife(item, now, end, z) {
 	inner.style.opacity = String(1 - fade * fade * (3 - 2 * fade));
 
 	// 短光尾跟随刀柄和当前切线。多刀错开的角度与光尾一致。
-	const streak = flight < 1 && !miss ? Math.min(path.size * 2.6, path.span * .51) * Math.sin(Math.PI * flight) :
-		hit && u < 1 ? path.reach * Math.sin(Math.PI * u) * .87 : 0;
+	const streak = hit ? path.reach * .87 * (1 - recoil) :
+		flight < 1 && !miss ? Math.min(path.size * 2.6, path.span * .51) * Math.sin(Math.PI * flight) : 0;
 	if (!light && streak > 2) {
 		const trail = item.trail || (item.trail = knifeLayer(KNIFE_TRAIL_CLASS));
 		const h = Math.max(3, path.size * .125) / z, length = streak / z;
@@ -653,7 +654,7 @@ function paintKnife(item, now, end, z) {
 			(y - Math.sin(pose.angle) * d - h / 2) + "px,0) rotate(" + pose.angle + "rad) scaleX(" + length / 100 + ")";
 	} else removeKnifeLayer(item, "trail");
 
-	const pulse = (elapsed - KNIFE_THRUST + 32) / 324;
+	const pulse = (elapsed + 65) / 324;
 	if (hit && pulse >= 0 && pulse < 1) {
 		if (!item.flash) item.flash = knifeLayer(HITFX_CLASS);
 		const flash = item.flash, r = Math.min(144, path.side * .89) / z;
@@ -748,7 +749,7 @@ function scheduleKnife(item, outcome, at) {
 	wakeKnives();
 }
 
-function launchKnife(fromPid, targetPid, key, frozen, arrived) {
+function launchKnife(fromPid, targetPid, key, frozen) {
 	if (!knifeEnabled() || targetPid == null || !hostRoot()) return;
 	const seat = knifeSeatOf(targetPid);
 	const end = knifeRectOf(targetPid, seat);
@@ -767,7 +768,6 @@ function launchKnife(fromPid, targetPid, key, frozen, arrived) {
 		!siblings.some(k => flyingKnives.has(k) && k.slot === n)) ?? 0;
 	const item = makeKnife(fromPid, targetPid, key, slot, from, end, light || siblings.length >= 5 || flyingKnives.size >= 10);
 	item.seat = seat;
-	if (arrived) item.born -= item.flightMs;
 	if (!flyingKnives.size) {
 		window.addEventListener("pagehide", resetKnives);
 		document.addEventListener("visibilitychange", checkKnifeVisibility);
@@ -802,7 +802,7 @@ export function throwKnife(fromPid, targetPid, token, frozen = false) {
 	const key = String(token ?? "");
 	if (key && pendingKnife(targetPid, key)) return;
 	if (key.startsWith("izayoi:") && knifeResult(targetPid, key)) return;
-	launchKnife(fromPid, targetPid, key, frozen, false);
+	launchKnife(fromPid, targetPid, key, frozen);
 }
 
 export function hitKnife(targetPid, token, fromPid) {
@@ -812,13 +812,21 @@ export function hitKnife(targetPid, token, fromPid) {
 	let item = pendingKnife(targetPid, key, true);
 	if (!item) {
 		if (knifeResult(targetPid, key)?.hit) return;
-		item = launchKnife(fromPid, targetPid, key, false, true);
+		item = launchKnife(fromPid, targetPid, key, false);
 	}
 	if (!item) return;
 	knifeResult(targetPid, key, true);
 	item.settled = true;
-	// 伤害可能与出刀同帧，先让飞刀抵达牌边。后续 useCardAfter 和时停收尾都不能截断命中。
-	scheduleKnife(item, "hit", Math.max(item.born + item.flightMs, now));
+	// 与伤害同步提交刀尖和闪光。即使飞行尚未结束或帧率很低，也不用等下一帧。
+	scheduleKnife(item, "hit", now);
+	try {
+		const end = knifeRectOf(targetPid, item.seat);
+		if (!end || !item.node.isConnected) return disposeKnife(item);
+		paintKnife(item, now, end, bodyScale());
+	} catch (error) {
+		disposeKnife(item);
+		console.warn("[朔夜] 飞刀命中绘制中断", error);
+	}
 }
 
 function missKnife(item) {

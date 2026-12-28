@@ -454,6 +454,7 @@ function playShijianVoice() {
 // 虚拟牌可能没有 cardid，时停中也可能向同一座位连投多刀。按一次使用分配一枚序号，
 // 在主机把声明和真正的 useCard 配对。WeakMap 不写入牌或事件，不随选择框下发。
 const knifeUses = new WeakMap();
+const knifeImpacts = new WeakSet();
 let knifeSequence = 0;
 
 // 单机开局时可能尚未分配 playerid。只用游戏已有的座位号，不因播放动画修改角色 ID。
@@ -479,19 +480,36 @@ function throwFeidaoFx(player, targets, use, frozen = false) {
 }
 
 function hitFeidaoFx(damage, player) {
-	if (game.online || !damage?.player || !damage.card) return;
+	if (game.online || !damage?.player || !damage.card || damage.unreal || !(damage.num > 0) || knifeImpacts.has(damage)) return;
 	const use = damage.getParent("useCard", true);
 	const flight = use?.player === player ? knifeUses.get(use) : null;
+	if (!flight && !player?.hasSkill("shuoye_izayoi_v_source")) return;
 	const name = get.name(damage.card);
 	if (name !== "sha" && name !== CARD_FD && !(flight && name === "shan")) return;
 	const pid = flight?.seats.get(damage.player) ?? knifeSeatId(damage.player);
 	if (pid == null) return;
 	if (flight?.hits.has(pid)) return;
+	knifeImpacts.add(damage);
 	flight?.hits.add(pid);
 	const key = flight?.key ?? String(damage.card.cardid ?? name);
 	shjBroadcast(function (to, token, from) {
 		window.izayoiFx?.hitKnife?.(to, token, from);
 	}, pid, key, knifeSeatId(player));
+}
+
+// 本体在 changeHp 写入体力后、刷新血条前调用 checkUpdate。此时减伤、取消和护甲均已判定。
+// 命中只发画面通知，不暂停、不等动画，也不把濒死或其他受伤技能算进飞行时间。
+if (lib.hooks?.checkUpdate && !lib.hooks.checkUpdate.some(fn => fn.name === "shuoyeKnifeImpact")) {
+	lib.hooks.checkUpdate.push(function shuoyeKnifeImpact(target) {
+		const change = _status.event;
+		if (game.online || _status.video || change?.name !== "changeHp" || change.player !== target) return;
+		const damage = change.parent;
+		if (damage?.name !== "damage" || damage.player !== target || !damage.source || !damage.card) return;
+		if (!(change.num < 0 || change.hujia > 0)) return;
+		try {
+			hitFeidaoFx(damage, damage.source);
+		} catch (e) {}
+	});
 }
 
 // 未命中的刀逐把收走。使用原始目标列表，途中移除的目标也不会遗留悬刀。
@@ -2669,8 +2687,6 @@ const skills = {
 		trigger: { source: "damageEnd" },
 		filter(event, player) {
 			try {
-				// ！命中特效要求「每次伤害都要」（连甩几刀、多目标各一次），
-				//   所以 filter 不再卡「时停期间只播一句」；那个限制只留给语音，放在 content 里判。
 				return !!(event.player && typeof event.num === "number" && event.num > 0);
 			} catch (e) {
 				return false;
@@ -2678,7 +2694,7 @@ const skills = {
 		},
 		// async：避免被 StepCompiler 重建到隔离沙盒里（联机下会抛错，见 v_respond 上的说明）
 		async content(event, trigger, player) {
-			// 造成伤害的那一刻：悬停的飞刀命中（每把刀各自一次，含时停收尾回放）
+			// 兼容跳过 checkUpdate 的外部伤害实现。正常伤害已经在扣血时命中，不重播。
 			try {
 				hitFeidaoFx(trigger, player);
 			} catch (e) {}

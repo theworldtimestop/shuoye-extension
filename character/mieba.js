@@ -224,10 +224,13 @@ function salvage() {
 }
 const glove = p => p?.getEquip?.(bossIds[2]) || p?.getEquip?.(ids[2]);
 const isBoss = p => !!p.getEquip(bossIds[2]);
+function isTitan(p) {
+  const titan = id => id === "shuoye_mieba" || id === "shuoye_mieba_boss";
+  return titan(p.name1 || p.name) || titan(p.name2);
+}
 // 手套版本决定技能编号，武将本体决定代价。双将任一位为灭霸均需支付。
 function snapCost(p) {
-  const titan = id => id === "shuoye_mieba" || id === "shuoye_mieba_boss";
-  if (!titan(p.name1 || p.name) && !titan(p.name2) && lib.shuoyeWj?.hasInnateXujie(p)) return 0;
+  if (!isTitan(p) && lib.shuoyeWj?.hasInnateXujie(p)) return 0;
   return Math.ceil(p.maxHp / 2);
 }
 const gloveSkill = p => isBoss(p) ? "shuoye_mb_boss_glove_skill" : "shuoye_mb_glove_skill";
@@ -327,6 +330,39 @@ async function resolveArceusChoice(event, trigger, player) {
     trigger.cancel();
   }
 }
+// 作者包旧版【叛徒】在发牌后直接删座再建孙策，开局事件、game.me 和首领仍指向旧座。
+// 按叛徒本人记住这场对局，普通灭霸先换将后，同批其他座位也必须走同一套换将流程。
+const titanTraitors = new WeakSet();
+function isTitanTraitorMatch(event) {
+  if (game.online || !event.player || !["gameDrawAfter", "phaseBefore"].includes(event.triggername) ||
+      typeof game.zzptreplacePlayer !== "function" || !String(lib.skill._zzpt1?.content).includes("zzptreplacePlayer")) return false;
+  const traitor = game.players.find(p => p.name === "zuozhe叛徒");
+  if (!traitor) return false;
+  if (!titanTraitors.has(traitor)) {
+    if (!game.players.some(isTitan)) return false;
+    titanTraitors.add(traitor);
+  }
+  return true;
+}
+async function changeByTraitor(event, trigger, player) {
+  // 保留原技能的触发条件和反伤。虚界保护阻止抹杀，其他人原位换将，不改身份和手牌。
+  if (!player.isIn() || lib.shuoyeWj?.isXujie(player)) return;
+  // reinit2 只查各端的 lib.character。武将包开关可能不同，先补齐本局需要的资料。
+  game.broadcastAll(function () {
+    if (lib.character.sunce) return;
+    const info = get.character("sunce");
+    if (!info.isNull) lib.character.sunce = info;
+  });
+  const sunce = lib.character.sunce;
+  if (!sunce || sunce.isNull) return;
+  await player.changeCharacter(["sunce"], false);
+  if (player.name1 !== "sunce") return;
+  player.maxHp = sunce.maxHp;
+  player.hp = sunce.hp;
+  player.hujia = sunce.hujia;
+  player.update();
+  game.log(player, "因", "#g【叛徒】", "将武将牌替换为", "#b孙策");
+}
 function installMiebaGuards() {
   const proto = lib.element.Player?.prototype || lib.element.player;
   const events = lib.element.GameEvent.prototype;
@@ -335,6 +371,10 @@ function installMiebaGuards() {
   // 在事件进入触发队列之前过滤，兼容直接构造的阶段事件，不改引擎阶段表。
   events.start = function () {
     if (this.name === "无相无形_skill") adaptArceusChoice(this);
+    if (this.name === "trigger" && this.skill === "_zzpt1" && isTitanTraitorMatch(this)) {
+      // 在本体弹出技能名之前拦截，免得受虚界保护的角色每回合重复发动空效果。
+      if (lib.shuoyeWj?.isXujie(this.player)) this.cancelled = true;
+    } else if (this.name === "_zzpt1" && isTitanTraitorMatch(this)) this.setContent(changeByTraitor);
     if (this.player && (this.name === "rest" || this.name === "phase" || lib.phaseName.includes(this.name))) {
       const blocked = this.name === "rest" ? stopExit(this.player, true) : blocksInterruption(this.getParent("phase", true), this.player);
       if (blocked) {
@@ -1391,6 +1431,9 @@ export const skills = {
       player: "damageBegin4"
     },
     filter(e, p) {
+      // 作者包【叛徒】另建伤害反击，原战甲的 mbReflected 不会自动传给它。
+      // 这次反击仍正常扣血，只禁止同一件战甲对自己的反伤再反一次。
+      if (e.parent?.name === "_zzpt2" && e.parent._trigger?.mbReflected && e.parent._trigger.source === p) return false;
       return e.num > 0 && !e.mbReflected && (e.card ? p.countCards("he", c => get.name(c, p) === e.card.name && lib.filter.cardDiscardable(c, p, "shuoye_mb_armor_skill")) : e.source?.isIn());
     },
     async content(event, trigger, player) {
