@@ -26,7 +26,7 @@ const isLocalOnly = (rel) => LOCAL_ONLY.some((re) => re.test(rel));
 const CHECK_INTERVAL = 10 * 60 * 1000;
 export let pendingVersion;
 export let updateStatus = "本次启动尚未检查更新。";
-let inFlight, autoTimer, autoVersion, lastCheck;
+let inFlight, autoTimer, autoVersion, lastCheck, checkedRelease;
 
 // 进入正式替换阶段后必须走完安装或回退，不响应中途取消。
 export function cancelUpdate(autoOnly = false) {
@@ -106,18 +106,21 @@ async function firstValid(tasks, delay, signal) {
 	}
 }
 
-async function getRelease(primary, automatic, signal) {
-	// 分支名下的清单和单个文件可能来自不同的缓存。尽量把两者固定到同一次提交。
-	let commit;
+// 同一版本可发布多次。定时检查先取提交号，接口不可用时仍可直接查分支清单。
+async function getCommit(signal) {
 	try {
 		const result = await request(API + "/commits/main", "text", 3500,
 			{ Accept: "application/vnd.github.sha" }, signal);
 		const sha = result.trim().startsWith("{") ? JSON.parse(result).sha : result.trim();
-		if (/^[0-9a-f]{40}$/.test(sha)) commit = sha;
+		if (/^[0-9a-f]{40}$/.test(sha)) return sha;
 	} catch (error) {
-		if (signal?.aborted) throw error;
+		if (signal?.aborted || !isOnline()) throw error;
 		console.info("朔夜无法取得提交号，改用分支清单", error);
 	}
+}
+
+async function getRelease(primary, automatic, signal, commit) {
+	// 分支名下的清单和单个文件可能来自不同的缓存。尽量把两者固定到同一次提交。
 	let incomplete = false;
 	for (const ref of commit ? [commit, "refs/heads/main"] : ["refs/heads/main"]) {
 		const suffix = ref === commit ? "" : "?t=" + Date.now();
@@ -341,7 +344,8 @@ function readPlan(localVersion) {
 		const plan = JSON.parse(localStorage.getItem(PLAN_KEY));
 		if (!plan || plan.base !== localVersion || !validManifest(plan.manifest) ||
 			checkVersion(localVersion, plan.manifest.version) > 0 || !Array.isArray(plan.changes) ||
-			!plan.changes.length || new Set(plan.changes.map(item => item.file)).size !== plan.changes.length ||
+			(!plan.changes.length && (plan.manifestOnly !== true || !plan.hash || checkVersion(localVersion, plan.manifest.version) !== 0)) ||
+			new Set(plan.changes.map(item => item.file)).size !== plan.changes.length ||
 			!plan.changes.every(({ file, oldHash }) => typeof file === "string" &&
 				(oldHash === null || typeof oldHash === "string" && /^[a-f0-9]{40}$/.test(oldHash)) &&
 				Object.prototype.hasOwnProperty.call(plan.manifest.files, file) && (!plan.onlyCode || isCode(file)))) return;
@@ -349,13 +353,15 @@ function readPlan(localVersion) {
 	} catch { /* 存储不可用时仍允许正常联网检查 */ }
 }
 function clearPlan() {
+	checkedRelease = undefined;
 	pendingVersion = undefined;
 	try { localStorage.removeItem(PLAN_KEY); } catch {}
 }
 function planMessage(plan) {
 	const paused = !plan.approved && lib.config.extension_朔夜_auto_update === false;
 	const next = paused ? "自动安装已暂停，可重新开启自动更新或手动确认。" : "重启游戏或联机重开时生效。";
-	return `v${plan.manifest.version} 的 ${plan.changes.length} 个文件已下载并校验。${next}`;
+	const action = plan.changes.length ? `${plan.changes.length} 个文件已下载并校验` : "文件清单待同步";
+	return `v${plan.manifest.version} 的${checkVersion(plan.base, plan.manifest.version) === 0 ? "同版本修复" : "更新"}，${action}。${next}`;
 }
 
 async function readPrevious() {
@@ -369,8 +375,18 @@ async function readPrevious() {
 	return { hash };
 }
 
+// 只比较发布范围内的路径和内容。更新说明、排列顺序、极速模式跳过的素材都不触发更新。
+function sameFiles(a, b, onlyCode) {
+	const matches = (from, to) => Object.keys(from).every(file =>
+		(onlyCode && !isCode(file)) || from[file] === to[file]);
+	return matches(a.files, b.files) && matches(b.files, a.files);
+}
+
 async function scanRelease(job, manifest, previous, onlyCode, manual) {
-	const entries = Object.keys(manifest.files).filter(file => !onlyCode || isCode(file));
+	// 同版自动修复只读取仓库改过的文件，不在对局中重扫全包。手动检查仍逐项核对。
+	const incremental = !manual && previous && checkVersion(previous.version, manifest.version) === 0;
+	const entries = Object.keys(manifest.files).filter(file =>
+		(!onlyCode || isCode(file)) && (!incremental || previous.files[file] !== manifest.files[file]));
 	const changes = [], conflicts = [];
 	const batchSize = mobileRoot() || playing() ? 2 : 5;
 	let sliceStart = Date.now();
@@ -399,7 +415,8 @@ async function scanRelease(job, manifest, previous, onlyCode, manual) {
 				try { comparable = await contentHash(normalizeCode(data)); } catch { /* 文件损坏，按原字节检查 */ }
 				if (comparable === expected) return;
 			}
-			if (previous && oldHash && comparable !== known) {
+			// 缺少可用基准时，手动修复也要提示哪些已有文件会被覆盖。
+			if (oldHash && (previous ? comparable !== known : manual)) {
 				if (!manual && known === expected) return; // 远端未改此文件，保留本地编辑。
 				conflicts.push(file);
 			}
@@ -412,9 +429,8 @@ async function scanRelease(job, manifest, previous, onlyCode, manual) {
 	return { changes, conflicts };
 }
 
-async function planRelease(job, localVersion, release, previous, hash) {
+async function planRelease(job, localVersion, release, previous, hash, onlyCode) {
 	const manifest = release.manifest;
-	const onlyCode = !!lib.config.extension_朔夜_update_method;
 	let manual = job.manual;
 	let result = await scanRelease(job, manifest, previous, onlyCode, manual);
 	if (!manual && job.manual) {
@@ -424,26 +440,30 @@ async function planRelease(job, localVersion, release, previous, hash) {
 	}
 	checkJob(job);
 	const { changes, conflicts } = result;
-	if (!changes.length) {
+	const sameVersion = checkVersion(localVersion, manifest.version) === 0;
+	// 同版只撤下旧文件或本地已经有目标内容，也需要在重启时同步清单。
+	const manifestOnly = !changes.length && sameVersion && !!previous && !sameFiles(previous, manifest, onlyCode);
+	if (!changes.length && !manifestOnly) {
 		updateStatus = "已经是最新版本，无需更新";
 		if (manual) alert(updateStatus);
 		return;
 	}
 	const names = conflicts.slice(0, 4).join("、") + (conflicts.length > 4 ? " 等" : "");
 	if (!manual && conflicts.length) {
-		updateStatus = `有 ${conflicts.length} 个本地改动与新版冲突，已暂停自动更新。请先备份再手动检查。\n${names}`;
+		updateStatus = `有 ${conflicts.length} 个本地改动与仓库更新冲突，已暂停自动更新。请先备份再手动检查。\n${names}`;
 		return;
 	}
 	if (manual) {
-		const title = checkVersion(localVersion, manifest.version) === 0 ? "修复当前版本" : "发现新版本";
+		const title = sameVersion ? "修复当前版本" : "发现新版本";
 		const action = canInstall(job) ? "安装完成后将重启游戏。" : "本次只下载，重启游戏或联机重开时生效。";
 		const warning = conflicts.length ? `\n注意，继续将覆盖 ${conflicts.length} 个本地改动：${names}\n` : "";
-		if (!confirm(`《朔夜》${title} v${manifest.version}\n${changes.length} 个文件需更新。${action}${warning}\n更新说明：${manifest.update || "无"}\n是否继续？`)) {
+		const details = changes.length ? `${changes.length} 个文件需更新。` : "同步清单并清理未修改的旧文件。";
+		if (!confirm(`《朔夜》${title} v${manifest.version}\n${details}${action}${warning}\n更新说明：${manifest.update || "无"}\n是否继续？`)) {
 			updateStatus = "本次更新已取消。";
 			return;
 		}
 	}
-	return { base: localVersion, manifest, changes, hash, onlyCode, approved: manual };
+	return { base: localVersion, manifest, changes, hash, onlyCode, manifestOnly, approved: manual };
 }
 
 // 以文件名和内容的摘要定位暂存文件，跨启动续下。重名、同内容文件也各有独立路径。
@@ -589,23 +609,18 @@ export async function installPendingUpdate(localVersion) {
 	}
 }
 
-// 定时检查先读很小的版本文件，只解析版本号。读不到时仍走原来的官方清单和 API 备选。
-async function probeVersion(signal) {
-	try {
-		const text = await request(RAW + "/refs/heads/main/version.js?t=" + Date.now(), "text", 4500, undefined, signal);
-		return text.match(/EXTENSION_VERSION\s*=\s*(['"])(\d+(?:\.\d+)*)\1/)?.[2];
-	} catch (error) {
-		if (signal.aborted || !isOnline()) throw error;
-	}
-}
-
 async function performUpdate(localVersion, job) {
 	if (!job.manual && !job.periodic && lastCheck !== undefined && Date.now() - lastCheck < CHECK_INTERVAL) return;
 	checkJob(job);
 	const pending = readPlan(localVersion);
 	pendingVersion = pending?.manifest.version;
 	const current = pendingVersion || localVersion;
+	const onlyCode = !!lib.config.extension_朔夜_update_method;
 	let plan, release;
+	// 只记住已核对一致或已完整暂存的提交。失败、取消或本地冲突后下轮仍然重试。
+	function rememberRelease() {
+		if (!job.manual) checkedRelease = { ref: release.ref, onlyCode, pendingVersion };
+	}
 	if (job.manual && pending) {
 		if (!canInstall(job)) {
 			if (!pending.approved && lib.config.extension_朔夜_auto_update === false &&
@@ -624,39 +639,69 @@ async function performUpdate(localVersion, job) {
 		plan = pending;
 	} else {
 		if (!isOnline()) throw new Error("网络未连接，恢复网络后可继续检查");
-		updateStatus = "正在检查线上版本…";
-		const probe = job.periodic ? await probeVersion(job.controller.signal) : null;
+		updateStatus = "正在检查仓库更新…";
+		const commit = await getCommit(job.controller.signal);
 		checkJob(job);
-		if (!probe || checkVersion(current, probe) < 0 || job.manual && !pending) {
-			const primary = MIRRORS[Number(lib.config.extension_朔夜_update_source)] ?? "";
-			release = await getRelease(primary, !job.manual, job.controller.signal);
-			checkJob(job);
+		if (job.periodic && !job.manual && commit && checkedRelease?.ref === commit &&
+			checkedRelease.onlyCode === onlyCode && checkedRelease.pendingVersion === pendingVersion) {
+			updateStatus = pending ? planMessage(pending) : "已经是最新版本，无需更新";
+			return;
 		}
-		const version = release?.manifest.version || probe;
-		const comparison = checkVersion(current, version);
-		if (comparison > 0 || (comparison === 0 && (!job.manual || pending))) {
-			updateStatus = pending ? planMessage(pending) : comparison > 0
-				? "本地版本 " + localVersion + " 高于仓库版本 " + version + "，已跳过更新" : "已经是最新版本，无需更新";
+		checkedRelease = undefined;
+		const primary = MIRRORS[Number(lib.config.extension_朔夜_update_source)] ?? "";
+		release = await getRelease(primary, !job.manual, job.controller.signal, commit);
+		checkJob(job);
+		const version = release.manifest.version;
+		if (checkVersion(current, version) > 0) {
+			updateStatus = pending ? planMessage(pending) : "本地版本 " + localVersion + " 高于仓库版本 " + version + "，已跳过更新";
 			if (job.manual) alert(updateStatus);
 			return;
 		}
 	}
 
 	const { previous, hash } = await readPrevious();
+	checkJob(job);
 	if (pending && pending.hash !== hash) {
 		clearPlan();
 		throw new Error("本地清单已变更，已停止安装旧缓存，请重新检查");
 	}
 	if (!plan) {
-		if (previous && checkVersion(previous.version, release.manifest.version) > 0) {
+		const { manifest } = release;
+		if (previous && checkVersion(previous.version, manifest.version) > 0) {
 			throw new Error("本地清单版本 v" + previous.version + " 高于仓库版本，已停止更新以免降级");
 		}
-		plan = await planRelease(job, localVersion, release, previous?.version === localVersion ? previous : null, hash);
+		// 未重启又有同版发布时，先和待安装清单比较。重新规划必须以磁盘上实际安装的版本为基准。
+		// 手动确认过的修复按确认时的范围保留，切换极速模式不能撤销这些修复。
+		if (pending && checkVersion(current, manifest.version) === 0 && (pending.approved || !pending.onlyCode || onlyCode) &&
+			sameFiles(pending.manifest, manifest, pending.onlyCode)) {
+			rememberRelease();
+			updateStatus = planMessage(pending);
+			if (job.manual) alert(updateStatus);
+			return;
+		}
+		const base = previous && checkVersion(previous.version, localVersion) === 0 ? previous : null;
+		if (!job.manual && checkVersion(localVersion, manifest.version) === 0) {
+			if (!base) {
+				updateStatus = "缺少当前版本的有效清单，无法区分本地改动。已保留原文件，请手动检查更新。";
+				return;
+			}
+			if (sameFiles(base, manifest, onlyCode)) {
+				// 仓库撤回了尚未安装的同版修复，不能在下次启动时又把它装回来。
+				if (pending) {
+					clearPlan();
+					await pruneCache([]);
+				}
+				rememberRelease();
+				updateStatus = "已经是最新版本，无需更新";
+				return;
+			}
+		}
+		plan = await planRelease(job, localVersion, release, base, hash, onlyCode);
 		if (!plan) return;
 	}
 	checkJob(job);
 	const rows = await buildRows(plan);
-	const progress = job.manual ? createProgress("更新 " + EXTNAME + " 扩展", rows.length) : null;
+	const progress = job.manual ? createProgress("更新 " + EXTNAME + " 扩展", Math.max(1, rows.length)) : null;
 	let installed = false;
 	try {
 		updateStatus = "准备校验 v" + plan.manifest.version + " 的 " + rows.length + " 个文件…";
@@ -670,6 +715,7 @@ async function performUpdate(localVersion, job) {
 			// 新版全部校验并保存成功后再清理上版。下载被取消或失败时，上版仍可重启安装。
 			localStorage.setItem(PLAN_KEY, JSON.stringify(plan));
 			pendingVersion = plan.manifest.version;
+			rememberRelease();
 			updateStatus = planMessage(plan);
 			await pruneCache(rows);
 		}

@@ -29,7 +29,7 @@ export const config = {
     auto_update: {
         name: `<font color="#e91e63">自动静默更新</font>`,
         init: true,
-        intro: "启动时检查，之后每10分钟自动检查一次。单机和联机都可边玩边下载，不弹窗、不自动重启。重启游戏或联机重开时生效。点「当前版本」查看进度和结果。",
+        intro: "启动时检查，之后每10分钟检查一次。版本号相同也会按仓库清单下载改动，遇到本地修改冲突会暂停。单机和联机都能边玩边下，不弹窗、不自动重启。重启游戏或联机重载页面后生效。点「当前版本」查看进度和结果。",
         onclick(enabled) {
             game.saveExtensionConfig("朔夜", "auto_update", enabled);
             if (enabled) startAutoUpdate(EXTENSION_VERSION);
