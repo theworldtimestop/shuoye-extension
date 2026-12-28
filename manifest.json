@@ -1,6 +1,6 @@
 {
   "version": "0.1.75",
-  "update": "新增特效",
+  "update": "新增灭霸",
   "files": {
     "audio/altair/bgm/gravityWall.mp3": "9e2e95e3e490fa05f77a150ab31e2f6a4afc89e1",
     "audio/altair/bgm/shout.mp3": "2677dd7d8b779bf627ec5fdce0940463352c1b7a",
@@ -504,7 +504,7 @@
     "character/miebaPortrait.js": "8b3406504b74a10ae436cadc6425e9e204f1b875",
     "character/miebaScene.js": "72345cd7167031da6fa75da1a17f7ed22016dfd3",
     "character/miebaStones.js": "65c81c08bee31f235dd024865687b88795532e05",
-    "character/miebaStoneSound.js": "669cd449de7de1a845d3acb8782a6ae80aa1cf22",
+    "character/miebaStoneSound.js": "a5f52e6b75606f9cc8864b1c19b7787d06c949c5",
     "character/miebaVoice.js": "a4150b3ffab916099e567e5dfe090fa9ea7e838e",
     "character/pairedTargets.js": "68072045a1fda31dfdc79724a92a74e98818c114",
     "character/pinyin.js": "492e659fa0ad84f62452bd73932ac285f76b04b6",

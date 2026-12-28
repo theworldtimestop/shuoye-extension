@@ -1,48 +1,89 @@
 import { game, lib, _status } from "noname";
 
-// 桌面联机使用与普通牌音相同的 HTML 音频，复用本机播放器，避免联机重载后依赖挂起的 Web Audio 设备。
+// 桌面房间复用本地播放器。开局预读失败时必须丢弃失效的媒体元素，不能让它在池顶反复出错。
 function desktopBank(url) {
-  const idle = [new Audio(url), new Audio(url)], active = new Set();
-  for (const audio of idle) audio.preload = "auto";
-  function play(offset, length, level, maxLag) {
-    const audio = idle.pop() || new Audio(url);
-    let timer;
-    function stop() {
-      if (!active.delete(stop)) return;
+  const idle = [], active = new Set();
+  let closed = false;
+
+  function dispose(audio) {
+    audio.onplaying = audio.onended = audio.onerror = null;
+    audio.removeAttribute("src");
+    audio.load();
+  }
+  function park(audio) {
+    if (closed || audio.error || idle.length >= 2) return dispose(audio);
+    audio.onerror = () => {
+      const index = idle.indexOf(audio);
+      if (index >= 0) idle.splice(index, 1);
+      dispose(audio);
+    };
+    idle.push(audio);
+  }
+  function create() {
+    const audio = document.createElement("audio");
+    audio.preload = "auto";
+    audio.src = url;
+    return audio;
+  }
+  for (let i = 0; i < 2; i++) park(create());
+
+  function play(offset, length, level, maxLag, failed) {
+    if (closed) return;
+    let audio;
+    while (idle.length) {
+      audio = idle.pop();
+      if (!audio.error) break;
+      dispose(audio);
+      audio = null;
+    }
+    audio ??= create();
+    let timer, started = false;
+    function finish(reuse) {
+      if (!active.delete(stop)) return false;
       clearTimeout(timer);
       audio.onplaying = audio.onended = audio.onerror = null;
       audio.pause();
-      idle.push(audio);
+      if (reuse) park(audio);
+      else dispose(audio);
+      return true;
+    }
+    function stop() { finish(true); }
+    function fail() {
+      // 旧 play() 被下一次命中打断时也会异步拒绝。已经收回的播放器不能再触发补播。
+      if (finish(false) && !started) failed();
     }
     active.add(stop);
     try {
       audio.volume = Math.min(1, level) / (1 + (active.size - 1) * .6);
-      audio.currentTime = offset;
-      audio.onended = audio.onerror = stop;
-      timer = setTimeout(stop, maxLag * 1000);
+      audio.onended = stop;
+      audio.onerror = fail;
       audio.onplaying = () => {
+        const t = audio.currentTime;
+        if (t + .06 < offset || t >= offset + length) return fail();
+        started = true;
         clearTimeout(timer);
-        timer = setTimeout(stop, Math.max(0, offset + length - audio.currentTime) * 1000);
+        timer = setTimeout(stop, (offset + length - t) * 1000);
       };
-      audio.play()?.catch(stop);
-    } catch { stop(); }
+      audio.currentTime = offset;
+      // 给备用解码留出时间。不能一直等到命中声已经过期才切换。
+      timer = setTimeout(fail, Math.min(180, maxLag * 450));
+      audio.play()?.catch(fail);
+    } catch { fail(); }
     return stop;
   }
   function close() {
+    closed = true;
     for (const stop of active) stop();
-    for (const audio of idle) {
-      audio.removeAttribute("src");
-      audio.load();
-    }
+    for (const audio of idle) dispose(audio);
     idle.length = 0;
   }
-  return { play, close };
+  return { url, play, close };
 }
 
 // 主机和客机各用本地音效设置，不等待下载、解码或音频设备。
 export function createStoneSound(read, volume, mediaUrl) {
   let context, bank, cancelPrime, unlock;
-  let desktop;
+  let desktop, decoded = false, retryAfter = 0;
   const voices = new Set();
 
   // 联机重载后音频设备可能先处于挂起状态。下次真实操作时恢复，只管手套自己的音频。
@@ -66,13 +107,25 @@ export function createStoneSound(read, volume, mediaUrl) {
 
   function warm() {
     if (!volume()) return;
-    if (desktop) return desktop;
     const url = mediaUrl?.();
-    if (url && typeof Audio === "function") return desktop = desktopBank(url);
+    if (desktop) {
+      if (desktop.url === url) return desktop;
+      desktop.close();
+      desktop = null;
+    }
+    if (url) {
+      try { return desktop = desktopBank(url); } catch { /* 本机媒体接口不可用时改用解码播放。 */ }
+    }
+    return warmBuffer();
+  }
+
+  function warmBuffer() {
     const Context = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (!Context) return;
     resume(context);
-    if (bank) return bank;
+    // 若开局读文件一直没有返回，让下次播放有机会重新读取。旧请求由 pending 身份检查丢弃。
+    if (bank && (decoded || !desktop || performance.now() < retryAfter)) return bank;
+    retryAfter = performance.now() + 3000;
     // 先返回播放句柄，让游戏登记飞行计时。重连首发时也不在技能调用栈中打开设备。
     const pending = Promise.resolve().then(read).then(bytes => {
       if (bank !== pending) return null;
@@ -83,6 +136,10 @@ export function createStoneSound(read, volume, mediaUrl) {
       context ??= new Context({ latencyHint: "interactive" });
       resume(context);
       return context.decodeAudioData(bytes);
+    }).then(buffer => {
+      if (bank !== pending) return null;
+      decoded = !!buffer;
+      return buffer;
     }).catch(() => {
       if (bank === pending) bank = null;
       return null;
@@ -115,27 +172,44 @@ export function createStoneSound(read, volume, mediaUrl) {
     desktop = null;
     const ctx = context;
     context = bank = null;
+    decoded = false;
     voices.clear();
     ctx?.close().catch(() => {});
   }
 
   function start(k, n, reduced) {
-    const pending = warm();
-    if (!pending) return;
-    let active = true, landed = false, release, voice;
-    async function play(offset, length, maxLag) {
-      if (pending === desktop) {
+    const source = warm();
+    if (!source) return;
+    const inRoom = source === desktop;
+    let active = true, landed = false, release, voice, sequence = 0;
+    function play(offset, length, maxLag) {
+      const from = performance.now(), ticket = ++sequence;
+      const fallback = () => {
+        if (active && ticket === sequence && source === desktop && volume()) {
+          playBuffer(warmBuffer(), offset, length, maxLag, from, ticket);
+        }
+      };
+      if (inRoom) {
+        if (source !== desktop) return;
         release?.();
+        release = null;
+        voices.delete(voice);
         const level = volume();
-        if (level) release = desktop.play(offset, length, level, maxLag);
+        if (!level) return;
+        // 仅在桌面播放器故障后按需解码一次。后续直接用已就绪的缓冲区，不重复尝试坏音源。
+        if (decoded && context?.state === "running") return fallback();
+        try { release = source.play(offset, length, level, maxLag, fallback); }
+        catch { fallback(); }
         return;
       }
-      const from = performance.now();
+      playBuffer(source, offset, length, maxLag, from, ticket);
+    }
+    async function playBuffer(pending, offset, length, maxLag, from, ticket) {
       try {
         const buffer = await pending, ctx = context;
         const lag = (performance.now() - from) / 1000;
         const level = volume();
-        if (!active || !buffer || !level || pending !== bank || ctx?.state !== "running" || lag > maxLag) return;
+        if (!active || ticket !== sequence || !buffer || !level || pending !== bank || ctx?.state !== "running" || lag > maxLag) return;
         // 收集时追上原画面时间轴。出手和命中保留开头的瞬态，不补播过期音效。
         const skip = n && !reduced ? lag : 0;
         const now = ctx.currentTime, end = now + length - skip;
@@ -201,10 +275,12 @@ async function readStoneAudio() {
     return ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice().buffer : data;
   }
   async function asset() {
-    const response = await fetch((lib.assetURL || "") + path);
+    // 桌面备用读取不沿用开局预载可能缓存的错误响应。
+    const url = (lib.assetURL || "") + path;
+    const response = await fetch(url, desktopRoom() ? { cache:"reload" } : undefined);
     if (!response.ok) throw new Error(String(response.status));
     const data = await response.arrayBuffer();
-    if (!data.byteLength) throw new Error("宝石音效资源为空");
+    if (!data.byteLength || desktopRoom() && /^text\//i.test(response.headers.get("content-type") || "")) throw new Error("宝石音效资源不可用");
     return data;
   }
   // 通过游戏自身的资源地址读本机文件，联机时不依赖房间内的文件接口。
