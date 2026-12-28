@@ -1,6 +1,6 @@
 {
   "version": "0.1.77",
-  "update": "修复bug",
+  "update": "",
   "files": {
     "audio/altair/bgm/gravityWall.mp3": "9e2e95e3e490fa05f77a150ab31e2f6a4afc89e1",
     "audio/altair/bgm/shout.mp3": "2677dd7d8b779bf627ec5fdce0940463352c1b7a",
@@ -500,7 +500,7 @@
     "character/miebaAsh.js": "125ea0cac02c42a097dafd6fe3d3be5192718f86",
     "character/miebaControl.js": "d5a03232202467ff4c830de05c50181a6c092a51",
     "character/miebaEquip.js": "8bd7e688c510d6e8a344620b0a75784a6bdec90a",
-    "character/miebaFx.js": "672121982f41bdf89305e40ed75c3f79f2d04c68",
+    "character/miebaFx.js": "c39d1900f230fc662e7143497722fafdf36c0f22",
     "character/miebaPortrait.js": "8b3406504b74a10ae436cadc6425e9e204f1b875",
     "character/miebaScene.js": "f243ee7b539bf41e81266d02fcf1c46e35be130f",
     "character/miebaStones.js": "65c81c08bee31f235dd024865687b88795532e05",

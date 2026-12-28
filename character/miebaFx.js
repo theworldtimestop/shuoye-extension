@@ -595,6 +595,34 @@ function snapVeil(size, low) {
   }
   return veil;
 }
+// 击响时整屏推近，白光退去时回震。和原有的页面变换叠加，不改本体的 body 缩放。
+const snapKickMs = 350;
+let activeKick;
+function kickScreen(size, low, elapsed) {
+  const screen = document.documentElement;
+  if (!screen.animate || elapsed >= snapKickMs) return;
+  const distance = Math.min(18, size * .019) * (low ? .7 : 1);
+  const zoom = low ? .065 : .09;
+  // 毫秒、推近量、横向和纵向位移。推近留出的边距始终大于震幅。
+  const frames = [
+    [0, .32, -.48, .28], [32, .9, .45, -1], [66, 1, -.88, .58],
+    [106, .96, 1, .32], [142, .8, -.84, -.55], [178, .48, .56, .42],
+    [214, .23, -.38, .15], [250, .28, .22, -.17], [298, .075, -.08, .06],
+    [snapKickMs, 0, 0, 0],
+  ].map(([ms, push, x, y]) => ({
+    offset: ms / snapKickMs,
+    transform: "translate3d(" + x * distance + "px," + y * distance + "px,0) scale(" + (1 + zoom * push) + ")",
+  }));
+  try {
+    activeKick?.cancel();
+    const motion = screen.animate(frames, { duration: snapKickMs, composite: "add", fill: "none" });
+    activeKick = motion;
+    motion.oncancel = motion.onfinish = () => { if (activeKick === motion) activeKick = null; };
+    // 用响指时钟补偿首帧延迟，后续让浏览器独立合成，掉帧也能按时复位。
+    motion.currentTime = elapsed;
+    return motion;
+  } catch { /* 旧 WebView 没有动画接口时仍正常闪白和化灰。 */ }
+}
 function wristAngle(f, pinch = 0, kick = 0) {
   return -.17 + .22 * f - .13 * pinch + .15 * kick;
 }
@@ -964,6 +992,7 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   document.documentElement.appendChild(root);
   if (intro) playTitan.sound?.warm();
   const veil = big && !reduced ? snapVeil(s, low) : null;
+  let kick, kicked = false;
   const sound = big ? playTitan.sound?.snapRing?.(flashMs) : scene ? playTitan.sound?.start(k, n, reduced) : null;
   let id, timer, next;
   function handoff(play) {
@@ -980,6 +1009,7 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
     clearTimeout(timer);
     ash?.stop();
     veil?.remove();
+    kick?.cancel();
     stop.land = null;
     sound?.stop();
     next = null;
@@ -1070,7 +1100,9 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
     const interval = stamp - previous;
     const landing = casting && !reduced && now >= Math.min(expected, arrival) - 100 && now < arrival + 120;
     const striking = landing || big && !reduced && impact >= -80 && impact < 150;
-    if (document.hidden || interval < (low ? striking ? 15 : 31 : landing ? 6 : 10)) {
+    // 命中首帧不等限帧间隔，让震动和弹指同帧开始。
+    const startKick = big && !reduced && !kicked && impact >= 0;
+    if (document.hidden || (!startKick && interval < (low ? striking ? 15 : 31 : landing ? 6 : 10))) {
       id = requestAnimationFrame(draw);
       return;
     }
@@ -1111,8 +1143,8 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
       if (flight) {
         const lift = smooth(Math.max(flight.continuing ? 1 : 0, age) / (big ? 245 : casting ? 165 : 290));
         const settle = big ? smooth((impact - 34) / 270) : casting ? smooth((z - .67) / .145) : smooth((z - .775) / .205);
-        if (settle > 0 && !flight.returning) {
-          // 空间换位后落回新座位。命中帧不测量布局。
+        if (!flight.returning && (settle > 0 || startKick)) {
+          // 响指在整屏震动前取回程落点，避免把镜头偏移带到立绘上。
           flight.from = portraits.get(p)?.measure() || from;
           flight.returning = true;
         }
@@ -1160,11 +1192,11 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
         c.save();
         c.globalAlpha *= clamp((.64 - z) * 6);
         if (amount > 0) {
-          // 仅让手套和法阵轻推、回摆，不改变武将坐标或界面变换。
+          // 整屏推近时，手套和法阵只做小幅独立回摆。
           const roll = sin(tau * phase) * amount;
           c.translate(x + s * .015 * roll, y - s * .012 * amount);
           c.rotate(-.055 * roll);
-          c.scale(1 + .12 * amount, 1 + .12 * amount);
+          c.scale(1 + .06 * amount, 1 + .06 * amount);
           c.translate(-x, -y);
         }
         for (let j = 0; j < 6; j++) {
@@ -1203,7 +1235,23 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
         ring(c, x, y, wave * .98, "#efa15345", 10);
       }
       c.globalCompositeOperation = "source-over";
-      if (impact >= 0) ash.draw(c, impact);
+      if (impact >= 0) {
+        if (startKick) {
+          kicked = true;
+          kick = kickScreen(s, low, impact);
+        }
+        // 灰化读取的是真实牌面在屏幕上的位置。转回画布坐标，避免整屏变换叠加两次。
+        if (activeKick) {
+          const box = canvas.getBoundingClientRect();
+          c.save();
+          if (box.width && box.height) {
+            c.scale(w / box.width, h / box.height);
+            c.translate(-box.left, -box.top);
+          }
+          ash.draw(c, impact);
+          c.restore();
+        } else ash.draw(c, impact);
+      }
     } else if (k === 7) {
       for (const j of n ? [n - 1] : [0, 1, 2]) {
         // 三件装备依次显现，让冷启动栅格化分散到不同帧。
