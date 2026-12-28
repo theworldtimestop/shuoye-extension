@@ -71,7 +71,7 @@ export const translates = {
   shuoye_mb_boss_tianli_info: tag + "游戏开始时，你将" + equipmentLinks(bossIds) + "置入装备区。这些装备不可失去或改变。若其将离开你的装备区，改为将其置入你的装备区。你的摸牌阶段摸牌数、手牌上限和出牌阶段使用【杀】的次数上限各增加X，X为无限手套的宝石数。",
   shuoye_mieba: "灭霸",
   shuoye_mb_tianli: "天力",
-  shuoye_mb_tianli_info: "首轮开始前，你获得并装备" + equipmentLinks(ids) + "。出牌阶段，若这些装备之一在牌堆或弃牌堆，你可弃置两张牌选择获得一件。",
+  shuoye_mb_tianli_info: "首轮开始前，你获得并装备" + equipmentLinks(ids) + "。出牌阶段，若这些装备之一在牌堆或弃牌堆，你可弃置两张牌选择获得一件。你的摸牌数+宝石数。",
   shuoye_mb_blade: "暴君双刃刀",
   shuoye_mb_blade_info: "你的伤害牌被无效，抵消，或伤害被免疫时，令其强制生效且目标本回合技能失效。",
   shuoye_mb_armor: "泰坦战甲",
@@ -276,6 +276,8 @@ function useLimited(p, name) {
   }, p, id);
 }
 const count = p => glove(p)?.storage?.mbStones || 0;
+// 普通天力只计自己的普通手套，双将时不重复计算首领手套。
+const normalStones = p => p.getEquip(ids[2])?.storage?.mbStones || 0;
 // 「响指」是原稿列出的第七项，单独解锁，不影响付费上限和首领的三项加成。
 const snapReady = p => !!glove(p)?.storage?.mbSnapUnlocked;
 // 只在实际持有手套、存活且在场时生效。不能在 isOut 的兜底里递归询问 isIn。
@@ -1496,7 +1498,7 @@ export const skills = {
   shuoye_mb_scene: sceneSkill,
   shuoye_mb_tianli: {
     init: primeTitan,
-    group: [recoverId, "shuoye_mb_scene"],
+    group: [recoverId, "shuoye_mb_draw", "shuoye_mb_scene"],
     derivation: ids,
     // 单机手气卡在 gameDraw 内结算，联机换牌在其后。首次 phaseBefore 早于首轮 roundStart。
     trigger: {
@@ -1525,6 +1527,16 @@ export const skills = {
         if (glove(player) === cards[2]) player.markSkill(gloveSkill(player));
         fullStoneFx(player);
       }
+    }
+  },
+  shuoye_mb_draw: {
+    forced: true,
+    trigger: { player: "phaseDrawBegin2" },
+    filter(event, player) {
+      return !event.numFixed && normalStones(player) > 0;
+    },
+    async content(event, trigger, player) {
+      trigger.num += normalStones(player);
     }
   },
   [recoverId]: recoverSkill,
@@ -1947,7 +1959,7 @@ skills[bossActiveId] = {
   ...menuSkill,
   ...xujie
 };
-translates[recoverId] = translates.shuoye_mb_tianli;
+translates[recoverId] = translates.shuoye_mb_draw = translates.shuoye_mb_tianli;
 translates[recoverId + "_info"] = translates.shuoye_mb_tianli_info;
 translates[activeId] = translates[bossActiveId] = "无限手套";
 for (const [id, use, prefix] of [[ids[2], activeId, ""], [bossIds[2], bossActiveId, tag]]) {

@@ -335,12 +335,91 @@ function setBgmGain(value) {
 	} catch (e) {}
 }
 
+// 新版 Chromium 可先建无输出的通道，异步连到默认设备。只在连接成功后交给共享增益，
+// 避免初始化期间把其他武将的语音送到静音通道。旧 WebView 在入场空闲帧按原方式打开。
+const hasVoiceOutput = () => lib.shuoyeHtAudioCtx && lib.shuoyeHtAudioCtx.state !== "closed";
+let sanlunOpening;
+async function openSanlunOutput() {
+	const Ctx = window.AudioContext || window.webkitAudioContext;
+	if (!Ctx || hasVoiceOutput()) return;
+	let ctx;
+	if (typeof Ctx.prototype?.setSinkId === "function" && "sinkId" in Ctx.prototype) {
+		try {
+			ctx = new Ctx({ sinkId: { type: "none" } });
+			if (ctx.sinkId?.type === "none") await ctx.setSinkId("");
+		} catch (e) {
+			try { await ctx?.close(); } catch (e) {}
+			ctx = null;
+		}
+	}
+	if (!ctx) {
+		// 没有预热就直接发动时，也不在技能调用栈内同步打开设备。
+		await new Promise(done => {
+			if (window.requestIdleCallback) window.requestIdleCallback(done, { timeout: 300 });
+			else setTimeout(done, 32);
+		});
+		if (_status.over || hasVoiceOutput() || lib.config.background_speak === false) return;
+		try { ctx = new Ctx(); } catch (e) { return; }
+	}
+	if (!_status.over && !hasVoiceOutput()) lib.shuoyeHtAudioCtx = ctx;
+	else {
+		// 用户已退场或另一句台词先建好了通道。
+		try { await ctx.close(); } catch (e) {}
+	}
+}
+function prepareSanlunOutput() {
+	return sanlunOpening ??= openSanlunOutput().finally(() => { sanlunOpening = null; });
+}
+
+// 只在三轮霞入场后的空闲帧预读两句台词。各端独立准备，不调用 play 或录入录像。
+const sanlunVoices = new Map();
+lib.onover?.push(() => sanlunVoices.clear());
+function primeSanlunVoice() {
+	if (lib.config.background_speak === false || !audioBaseVolume()) return;
+	for (const skill of ["yinliu", "shufu"]) {
+		const url = (lib.assetURL || "") + "extension/朔夜/audio/skill/shuoye_" + skill + "1.mp3";
+		if (sanlunVoices.has(url)) continue;
+		const audio = document.createElement("audio");
+		audio.preload = "auto";
+		audio.onerror = () => {
+			if (sanlunVoices.get(url) === audio) sanlunVoices.delete(url);
+		};
+		sanlunVoices.set(url, audio);
+		audio.src = url;
+	}
+	// 默认音量翻倍需要 WebAudio，提前打开朔夜已有的共享通道，避免在技能首帧打开设备。
+	if (audioBaseVolume() * SANLUN_VOICE_GAIN > 1 && game._shuoyeHtVoiceBoost) prepareSanlunOutput();
+}
+
+function boostSanlunVoice(audio, boost) {
+	const base = audio.volume;
+	if (base * boost <= 1) {
+		audio.volume = base * boost;
+	} else if (hasVoiceOutput()) {
+		game._shuoyeHtVoiceBoost(audio, boost);
+	} else {
+		// 开局立即发动时先正常出声，不等设备就绪，不延迟演出。
+		audio.volume = 1;
+		prepareSanlunOutput().then(() => {
+			if (!hasVoiceOutput() || !audio.isConnected || audio.ended || audio.error || _status.over) return;
+			audio.volume = base;
+			game._shuoyeHtVoiceBoost?.(audio, boost);
+		});
+	}
+}
+
 // 用 WebAudio 增益把台词音量翻倍；增益不可用时退回普通播放（略提高元素音量）
-function playBoosted(url, onDone, boost) {
+function playBoosted(url, onDone, boost, sanlun = false) {
 	let audio;
 	try {
-		audio = document.createElement("audio");
-		audio.src = url;
+		if (sanlun) {
+			audio = sanlunVoices.get(url);
+			sanlunVoices.delete(url);
+		}
+		if (!audio || audio.error) {
+			audio = document.createElement("audio");
+			audio.src = url;
+		}
 		audio.autoplay = true;
 		audio.volume = audioBaseVolume();
 	} catch (e) {
@@ -349,10 +428,14 @@ function playBoosted(url, onDone, boost) {
 		}
 		return null;
 	}
-	let ctx = null;
+	let ctx = null, adjusted = false;
 	try {
 		const Ctx = window.AudioContext || window.webkitAudioContext;
-		if (Ctx) {
+		if (sanlun && typeof game._shuoyeHtVoiceBoost === "function") {
+			// 共享通道由 precontent 管理，播完只释放本句的节点。
+			boostSanlunVoice(audio, boost);
+			adjusted = true;
+		} else if (Ctx) {
 			ctx = new Ctx();
 			if (ctx.state === "suspended") {
 				try {
@@ -380,7 +463,7 @@ function playBoosted(url, onDone, boost) {
 		} catch (e2) {}
 		ctx = null;
 	}
-	if (!ctx) {
+	if (!ctx && !adjusted) {
 		// 没有增益通道：元素音量尽量拉高（上限 1）
 		try {
 			audio.volume = Math.min(1, audioBaseVolume() * ((boost || VOICE_GAIN) * 0.8));
@@ -1606,6 +1689,7 @@ export function installLixinFx() {
 	lib.lsxFx = lib.lsxFx || {};
 	const api = lib.lsxFx;
 
+	api.primeSanlunVoice = primeSanlunVoice;
 	api.FORM_LIXIN = FORM_LIXIN;
 	api.FORM_GUANG = FORM_GUANG;
 	api.FORM_AN = FORM_AN;
@@ -1874,7 +1958,8 @@ export function installLixinFx() {
 						if (!/\.(mp3|ogg|wav|m4a)$/i.test(sanlunParsed)) {
 							sanlunParsed += ".mp3";
 						}
-						return playBoosted(/^https?:/i.test(sanlunParsed) ? sanlunParsed : lib.assetURL + sanlunParsed, null, SANLUN_VOICE_GAIN);
+						const sanlun = /shuoye_(?:yinliu|shufu)1\.mp3$/i.test(sanlunParsed);
+						return playBoosted(/^https?:/i.test(sanlunParsed) ? sanlunParsed : lib.assetURL + sanlunParsed, null, SANLUN_VOICE_GAIN, sanlun);
 					}
 					// 【孙寒华】技能台词 / 卡牌台词 / 阵亡语音：比引擎原音量再响一倍（增益 2）
 					if (/(?:^|\/)(?:skill|die)\//i.test(path) && /shuoye_(?:chongxu|miaojian|lianhua|sunhanhua)[\w]*(?:\.mp3)?$/i.test(path)) {

@@ -1,5 +1,5 @@
-import { lib, game, ui, get, ai, _status } from '../../../../noname.js'
-import update from "../update.js";
+import { lib, game, ui, get, ai, _status } from "noname";
+import { startAutoUpdate } from "../update.js";
 import { EXTENSION_VERSION } from "../version.js";
 import { registerShuoyeTaotaiMode } from "./taotai.js";
 
@@ -1029,8 +1029,6 @@ export async function content(config, pack) {
         }
     } catch (e) {}
 
-    // 启动时静默检查线上更新（手动关闭或联机中不检查）
-    if (lib.config.extension_朔夜_auto_update !== false && navigator.onLine && !_status.connectMode) {
-        update(false, EXTENSION_VERSION).catch(() => {});
-    }
+    // 各端独立检查。后台只预下载，安装在下一次页面重载、导入技能之前完成。
+    startAutoUpdate(EXTENSION_VERSION);
 }

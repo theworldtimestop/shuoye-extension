@@ -1321,6 +1321,43 @@ function simpleDomain(b,key,t){
 }
 register({domain:1170,vow:1070,debt:800,parry:645},simpleDomain);
 
+// 和灭霸一样在本机分批预绘。取刀光、锁链和火花已经出现的帧，填充实战共用的路径和光晕缓存。
+let sanlunPrimed=false;
+export function primeSanlun(config){
+    if(sanlunPrimed||config?.animation===false||window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)return;
+    sanlunPrimed=true;
+    const frames=[['domain',.46],['vow',.42],['parry',.33],['debt',.54]];
+    const light=!!config?.low_performance;
+    let ctx,copy;
+    function surface(size){
+        const canvas=document.createElement('canvas');
+        canvas.width=canvas.height=size;
+        return canvas.getContext('2d');
+    }
+    function next(){
+        if(window.requestIdleCallback)window.requestIdleCallback(step,{timeout:180});
+        else setTimeout(step,24);
+    }
+    function step(){
+        if(config?.animation===false){sanlunPrimed=false;return}
+        if(document.hidden){document.addEventListener('visibilitychange',next,{once:true});return}
+        try{
+            ctx??=surface(light?160:256);
+            if(!ctx){sanlunPrimed=false;return}
+            const [key,t]=frames.shift();
+            paint(ctx,key,t,{light});
+            // 部分 WebView 会延迟栅格化，缩小合成一次即可，不回读像素。
+            copy??=surface(32);
+            copy?.drawImage(ctx.canvas,0,0,32,32);
+            if(frames.length)next();
+        }catch(error){
+            sanlunPrimed=false;
+            console.warn('[朔夜] 三轮霞预绘失败',error);
+        }
+    }
+    next();
+}
+
 // 秤金次 · 三轴先后锁止。小反馈用同一颗金属弹珠，不再铺满绿色雾层。
 function steelBall(b,x,y,r){
     b.oval(x,y,r,r,b.rad(x-r*.35,y-r*.5,r*1.5,white,'#96ffdf','#0a997e','#002622','#5effb6'),ice,1);

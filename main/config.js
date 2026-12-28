@@ -1,5 +1,5 @@
-import { lib, game, ui, get, ai, _status } from '../../../../noname.js';
-import update from "../update.js";
+import { lib, game } from "noname";
+import update, { pendingVersion, updateStatus, cancelUpdate, startAutoUpdate, stopAutoUpdate } from "../update.js";
 import { EXTENSION_VERSION } from "../version.js";
 
 export const config = {
@@ -7,7 +7,8 @@ export const config = {
         name: `<span style="color:#ffa348">当前版本：v${EXTENSION_VERSION}</span>`,
         clear: true,
         onclick: function () {
-            alert(`《朔夜》当前版本 v${EXTENSION_VERSION}\n下方「检查更新」可获取最新版本`);
+            const info = pendingVersion && !updateStatus.startsWith("v" + pendingVersion + " ") ? `\n已下载并保留 v${pendingVersion}` : "";
+            alert(`《朔夜》当前版本 v${EXTENSION_VERSION}${info}\n${updateStatus}`);
         },
     },
     update_source: {
@@ -26,24 +27,38 @@ export const config = {
         intro: "开启后，在线更新将跳过音频、视频和图片等大文件，仅更新 .js 和 .css 代码文件，显著加快更新速度。",
     },
     auto_update: {
-        name: `<font color="#e91e63">自动检测更新`,
+        name: `<font color="#e91e63">自动静默更新</font>`,
         init: true,
-        intro: "启动游戏时自动检查更新",
+        intro: "启动时检查，之后每10分钟自动检查一次。单机和联机都可边玩边下载，不弹窗、不自动重启。重启游戏或联机重开时生效。点「当前版本」查看进度和结果。",
+        onclick(enabled) {
+            game.saveExtensionConfig("朔夜", "auto_update", enabled);
+            if (enabled) startAutoUpdate(EXTENSION_VERSION);
+            else stopAutoUpdate();
+        },
     },
     check_update: {
-        name: `<span style="color:#4caf50;text-decoration: underline">检查更新`,
+        name: `<span style="color:#4caf50;text-decoration:underline">检查更新</span>`,
+        intro: "手动检查可修复同版本文件。再次点击可停止检查或下载。对局中和联机时只下载，重启后生效。单机对局外可确认安装并重启。",
         clear: true,
         onclick: async function () {
-            this.innerHTML = `<span style="color:#f61515ff;text-decoration: underline">正在检测更新...`;
+            if (this.shuoyeChecking) {
+                this.textContent = cancelUpdate() ? "正在取消…" : "正在安装，请稍候";
+                return;
+            }
+            clearTimeout(this.shuoyeReset);
+            this.shuoyeChecking = true;
+            this.innerHTML = `<span style="color:#ffa348">检查中 · 点击取消</span>`;
             try {
                 await update(true, EXTENSION_VERSION);
-                this.innerHTML = `<span style="color:#4caf50;text-decoration: underline">检查完成`;
+                this.textContent = "检查结束";
             } catch {
-                this.innerHTML = `<span style="color:#f44336;text-decoration: underline">更新失败`;
+                this.textContent = "更新失败";
+            } finally {
+                this.shuoyeChecking = false;
+                this.shuoyeReset = setTimeout(() => {
+                    this.innerHTML = config.check_update.name;
+                }, 2000);
             }
-            setTimeout(() => {
-                this.innerHTML = `<span style="color:#4caf50;text-decoration: underline">检查更新`;
-            }, 2000);
         },
     },
     spine_enabled: {

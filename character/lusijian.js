@@ -14,7 +14,7 @@ function tip(id,info){
 export const translates={
     shuoye_lusijian:"鹭鸶剪",lsj_bafeng:"八风顺变",lsj_dying:"八风顺变",lsj_guanqi:"观气运",lsj_yulong:"鱼龙变",lsj_finish:"鱼龙变",lsj_wujun:"一纸化五军",
     lsj_bafeng_info:"每轮限一次，出牌阶段或一名角色濒死时，你可进行["+tip("lsj_cut",blessing)+"]",
-    lsj_guanqi_info:"每回合限一次，一名角色累计受到/造成伤害不小于其体力上限时，你可令其恢复/失去一点体力。",
+    lsj_guanqi_info:"每回合限一次，一名角色累计受到/造成伤害不小于其体力上限时，你清除记录并可令其恢复/失去一点体力。",
     lsj_yulong_info:"你受到/造成伤害时可将牌堆顶一张牌置于武将牌上称为【启】。每轮结束时，你可将一名角色所有手牌转化成【启】之一并可令其依次使用之，然后你获得所有【启】。",
     lsj_wujun_info:"限定技，你可进行【"+tip("lsj_army",army)+"】",
     lsj_fu:"福",lsj_lu:"禄",lsj_plus:"喜·攻",lsj_minus:"喜·守",lsj_fate:"气运",lsj_hurt:"受伤",
@@ -85,6 +85,11 @@ async function cut(p,dying){
     if(/^\p{Script=Han}$/u.test(ch))await obtain(p,(n,nature)=>
         get.translation(n).startsWith(ch)||(n==="sha"&&nature&&get.translation(nature).startsWith(ch)));
 }
+// 正常广播只更新在线座位，重连时由朔夜的建座回调恢复公开计数。
+function syncFate(target){
+    target.markSkill("lsj_fate",true);
+    lib.shuoyeRememberSeat?.(target,"lsj_fate",target.storage.lsj_fate);
+}
 // Counters belong to each observer separately. Record even when this turn's use is spent.
 function recordDamage(e,owner){
     const result=[];
@@ -94,8 +99,8 @@ function recordDamage(e,owner){
         const ledger=p.storage.lsj_fate??={};
         const counts=ledger[key]??={observer:get.translation(owner),damage:0,sourceDamage:0};
         counts[type]+=e.num;
-        p.markSkill("lsj_fate",true);
-        if(counts[type]>=p.maxHp&&(type!=="damage"||p.isDamaged()))result.push({p,type,counts});
+        syncFate(p);
+        if(counts[type]>=p.maxHp)result.push({p,type,counts});
     }
     return result;
 }
@@ -218,6 +223,10 @@ export const skills={
     },
     lsj_fate:{
         charlotte:true,marktext:"运",
+        shuoyeRestore(target,ledger){
+            target.storage.lsj_fate=ledger;
+            target.markSkill("lsj_fate",null,null,true);
+        },
         intro:{
             markcount(storage){
                 const rows=Object.values(storage||{});
@@ -236,20 +245,35 @@ export const skills={
         async content(e,tr,p){
             const opts=recordDamage(tr,p);
             if(!opts.length||p.hasSkill("lsj_used"))return;
-            const choices=opts.map(o=>get.translation(o.p)+(o.type==="damage"?"回复1点体力":"失去1点体力"));
-            const best=opts.findIndex(o=>get.attitude(p,o.p)*(o.type==="damage"?1:-1)>0);
-            const r=await p.chooseControl(...choices,"cancel2").set("prompt","观气运").set("choice",best<0?choices.length:best)
-                .set("ai",()=>_status.event.choice).forResult();
-            const item=opts[r.index];if(!item)return;
+            // 同一次伤害可使两项同时达标。每回合只清一项，是否改变体力另行询问。
+            let item=opts[0];
+            if(opts.length>1){
+                const choices=opts.map(o=>get.translation(o.p)+(o.type==="damage"?"的受伤记录":"的造成伤害记录"));
+                const best=opts.findIndex(o=>o.type==="damage"?o.p.isDamaged()&&get.attitude(p,o.p)>0:get.attitude(p,o.p)<0);
+                const fallback=Math.max(0,best);
+                const r=await p.chooseControl(...choices).set("prompt","观气运：选择清除一项记录")
+                    .set("choice",fallback).forResult();
+                item=opts[r?.index]||opts[fallback];
+            }
             p.addTempSkill("lsj_used",{global:"phaseBeforeStart"});
+            lib.shuoyeRememberSeat?.(p,"lsj_used",true);
             item.counts[item.type]=0;
-            item.p.markSkill("lsj_fate",true);
+            syncFate(item.p);
             const heal=item.type==="damage";
+            game.log(p,"清除了",item.p,heal?"的受伤记录":"的造成伤害记录");
+            if(!item.p.isIn()||(heal&&!item.p.isDamaged()))return;
+            const prompt="观气运：已清除记录，是否令"+get.translation(item.p)+(heal?"回复":"失去")+"1点体力？";
+            const choice=get.attitude(p,item.p)*(heal?1:-1)>0;
+            if(!(await p.chooseBool(prompt,choice).forResult())?.bool||!item.p.isIn())return;
             p.line(item.p,heal?"green":"fire");show(item.p,heal?"heal":"loss","",heal?"guanqi1":"guanqi2");
             if(heal)await item.p.recover();else await item.p.loseHp();
         },
     },
-    lsj_used:{charlotte:true},
+    lsj_used:{
+        charlotte:true,
+        shuoyeRestore(owner){owner.tempSkills.lsj_used={global:"phaseBeforeStart"};},
+        onremove(owner){lib.shuoyeRememberSeat?.(owner,"lsj_used",null);},
+    },
     lsj_yulong:{
         nobracket:true,
         // damageSource precedes damageEnd. Resolve both roles here, including two offers on self-damage.

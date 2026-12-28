@@ -1360,27 +1360,28 @@ lib.shuoyeWarmBackground = function (file) {
     if (window.requestIdleCallback) window.requestIdleCallback(load, {timeout: 1400});
     else setTimeout(load, 100);
 };
-function warmShuoyeEffects() {
-    if (typeof document === "undefined" || !document.body || lib.config.animation === false) return;
-    const images = [];
-    for (const file of ["shuoye_sanlun_falun.png"]) {
-        const image = new Image();
-        image.src = (lib.assetURL || "") + "extension/朔夜/image/" + file;
-        image.decode?.().catch(() => {});
-        images.push(image);
+// 三轮霞实际入场才准备素材。重连时先 init 再建座，推迟到空闲帧检查座位。
+lib.shuoyeWarmSanlun = function (player) {
+    if (typeof document === "undefined") return;
+    function prepare() {
+        if (_status.over || !game.players?.includes(player)) return;
+        if (document.hidden) {
+            document.addEventListener("visibilitychange", schedule, { once: true });
+            return;
+        }
+        lib.shuoyeWarmBackground("shuoye_sanlun_falun.png");
+        // 等真正的画笔注册完成，不在界面试播，也不让技能等待预绘。
+        lib.shuoyeHeroReady.then(() => lib.shuoyeArtReady)
+            .then(() => lib.shuoyeArt?.primeSanlun?.(lib.config))
+            .catch(err => console.warn("[朔夜] 三轮霞预绘失败", err));
+        lib.lsxFx?.primeSanlunVoice?.();
     }
-    lib.shuoyeDrawScene.warmImages = images;
-    // 只预绘纯图形，不广播、不播放声音、不触发技能。
-    const host = document.createElement("div");
-    host.style.cssText = "position:fixed;left:0;top:0;width:92px;height:124px;pointer-events:none;opacity:.001;overflow:hidden";
-    document.body.appendChild(host);
-    try { lib.shuoyeDrawScene(host, "domain"); }
-    finally { setTimeout(() => host.remove(), 120); }
-}
-if (typeof window !== "undefined") {
-    if (window.requestIdleCallback) window.requestIdleCallback(warmShuoyeEffects);
-    else setTimeout(warmShuoyeEffects, 450);
-}
+    function schedule() {
+        if (window.requestIdleCallback) window.requestIdleCallback(prepare, { timeout: 450 });
+        else setTimeout(prepare, 32);
+    }
+    schedule();
+};
 
 
 
@@ -29848,6 +29849,7 @@ shuoye_weiyan_enter: {
             "shuoye_sanlun_wheel",
         ],
         init(player) {
+            lib.shuoyeWarmSanlun(player);
             lib.skill.shuoye_sanlun.ensureGlobal();
             lib.skill.shuoye_sanlun.renderWheels(player);
             // 【阳间模式】主机权威：三轮上场时再广播一次，避免全局同步技未挂上时
@@ -30322,7 +30324,6 @@ shuoye_weiyan_enter: {
             if (!player || !player.node || typeof document === "undefined") return;
             lib.skill.shuoye_sanlun.ensureStyle();
             const olds = player.querySelectorAll(".shuoye-sanlun-falun");
-            for (let i = 0; i < olds.length; i++) olds[i].remove();
             const container = player.node.avatar || player;
             try {
                 container.classList.add("shuoye-sanlun-host");
@@ -30330,14 +30331,19 @@ shuoye_weiyan_enter: {
                 if (player.style) player.style.overflow = "visible";
             } catch (e) {}
             const wheels = (player.storage && player.storage.shuoye_sanlun_wheels) || [];
-            for (const pos of wheels) {
-                const img = document.createElement("img");
-                img.className = "shuoye-sanlun-falun";
-                img.src = lib.assetURL + "extension/朔夜/image/shuoye_sanlun_falun.png";
+            // 只补新法轮，保留已有法轮的旋转进度和闪光。
+            for (let i = wheels.length; i < olds.length; i++) olds[i].remove();
+            for (let i = 0; i < wheels.length; i++) {
+                const pos = wheels[i], img = olds[i] || document.createElement("img");
+                if (!olds[i]) {
+                    img.className = "shuoye-sanlun-falun";
+                    img.decoding = "async";
+                    img.src = lib.assetURL + "extension/朔夜/image/shuoye_sanlun_falun.png";
+                }
                 img.style.left = pos.left + "%";
                 img.style.top = pos.top + "%";
                 img.style.animationDelay = "-" + pos.delay + "s";
-                container.appendChild(img);
+                if (img.parentNode !== container) container.appendChild(img);
             }
         },
         clearWheels(player) {

@@ -1,29 +1,39 @@
 import { lib, game, _status } from "../../noname.js";
 import { checkVersion, createProgress } from "../../noname/library/update.js";
-import { EXTENSION_VERSION } from "./version.js";
 
 // ============ 线上更新配置 ============
 const EXTNAME = "朔夜";
 // 仓库根目录（raw 地址，可被镜像前缀拼接）
 const REPO = "theworldtimestop/shuoye-extension";
 const RAW = "https://raw.githubusercontent.com/" + REPO;
+const API = "https://api.github.com/repos/" + REPO;
 const ROOT = "extension/" + EXTNAME;
+// backup 目录不会被 genManifest.js 发布。只复用下载完整且重新校验通过的文件。
+const CACHE = ROOT + "/backup/shuoye-update";
 // 镜像源，顺序与 main/config.js 的 update_source 选项一致
 const MIRRORS = ["", "https://gh-proxy.com/", "https://hk.gh-proxy.com/", "https://tvv.tw/"];
-// 只属于本地开发的文件：不发布、也不被清理逻辑误删
+// 本地开发文件禁止在线写入或清理。
 const LOCAL_ONLY = [
 	/(^|\/)backup(\/|$)/i,
 	/\.bak$/i,
 	/(^|\/)assets(\/|$)/i,
-	/(^|\/)audio\/nilu_(bgm|cheer)/i,
-	/^genManifest\.js$/,
-	/^noname-kit\.history\.json$/,
+	/^genManifest\.js$/i,
+	/^noname-kit\.history\.json$/i,
 ];
 const isLocalOnly = (rel) => LOCAL_ONLY.some((re) => re.test(rel));
 
-// 询问是否更新：用系统 confirm，不碰游戏内 UI；点取消只是本次不更，下次启动会再问
-function askUpdate(text) {
-	return confirm(text);
+// 本模块也用作启动安装器。不要静态导入 version.js 或任何朔夜业务模块。
+const CHECK_INTERVAL = 10 * 60 * 1000;
+export let pendingVersion;
+export let updateStatus = "本次启动尚未检查更新。";
+let inFlight, autoTimer, autoVersion, lastCheck;
+
+// 进入正式替换阶段后必须走完安装或回退，不响应中途取消。
+export function cancelUpdate(autoOnly = false) {
+	if (!inFlight || inFlight.installing || (autoOnly && inFlight.manual)) return false;
+	inFlight.cancelled = true;
+	inFlight.controller.abort();
+	return true;
 }
 
 async function contentHash(data) {
@@ -32,89 +42,145 @@ async function contentHash(data) {
 }
 
 const isCode = file => /\.(js|css)$/i.test(file);
-const validPath = file => !/[\\:%?#\x00-\x1f]/.test(file) &&
-	file.split("/").every(part => part && part !== "." && part !== ".." && !/[. ]$/.test(part));
+const isMedia = file => /\.(png|jpe?g|gif|webp|mp3|mp4|wav|ogg|webm)$/i.test(file);
+function normalizeCode(data) {
+	const text = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true }).decode(data);
+	return new TextEncoder().encode(text.replace(/\r\n?/g, "\n")).buffer;
+}
+const pathKey = file => file.normalize("NFC").toLowerCase();
+const validPath = file => !/[\\:%?#<>"|*\x00-\x1f]/.test(file) &&
+	file.split("/").every(part => part && !/[. ]$/.test(part) &&
+		!/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(part));
 function validManifest(m) {
-	return /^\d+(\.\d+)*$/.test(m?.version) && m.files && typeof m.files === "object" &&
-		["extension.js", "character/index.js", "main/config.js"].every(f => m.files[f]) &&
-		Object.entries(m.files).every(([f, hash]) => f !== "manifest.json" && validPath(f) && /^[a-f0-9]{40}$/.test(hash));
+	const names = new Set(["manifest.json"]);
+	return typeof m?.version === "string" && /^\d+(\.\d+)*$/.test(m.version) && m.files && typeof m.files === "object" &&
+		["extension.js", "character/index.js", "main/config.js", "version.js"].every(f => m.files[f]) &&
+		Object.entries(m.files).every(([f, hash]) => {
+			const key = pathKey(f);
+			if (names.has(key) || !validPath(f) || isLocalOnly(f)) return false;
+			names.add(key);
+			return typeof hash === "string" && /^[a-f0-9]{40}$/.test(hash);
+		});
 }
 
 // 超时覆盖响应体读取。老 WebView 没有 AbortSignal.timeout，也不能一直等一个坏源。
-async function request(url, type, ms, headers) {
+async function request(url, type, ms, headers, signal) {
+	if (signal?.aborted) throw new Error("请求已停止");
 	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), ms);
+	const abort = () => controller.abort();
+	const timer = setTimeout(abort, ms);
+	signal?.addEventListener("abort", abort);
 	try {
 		const response = await fetch(url, { cache: "no-store", signal: controller.signal, headers });
 		if (!response.ok) throw new Error("HTTP " + response.status);
 		return await response[type]();
 	} finally {
 		clearTimeout(timer);
+		signal?.removeEventListener("abort", abort);
 	}
 }
-async function getRelease(primary) {
+
+// 首选源有一段独占时间，失败立即放行备选；只让通过校验的响应胜出，随即终止其余请求。
+async function firstValid(tasks, delay, signal) {
+	const group = new AbortController();
+	let startOthers;
+	const wait = new Promise(resolve => { startOthers = resolve; });
+	const timer = setTimeout(startOthers, delay);
+	const stop = () => { group.abort(); startOthers(); };
+	signal?.addEventListener("abort", stop);
+	try {
+		if (signal?.aborted) throw new Error("请求已停止");
+		return await Promise.any(tasks.map(async (task, i) => {
+			if (i) await wait;
+			try {
+				return await task(group.signal);
+			} catch (error) {
+				startOthers();
+				throw error;
+			}
+		}));
+	} finally {
+		clearTimeout(timer);
+		signal?.removeEventListener("abort", stop);
+		stop();
+	}
+}
+
+async function getRelease(primary, automatic, signal) {
 	// 分支名下的清单和单个文件可能来自不同的缓存。尽量把两者固定到同一次提交。
 	let commit;
 	try {
-		const result = await request("https://api.github.com/repos/" + REPO + "/commits/main", "text", 3500,
-			{ Accept: "application/vnd.github.sha" });
+		const result = await request(API + "/commits/main", "text", 3500,
+			{ Accept: "application/vnd.github.sha" }, signal);
 		const sha = result.trim().startsWith("{") ? JSON.parse(result).sha : result.trim();
 		if (/^[0-9a-f]{40}$/.test(sha)) commit = sha;
 	} catch (error) {
+		if (signal?.aborted) throw error;
 		console.info("朔夜无法取得提交号，改用分支清单", error);
 	}
-	const sources = [primary, ...MIRRORS.filter(source => source !== primary)];
 	let incomplete = false;
 	for (const ref of commit ? [commit, "refs/heads/main"] : ["refs/heads/main"]) {
-		let received = false;
 		const suffix = ref === commit ? "" : "?t=" + Date.now();
-		const attempts = sources.map(async (source, i) => {
-			if (i) await new Promise(resolve => setTimeout(resolve, 400));
-			if (received) return;
-			const manifest = await request(source + RAW + "/" + ref + "/manifest.json" + suffix, "json", 8000);
+		const rawUrl = RAW + "/" + ref + "/manifest.json" + suffix;
+		// 无人确认时只用 GitHub 官方清单校验脚本。文件仍可走设置里的镜像，手动检查保留多源兜底。
+		const sources = automatic ? [
+			{ source: primary, url: rawUrl },
+			{ source: primary, url: API + "/contents/manifest.json?ref=" + (commit === ref ? ref : "main"),
+				headers: { Accept: "application/vnd.github.raw+json" } },
+		] : [primary, ...MIRRORS.filter(source => source !== primary)].map(source => ({ source, url: source + rawUrl }));
+		const attempts = sources.map(({ source, url, headers }) => async requestSignal => {
+			const manifest = await request(url, "json", 8000, headers, requestSignal);
 			if (!validManifest(manifest)) {
 				incomplete = true;
 				throw new Error("清单不完整");
 			}
-			received = true;
 			return { source, ref, manifest };
 		});
 		try {
-			return await Promise.any(attempts);
+			return await firstValid(attempts, 400, signal);
 		} catch (error) {
+			if (signal?.aborted) throw error;
 			console.warn("朔夜更新清单读取失败", ref, error);
 		}
 	}
 	throw new Error(incomplete ? "清单不完整，已停止更新，未删除本地文件" : "清单文件获取失败，请检查网络连接");
 }
-async function downloadVerifiedFile(file, expected, release) {
+async function downloadVerifiedFile(file, expected, release, signal) {
 	const sourceOrder = [release.source, ...MIRRORS.filter(source => source !== release.source)];
 	const encoded = file.split("/").map(encodeURIComponent).join("/");
 	const errors = [];
 	const pinned = !release.ref.includes("/");
 	// 首选固定提交。代理不支持提交路径时可读分支，但仍按原清单逐字节验证。
 	for (const ref of [release.ref, "main"]) {
-		for (const source of sourceOrder) {
+		const requests = sourceOrder.map(source => async requestSignal => {
 			const suffix = pinned && ref === release.ref ? "" : "?sha=" + expected + "&t=" + Date.now();
 			try {
-				const data = await request(source + RAW + "/" + ref + "/" + encoded + suffix, "arrayBuffer", isCode(file) ? 12000 : 30000);
+				const data = await request(source + RAW + "/" + ref + "/" + encoded + suffix, "arrayBuffer",
+					isCode(file) ? 12000 : 30000, undefined, requestSignal);
 				if (await contentHash(data) === expected) {
-					// 连续下载时沿用刚刚通过校验的源，避免每个文件都等同一坏源超时。
-					release.source = source;
-					return data;
+					return { source, data };
 				}
 				// 与 genManifest.js 的行尾处理一致，转换后也必须严格匹配。
 				if (isCode(file) && new Uint8Array(data).includes(13)) {
-					const text = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true }).decode(data);
-					const lf = new TextEncoder().encode(text.replace(/\r\n?/g, "\n")).buffer;
+					const lf = normalizeCode(data);
 					if (await contentHash(lf) === expected) {
-						release.source = source;
-						return lf;
+						return { source, data: lf };
 					}
 				}
 				throw new Error("内容与清单不符");
 			} catch (error) {
 				errors.push([source || "直连", ref, error.message]);
+				throw error;
+			}
+		});
+		// 每个文件最多同时试两个源，素材给首选源更多时间，避免重复消耗流量。
+		for (let i = 0; i < requests.length; i += 2) {
+			try {
+				const result = await firstValid(requests.slice(i, i + 2), isMedia(file) ? 6000 : 1500, signal);
+				release.source = result.source;
+				return result.data;
+			} catch (error) {
+				if (signal?.aborted || window.navigator.onLine === false) throw error;
 			}
 		}
 	}
@@ -204,19 +270,35 @@ async function replaceFile(row, source, hash) {
 	}
 	await writeVerified(row.path, await game.promises.readFile(source), hash);
 }
-async function installFiles(rows, progress) {
+async function installFiles(rows, progress, job) {
 	const changed = [];
+	const id = ".shuoye-update-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+	const dirs = new Set();
 	try {
-		for (const row of rows) {
-			progress.setFileName("正在安装 " + row.file);
+		// 联机下载和安装可能跨越多次启动。先确认原文件没变、所有备份都写好，再开始替换。
+		for (const [i, row] of rows.entries()) {
+			if (!canInstall(job)) throw new Error("已进入对局，暂停安装");
+			progress?.setFileName("正在备份 " + row.file);
+			const dir = row.path.slice(0, row.path.lastIndexOf("/"));
+			if (!dirs.has(dir)) {
+				await ensureUpdateDir(dir);
+				dirs.add(dir);
+			}
 			const before = await localFile(row.path);
+			const hash = before === null ? null : await contentHash(before);
+			if (hash !== row.oldHash) throw new Error(row.file + " 在下载后有变化，已保留本地文件，请重新检查");
 			if (before !== null) {
-				row.backup = row.temp + ".bak";
-				row.oldHash = await contentHash(before);
+				row.backup = CACHE + "/" + id + "-" + i + ".bak";
 				await writeVerified(row.backup, before, row.oldHash);
 			}
+		}
+		for (const [i, row] of rows.entries()) {
+			if (!canInstall(job)) throw new Error("已进入对局，暂停安装");
+			updateStatus = `正在安装 ${i + 1}/${rows.length}`;
+			progress?.setFileName("正在安装 " + row.file);
 			changed.push(row);
 			await replaceFile(row, row.temp, row.hash);
+			progress?.setProgressValue(i + 1);
 		}
 	} catch (error) {
 		const failed = [];
@@ -237,120 +319,435 @@ async function installFiles(rows, progress) {
 	}
 }
 
-// ============ 核心更新流程 ============
-async function performUpdate(localVersion, job) {
-	if (_status.connectMode) {
-		throw new Error("联机状态下无法更新");
-	}
-	if (window.navigator.onLine === false) throw new Error("断网状态下无法检查更新，请检查网络连接");
-	if (!job.manual && sessionStorage.shuoye_check) return;
+const PLAN_KEY = "shuoye_pending_update";
+const isConnected = () => _status.connectMode || lib.config.mode === "connect" || game.online === true;
+const isOnline = () => window.navigator.onLine !== false;
+const playing = () => isConnected() || (_status.gameStarted && !_status.over);
 
-	const primary = MIRRORS[Number(lib.config[`extension_${EXTNAME}_update_source`])] ?? "";
-	const release = await getRelease(primary);
-	const m = release.manifest;
-	if (checkVersion(localVersion, m.version) > 0) {
-		sessionStorage.shuoye_check = true;
-		if (job.manual) alert(`本地《${EXTNAME}》版本 ${localVersion} 高于仓库版本 ${m.version}，已跳过更新`);
-		return;
-	}
-
-	const onlyCode = lib.config[`extension_${EXTNAME}_update_method`];
-	const entries = Object.keys(m.files).filter(file => !onlyCode || isCode(file));
-	const updateFiles = [];
-	for (let i = 0; i < entries.length; i += 5) {
-		const batch = entries.slice(i, i + 5);
-		const needed = await Promise.all(batch.map(async file => {
-			const data = await localFile(ROOT + "/" + file);
-			return data === null || await contentHash(data) !== m.files[file];
-		}));
-		updateFiles.push(...batch.filter((_, j) => needed[j]));
-	}
-	if (!updateFiles.length) {
-		sessionStorage.shuoye_check = true;
-		if (job.manual) alert("已经是最新版本，无需更新");
-		return;
-	}
-	if (!askUpdate(`《${EXTNAME}》发现新版本 ${m.version}\n${updateFiles.length} 个文件需更新\n更新说明：\n${m.update || "无"}`)) {
-		sessionStorage.shuoye_check = true;
-		return;
-	}
-
-	job.accepted = true;
-	let previous;
-	try {
-		const data = await localFile(ROOT + "/manifest.json");
-		if (data) previous = JSON.parse(new TextDecoder().decode(data));
-	} catch (error) {
-		console.warn("本地清单不可用，跳过旧文件清理", error);
-	}
-	const progress = createProgress("更新 " + EXTNAME + " 扩展", updateFiles.length);
-	const rows = [], dirs = new Set();
-	const id = ".shuoye-update-" + Date.now() + "-" + Math.random().toString(36).slice(2);
-	try {
-		// 逐份暂存，避免把整包资源同时放进内存。下载中断不触碰正在使用的版本。
-		for (const file of [...updateFiles, "manifest.json"]) {
-			const manifest = file === "manifest.json";
-			progress.setFileName("正在校验 " + file);
-			const data = manifest ? new TextEncoder().encode(JSON.stringify(m, null, 2)).buffer :
-				await downloadVerifiedFile(file, m.files[file], release);
-			const path = ROOT + "/" + file;
-			const dir = path.slice(0, path.lastIndexOf("/"));
-			if (!dirs.has(dir)) {
-				await ensureUpdateDir(dir);
-				dirs.add(dir);
-			}
-			const hash = manifest ? await contentHash(data) : m.files[file];
-			const temp = dir + "/" + id + "-" + rows.length;
-			rows.push({ file, path, temp, hash });
-			await writeVerified(temp, data, hash);
-			if (!manifest) progress.setProgressValue(rows.length);
-		}
-		if (_status.connectMode) throw new Error("已进入联机对局，未安装更新");
-		await installFiles(rows, progress);
-		// 只清理上版清单里仍保持原样的废弃文件，保留用户自行加入或修改的文件。
-		if (validManifest(previous)) {
-			for (const [file, hash] of Object.entries(previous.files)) {
-				if (m.files[file] || isLocalOnly(file) || onlyCode && !isCode(file)) continue;
-				const path = ROOT + "/" + file;
-				const data = await localFile(path).catch(() => null);
-				if (data !== null && await contentHash(data) === hash) await forget(path);
-			}
-		}
-	} finally {
-		for (const row of rows) {
-			if (row.temp) await forget(row.temp);
-			if (row.backup && !row.keepBackup) await forget(row.backup);
-		}
-		progress.remove();
-	}
-	sessionStorage.shuoye_check = true;
-	alert("更新完成！（将自动重启）");
-	game.reload();
+function canInstall(job) {
+	// 入口执行时尚未建立房间，配置中保留的 connect 模式不影响本次启动安装。
+	if (job.startup) return !_status.gameStarted && !game.online;
+	return job.direct && !playing();
 }
 
-// 启动检查与手动检查共用一次更新，避免两次下载相互覆盖。
-let inFlight;
-export default function update(manual, localVersion = EXTENSION_VERSION) {
+function checkJob(job) {
+	if (job.cancelled || _status.reloading) throw new Error("更新已停止");
+	if (!job.manual && !job.approved && lib.config.extension_朔夜_auto_update === false) throw new Error("已关闭自动更新");
+}
+
+// 待安装记录只保存清单、相对文件名及下载前的哈希，不信任记录里的磁盘路径。
+function readPlan(localVersion) {
+	try {
+		const plan = JSON.parse(localStorage.getItem(PLAN_KEY));
+		if (!plan || plan.base !== localVersion || !validManifest(plan.manifest) ||
+			checkVersion(localVersion, plan.manifest.version) > 0 || !Array.isArray(plan.changes) ||
+			!plan.changes.length || new Set(plan.changes.map(item => item.file)).size !== plan.changes.length ||
+			!plan.changes.every(({ file, oldHash }) => typeof file === "string" &&
+				(oldHash === null || typeof oldHash === "string" && /^[a-f0-9]{40}$/.test(oldHash)) &&
+				Object.prototype.hasOwnProperty.call(plan.manifest.files, file) && (!plan.onlyCode || isCode(file)))) return;
+		return plan;
+	} catch { /* 存储不可用时仍允许正常联网检查 */ }
+}
+function clearPlan() {
+	pendingVersion = undefined;
+	try { localStorage.removeItem(PLAN_KEY); } catch {}
+}
+function planMessage(plan) {
+	const paused = !plan.approved && lib.config.extension_朔夜_auto_update === false;
+	const next = paused ? "自动安装已暂停，可重新开启自动更新或手动确认。" : "重启游戏或联机重开时生效。";
+	return `v${plan.manifest.version} 的 ${plan.changes.length} 个文件已下载并校验。${next}`;
+}
+
+async function readPrevious() {
+	const data = await localFile(ROOT + "/manifest.json");
+	if (data === null) return { hash: null };
+	const hash = await contentHash(data);
+	try {
+		const previous = JSON.parse(new TextDecoder().decode(data));
+		if (validManifest(previous)) return { previous, hash };
+	} catch { /* 清单损坏时仍允许逐文件修复，不清理旧文件 */ }
+	return { hash };
+}
+
+async function scanRelease(job, manifest, previous, onlyCode, manual) {
+	const entries = Object.keys(manifest.files).filter(file => !onlyCode || isCode(file));
+	const changes = [], conflicts = [];
+	const batchSize = mobileRoot() || playing() ? 2 : 5;
+	let sliceStart = Date.now();
+	for (let i = 0; i < entries.length; i += batchSize) {
+		// 部分文件接口会连续同步回调。在下一批之前留时间给输入、绘制和联机消息。
+		if (!manual && Date.now() - sliceStart >= 8) {
+			await new Promise(resolve => setTimeout(resolve, 0));
+			sliceStart = Date.now();
+		}
+		checkJob(job);
+		const batch = entries.slice(i, i + batchSize);
+		updateStatus = `正在核对 v${manifest.version} 的文件 ${i + batch.length}/${entries.length}`;
+		const results = await Promise.all(batch.map(async file => {
+			const path = ROOT + "/" + file;
+			const expected = manifest.files[file];
+			const known = previous?.files[file];
+			// 新旧清单一致的影音只检查存在性。缺失则补下载，手动检查仍逐字节校验。
+			if (!manual && isMedia(file) && known === expected) {
+				try { if (await game.promises.checkFile(path) === 1) return; } catch {}
+			}
+			const data = await localFile(path);
+			const oldHash = data === null ? null : await contentHash(data);
+			if (oldHash === expected) return;
+			let comparable = oldHash;
+			if (data && isCode(file) && oldHash !== known && new Uint8Array(data).includes(13)) {
+				try { comparable = await contentHash(normalizeCode(data)); } catch { /* 文件损坏，按原字节检查 */ }
+				if (comparable === expected) return;
+			}
+			if (previous && oldHash && comparable !== known) {
+				if (!manual && known === expected) return; // 远端未改此文件，保留本地编辑。
+				conflicts.push(file);
+			}
+			return { file, oldHash };
+		}));
+		changes.push(...results.filter(Boolean));
+	}
+	// 版本模块倒数第二个生效，清单始终最后写。
+	changes.sort((a, b) => Number(a.file === "version.js") - Number(b.file === "version.js"));
+	return { changes, conflicts };
+}
+
+async function planRelease(job, localVersion, release, previous, hash) {
+	const manifest = release.manifest;
+	const onlyCode = !!lib.config.extension_朔夜_update_method;
+	let manual = job.manual;
+	let result = await scanRelease(job, manifest, previous, onlyCode, manual);
+	if (!manual && job.manual) {
+		// 手动检查加入了快速扫描，补做完整校验。
+		manual = true;
+		result = await scanRelease(job, manifest, previous, onlyCode, true);
+	}
+	checkJob(job);
+	const { changes, conflicts } = result;
+	if (!changes.length) {
+		updateStatus = "已经是最新版本，无需更新";
+		if (manual) alert(updateStatus);
+		return;
+	}
+	const names = conflicts.slice(0, 4).join("、") + (conflicts.length > 4 ? " 等" : "");
+	if (!manual && conflicts.length) {
+		updateStatus = `有 ${conflicts.length} 个本地改动与新版冲突，已暂停自动更新。请先备份再手动检查。\n${names}`;
+		return;
+	}
+	if (manual) {
+		const title = checkVersion(localVersion, manifest.version) === 0 ? "修复当前版本" : "发现新版本";
+		const action = canInstall(job) ? "安装完成后将重启游戏。" : "本次只下载，重启游戏或联机重开时生效。";
+		const warning = conflicts.length ? `\n注意，继续将覆盖 ${conflicts.length} 个本地改动：${names}\n` : "";
+		if (!confirm(`《朔夜》${title} v${manifest.version}\n${changes.length} 个文件需更新。${action}${warning}\n更新说明：${manifest.update || "无"}\n是否继续？`)) {
+			updateStatus = "本次更新已取消。";
+			return;
+		}
+	}
+	return { base: localVersion, manifest, changes, hash, onlyCode, approved: manual };
+}
+
+// 以文件名和内容的摘要定位暂存文件，跨启动续下。重名、同内容文件也各有独立路径。
+async function buildRows(plan) {
+	const rows = [];
+	for (const { file, oldHash } of plan.changes) {
+		const hash = plan.manifest.files[file];
+		const key = await contentHash(new TextEncoder().encode(file));
+		rows.push({ file, path: ROOT + "/" + file, oldHash, hash, temp: CACHE + "/sy-" + hash + "-" + key + ".part" });
+	}
+	return rows;
+}
+
+async function pruneCache(rows) {
+	if (!game.promises.getFileList) return;
+	const keep = new Set(rows.map(row => row.temp));
+	try {
+		const [, files] = await game.promises.getFileList(CACHE);
+		for (const file of files) {
+			const path = CACHE + "/" + file;
+			if (/^sy-[a-f0-9]{40}-[a-f0-9]{40}\.part$/.test(file) && !keep.has(path)) await forget(path);
+		}
+	} catch (error) { console.warn("朔夜未能清理过期下载缓存", error); }
+}
+
+async function stageFiles(rows, release, job, progress) {
+	await ensureUpdateDir(CACHE);
+	let next = 0, done = 0, reused = 0, failure;
+	async function worker() {
+		while (!failure && next < rows.length) {
+			const row = rows[next++];
+			try {
+				checkJob(job);
+				progress?.setFileName("正在校验 " + row.file);
+				const cached = await localFile(row.temp);
+				if (cached !== null && await contentHash(cached) === row.hash) {
+					reused++;
+				} else {
+					if (cached !== null) await removeFile(row.temp);
+					if (!release) throw new Error("待安装缓存缺失或损坏，需要重新检查");
+					if (!isOnline()) throw new Error("网络已断开，已保留下载进度");
+					const data = await downloadVerifiedFile(row.file, row.hash, release, job.controller.signal);
+					checkJob(job);
+					try {
+						await writeVerified(row.temp, data, row.hash);
+					} catch (error) {
+						await forget(row.temp);
+						throw error;
+					}
+				}
+				done++;
+				progress?.setProgressValue(done);
+				updateStatus = `已校验 ${done}/${rows.length} 个文件，复用缓存 ${reused} 个。`;
+			} catch (error) {
+				failure ??= error;
+				job.controller.abort();
+			}
+		}
+	}
+	// 对局和自动下载都限制为单文件，避免启动检查延续到对局后仍在并行下载。
+	const limit = canInstall(job) ? (mobileRoot() ? 2 : 3) : 1;
+	await Promise.all(Array.from({ length: Math.min(limit, rows.length) }, worker));
+	if (failure) throw failure;
+	return reused;
+}
+
+// 极速更新只记录已安装的脚本，保存上次完整更新的素材哈希，避免误判素材已是新版。
+function installedManifest(plan, previous) {
+	if (!plan.onlyCode) return plan.manifest;
+	const files = {};
+	for (const [file, hash] of Object.entries(previous?.files || {})) if (!isCode(file)) files[file] = hash;
+	for (const [file, hash] of Object.entries(plan.manifest.files)) if (isCode(file)) files[file] = hash;
+	return { ...plan.manifest, files };
+}
+
+async function applyPlan(plan, rows, previous, job, progress) {
+	const manifest = installedManifest(plan, previous);
+	const data = new TextEncoder().encode(JSON.stringify(manifest, null, 2)).buffer;
+	const temp = CACHE + "/.shuoye-update-" + Date.now() + ".json";
+	const canDeferReload = typeof lib.status?.reload === "number" && typeof game.reload2 === "function";
+	let locked = false;
+	try {
+		const hash = await contentHash(data);
+		rows.push({ file: "manifest.json", path: ROOT + "/manifest.json", oldHash: plan.hash, temp, hash });
+		await writeVerified(temp, data, hash);
+		for (let i = 0; !job.startup && game.importedPack && i < 50; i++) {
+			checkJob(job);
+			await new Promise(resolve => setTimeout(resolve, 300));
+		}
+		checkJob(job);
+		if (!canInstall(job)) return false;
+		if (game.importedPack) throw new Error("其他扩展正在安装，请稍后重试");
+		job.installing = locked = game.importedPack = true;
+		if (canDeferReload) lib.status.reload++;
+		progress?.setProgressMax?.(rows.length);
+		progress?.setProgressValue(0);
+		await installFiles(rows, progress, job);
+		// 仅清理仍与上版清单一致的旧文件，不误删大小写改名的目标和本地专用音频。
+		const retained = new Set(Object.keys(manifest.files).map(pathKey));
+		for (const [file, oldHash] of Object.entries(previous?.files || {})) {
+			if (retained.has(pathKey(file)) || /^audio\/nilu_(bgm|cheer)/i.test(file) || plan.onlyCode && !isCode(file)) continue;
+			const path = ROOT + "/" + file;
+			try {
+				const old = await localFile(path);
+				if (old !== null && await contentHash(old) === oldHash) await forget(path);
+			} catch (error) { console.warn("朔夜跳过旧文件清理", file, error); }
+		}
+		return true;
+	} finally {
+		for (const row of rows) {
+			if (row.temp && (locked || row.file === "manifest.json")) await forget(row.temp);
+			if (row.backup && !row.keepBackup) await forget(row.backup);
+		}
+		if (locked) {
+			if (game.importedPack === true) game.importedPack = false;
+			if (canDeferReload) game.reload2();
+		}
+	}
+}
+
+// 只由 extension.js 在导入业务模块之前调用。不请求网络，断网和直接进入联机均可安装。
+export async function installPendingUpdate(localVersion) {
+	const plan = readPlan(localVersion);
+	if (!plan || inFlight || _status.reloading || game.importedPack) return;
+	const job = { startup: true, approved: plan.approved === true, controller: new AbortController() };
+	if (!canInstall(job) || !job.approved && lib.config.extension_朔夜_auto_update === false) return;
+	try {
+		const { previous, hash } = await readPrevious();
+		if (plan.hash !== hash || previous && checkVersion(previous.version, plan.manifest.version) > 0) {
+			throw new Error("本地清单已变化，已停止安装旧缓存");
+		}
+		const rows = await buildRows(plan);
+		await stageFiles(rows, null, job);
+		checkJob(job);
+		if (!await applyPlan(plan, rows, previous, job)) return;
+		clearPlan();
+		// 只有入口本身改变时才需要再次导入入口。
+		if (plan.changes.some(item => item.file === "extension.js")) return plan.manifest.version;
+	} catch (error) {
+		if (!_status.reloading && !game.importedPack) clearPlan();
+		updateStatus = "更新未完成：" + (error.message || error.code || error);
+		console.warn("朔夜未能安装预下载的更新", error);
+	}
+}
+
+// 定时检查先读很小的版本文件，只解析版本号。读不到时仍走原来的官方清单和 API 备选。
+async function probeVersion(signal) {
+	try {
+		const text = await request(RAW + "/refs/heads/main/version.js?t=" + Date.now(), "text", 4500, undefined, signal);
+		return text.match(/EXTENSION_VERSION\s*=\s*(['"])(\d+(?:\.\d+)*)\1/)?.[2];
+	} catch (error) {
+		if (signal.aborted || !isOnline()) throw error;
+	}
+}
+
+async function performUpdate(localVersion, job) {
+	if (!job.manual && !job.periodic && lastCheck !== undefined && Date.now() - lastCheck < CHECK_INTERVAL) return;
+	checkJob(job);
+	const pending = readPlan(localVersion);
+	pendingVersion = pending?.manifest.version;
+	const current = pendingVersion || localVersion;
+	let plan, release;
+	if (job.manual && pending) {
+		if (!canInstall(job)) {
+			if (!pending.approved && lib.config.extension_朔夜_auto_update === false &&
+				confirm("已下载 v" + pendingVersion + "，是否在下次重启时安装？")) {
+				pending.approved = true;
+				localStorage.setItem(PLAN_KEY, JSON.stringify(pending));
+			}
+			updateStatus = planMessage(pending);
+			alert(updateStatus);
+			return;
+		}
+		if (!confirm("已下载 v" + pendingVersion + "，是否安装并重启游戏？")) {
+			updateStatus = "已保留下载文件，本次未安装。";
+			return;
+		}
+		plan = pending;
+	} else {
+		if (!isOnline()) throw new Error("网络未连接，恢复网络后可继续检查");
+		updateStatus = "正在检查线上版本…";
+		const probe = job.periodic ? await probeVersion(job.controller.signal) : null;
+		checkJob(job);
+		if (!probe || checkVersion(current, probe) < 0 || job.manual && !pending) {
+			const primary = MIRRORS[Number(lib.config.extension_朔夜_update_source)] ?? "";
+			release = await getRelease(primary, !job.manual, job.controller.signal);
+			checkJob(job);
+		}
+		const version = release?.manifest.version || probe;
+		const comparison = checkVersion(current, version);
+		if (comparison > 0 || (comparison === 0 && (!job.manual || pending))) {
+			updateStatus = pending ? planMessage(pending) : comparison > 0
+				? "本地版本 " + localVersion + " 高于仓库版本 " + version + "，已跳过更新" : "已经是最新版本，无需更新";
+			if (job.manual) alert(updateStatus);
+			return;
+		}
+	}
+
+	const { previous, hash } = await readPrevious();
+	if (pending && pending.hash !== hash) {
+		clearPlan();
+		throw new Error("本地清单已变更，已停止安装旧缓存，请重新检查");
+	}
+	if (!plan) {
+		if (previous && checkVersion(previous.version, release.manifest.version) > 0) {
+			throw new Error("本地清单版本 v" + previous.version + " 高于仓库版本，已停止更新以免降级");
+		}
+		plan = await planRelease(job, localVersion, release, previous?.version === localVersion ? previous : null, hash);
+		if (!plan) return;
+	}
+	checkJob(job);
+	const rows = await buildRows(plan);
+	const progress = job.manual ? createProgress("更新 " + EXTNAME + " 扩展", rows.length) : null;
+	let installed = false;
+	try {
+		updateStatus = "准备校验 v" + plan.manifest.version + " 的 " + rows.length + " 个文件…";
+		const reused = await stageFiles(rows, release, job, progress);
+		checkJob(job);
+		if (canInstall(job) && await applyPlan(plan, rows, previous, job, progress)) {
+			installed = true;
+			clearPlan();
+			updateStatus = "已安装 " + plan.changes.length + " 个文件，复用缓存 " + reused + " 个。";
+		} else {
+			// 新版全部校验并保存成功后再清理上版。下载被取消或失败时，上版仍可重启安装。
+			localStorage.setItem(PLAN_KEY, JSON.stringify(plan));
+			pendingVersion = plan.manifest.version;
+			updateStatus = planMessage(plan);
+			await pruneCache(rows);
+		}
+	} catch (error) {
+		if (!release && !job.cancelled) clearPlan();
+		throw error;
+	} finally {
+		progress?.remove();
+	}
+	if (installed) {
+		alert("更新完成！（将自动重启）");
+		game.reload();
+	} else if (job.manual) alert(updateStatus);
+}
+
+// 手动检查可以加入后台任务，但不会把后台下载升级为当前页面的安装或重启。
+export default function update(manual = false, localVersion, periodic = false) {
 	if (inFlight) {
 		if (manual) inFlight.manual = true;
 		return inFlight.work;
 	}
-	const job = inFlight = { accepted: false, manual };
+	const job = inFlight = { manual, periodic, direct: manual && !playing(), controller: new AbortController() };
 	job.work = (async () => {
-		let locked = false;
 		try {
-			for (let i = 0; game.importedPack && i < 50; i++) await new Promise(resolve => setTimeout(resolve, 300));
-			if (game.importedPack) throw new Error("其他扩展正在安装，请稍后重试");
-			locked = game.importedPack = true;
-			await performUpdate(localVersion, job);
+			await performUpdate(localVersion || (await import("./version.js")).EXTENSION_VERSION, job);
+			if (!job.cancelled) lastCheck = Date.now();
 		} catch (error) {
+			if (job.cancelled) {
+				updateStatus = "更新已取消，已校验的下载可在下次检查时复用。";
+				return;
+			}
+			updateStatus = "更新未完成：" + (error.message || error.code || error);
 			console.warn("朔夜更新未完成", error);
-			if (job.manual || job.accepted) alert("朔夜更新未完成：" + (error.message || error.code || error));
-			if (job.manual) throw error;
+			if (autoVersion && !isOnline()) waitForNetwork();
+			if (job.manual) {
+				alert("朔夜" + updateStatus);
+				throw error;
+			}
 		} finally {
-			if (locked && game.importedPack === true) game.importedPack = false;
 			inFlight = null;
 		}
 	})();
 	return job.work;
+}
+
+function waitForNetwork() {
+	updateStatus = "等待网络连接，联网后自动检查。";
+	window.addEventListener?.("online", pollUpdate, { once: true });
+}
+
+function pollUpdate() {
+	window.clearTimeout(autoTimer);
+	window.removeEventListener?.("online", pollUpdate);
+	if (!autoVersion || _status.reloading || lib.config.extension_朔夜_auto_update === false) return;
+	const periodic = lastCheck !== undefined;
+	autoTimer = window.setTimeout(pollUpdate, CHECK_INTERVAL);
+	if (!isOnline()) return waitForNetwork();
+	return update(false, autoVersion, periodic).catch(() => {});
+}
+
+export function startAutoUpdate(localVersion) {
+	if (autoVersion || _status.reloading) return;
+	if (!localVersion) return import("./version.js").then(m => startAutoUpdate(m.EXTENSION_VERSION));
+	const pending = readPlan(localVersion);
+	if (pending) {
+		pendingVersion = pending.manifest.version;
+		updateStatus = planMessage(pending);
+	}
+	if (lib.config.extension_朔夜_auto_update === false) return;
+	autoVersion = localVersion;
+	return pollUpdate();
+}
+
+export function stopAutoUpdate() {
+	const pending = readPlan(autoVersion);
+	autoVersion = undefined;
+	window.clearTimeout(autoTimer);
+	window.removeEventListener?.("online", pollUpdate);
+	cancelUpdate(true);
+	if (pending) updateStatus = planMessage(pending);
 }
