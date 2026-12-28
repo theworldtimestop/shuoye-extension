@@ -1,6 +1,6 @@
 {
   "version": "0.1.75",
-  "update": "新增灭霸，boss终局之战灭霸",
+  "update": "新增灭霸，boss终局之战·灭霸",
   "files": {
     "audio/altair/bgm/gravityWall.mp3": "9e2e95e3e490fa05f77a150ab31e2f6a4afc89e1",
     "audio/altair/bgm/shout.mp3": "2677dd7d8b779bf627ec5fdce0940463352c1b7a",
@@ -495,7 +495,7 @@
     "character/lusijian.js": "a460f1399eb2ef1dd8029db853f12a281f111e5a",
     "character/lusijianVfx.js": "ee39199cfd5c09b14aa83ebbcf747b7b9397cf88",
     "character/lusijianWriting.js": "8d97444528e82d7254d31536b7e3ddfdebc4d402",
-    "character/mieba.js": "faf2384351f91475a4ca212961aaddd3b243a59c",
+    "character/mieba.js": "65beb69694ae6fc2648eedfbecb83a1e1fb736c4",
     "character/miebaAI.js": "bc140e9182cdd8e09d8284debd45ceefd7428e2e",
     "character/miebaAsh.js": "3407e242686360331bb66815f2f46cce317dfdc3",
     "character/miebaControl.js": "77f280b1945bc9fa2832dbd1c209d3dee5988e82",
