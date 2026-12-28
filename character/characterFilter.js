@@ -3,6 +3,7 @@ import characters from './character.js'
 import { characters as epicCharacters } from './epicThree.js'
 
 const banCharacters = [
+	"shuoye_mieba_boss",
 	"shuoye_altair",
 	"shuoye_sp_diyabolo",
 	"shuoye_u_aoerjiamali",
@@ -108,7 +109,7 @@ const quModeAllow = [
 ];
 
 const characterFilters = {};
-for (const name of [...Object.keys(characters), ...Object.keys(epicCharacters), "shuoye_altair", "shuoye_v", "shuoye_mieba"]) {
+for (const name of [...Object.keys(characters), ...Object.keys(epicCharacters), "shuoye_altair", "shuoye_v", "shuoye_mieba", "shuoye_mieba_boss"]) {
 	characterFilters[name] = () => {
 		if (lib.config.extension_朔夜_qumoshi) {
 			return quModeAllow.includes(name);

@@ -3,6 +3,7 @@ import { createStoneScene, warmStoneMist } from "./miebaStones.js";
 
 // All distances are in CSS pixels. The same drawing routines render the equipment cards.
 const colors = ["#b058ff", "#239aff", "#ff2544", "#30f996", "#ffdc38", "#ff812e"];
+const stoneNames = ["力量", "空间", "现实", "时间", "心灵", "灵魂"];
 const tau = Math.PI * 2,
   sin = Math.sin,
   cos = Math.cos,
@@ -566,7 +567,7 @@ const layers = [];
 const hands = new Map();
 let focus = null;
 // 选中灭霸或装备手套后，利用本机空闲时间预绘共用部件，不挂到界面或等待预绘完成。
-function* prepareTitan() {
+function* prepareTitan(low) {
   const cv = document.createElement("canvas");
   cv.width = cv.height = 256;
   const c = cv.getContext("2d");
@@ -590,16 +591,34 @@ function* prepareTitan() {
   }
   fist(c, 0, 0, 216, .065, 1, 1);
   yield;
-  c.font = "bold 18px STKaiti, KaiTi, serif";
-  c.measureText("力量宝石");
+  // 开掌和握拳是两套缓存。六颗发光镶座也要实际绘制一次，避免首次点亮才建图。
+  fist(c, 0, 0, 216, .78, 63, 63);
   yield;
-  yield* createStoneScene.prime(c);
+  c.font = "bold 22px STKaiti, KaiTi, serif";
+  // measureText 只算宽度。描边、填充时用到的六组字形也在空闲帧准备。
+  c.strokeText(stoneNames.join("") + "宝石", -120, 0, 240);
+  c.fillText(stoneNames.join("") + "宝石", -120, 0, 240);
+  yield;
+  yield* createStoneScene.prime(c, low);
 }
-let primed = false;
-playTitan.prime = function () {
-  if (primed || typeof document === "undefined" || document.hidden) return;
+let primed = false, waitingForView = false;
+playTitan.prime = function (low = false) {
+  if (typeof document === "undefined") return;
+  playTitan.sound?.prime?.();
+  if (primed || waitingForView) return;
+  if (document.hidden) {
+    waitingForView = true;
+    document.addEventListener("visibilitychange", () => {
+      waitingForView = false;
+      playTitan.prime(low);
+    }, { once: true });
+    return;
+  }
   primed = true;
-  queueTitanWork(prepareTitan(), () => { primed = false; });
+  queueTitanWork(prepareTitan(low), () => {
+    primed = false;
+    if (document.hidden) playTitan.prime(low);
+  });
 };
 // 响指解锁时按画质分批预绘手套、闪光和灰化裂边。六石和指节仍按当帧姿势绘制。
 const snapPrimed = [-1, -1];
@@ -666,6 +685,7 @@ function queueTitanWork(work, reset) {
         if (work.next().done) return;
       } while (performance.now() < until && (!deadline || deadline.timeRemaining() > 3));
     } catch (err) {
+      reset?.();
       console.warn("朔夜·手套预绘", err);
       return;
     }
@@ -716,7 +736,7 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   const powerCast = casting && k === 0;
   if ((reveal || casting) && focus?.k === 6) return;
   if (focus?.reveal) focus.stop();
-  if (reveal) playTitan.prime();
+  if (reveal || casting && !primed) playTitan.prime(low);
   const canvas = document.createElement("canvas"),
     c = canvas.getContext("2d");
   if (!c) return;
@@ -783,7 +803,7 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   timer = setTimeout(stop, big && clock ? 7000 + ash.duration : duration + (casting ? 1500 : 500));
   const col = colors[k] || "#ffbf58";
   if (k < 6) mask |= 1 << k;
-  const lit = ["力量", "空间", "现实", "时间", "心灵", "灵魂"].filter((_, i) => mask & 1 << i);
+  const lit = stoneNames.filter((_, i) => mask & 1 << i);
   const title = caption || (big ? "响  指" : n === 7 ? "响指 · 已解锁" : k === 7 ? ["天  力", "暴君双刃刀", "泰坦战甲", "无限手套"][n] : k === 8 ? "暴君双刃刀" : k === 9 ? "泰坦战甲" : lit.length === 1 ? (n ? "获得 · " : "") + lit[0] + "宝石" : lit.join(" · "));
   const F = casting ? Math.min(22, Math.max(14, scene.handSize * .077)) : Math.min(w / (title.length + 5), Math.max(18, Math.min(38, s * .041)));
   const maxText = casting ? Math.max(64, Math.min(w * (caption ? .9 : .65), scene.handSize * (caption ? 1.33 : .76))) : w;
@@ -799,25 +819,31 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   else if (big || !focus || focus.k !== 6) focus = { p, k, canvas, stop, reveal, handoff: intro ? handoff : null };
   let previous = -Infinity;
   const linked = casting && typeof clock === "number";
-  let arrival = start + playTitan.flightMs + (linked ? 850 : 0);
+  const expected = start + playTitan.flightMs;
+  let arrival = expected + (linked ? 850 : 0), arrived = false;
+  function arrive() {
+    stop.land = null;
+    arrived = true;
+    sound?.land();
+  }
   if (linked) {
     stop.cue = clock;
     stop.land = () => {
-      stop.land = null;
       if (!canvas.isConnected) return;
       arrival = performance.now();
       previous = -Infinity;
-      // 和阿尔泰尔一样，把重绘留给原有的动画帧。命中回调不再同步重画整幅画面。
-      sound?.land();
+      // 同步提交命中闪光，扩散由下一次正常刷新接上，不额外空一帧。
+      arrive();
       c.setTransform(d, 0, 0, d, -left * d, -top * d);
       scene.strike(c);
     };
   }
   function draw(now) {
-    if (linked && !stop.land) now = Math.max(now, arrival);
+    const stamp = now;
+    if (linked && arrived) now = Math.max(now, arrival);
     const age = Math.max(0, now - start),
       impact = now - (clock?.strike ?? start + 2200),
-      t = casting ? now < arrival ? .449 * clamp(age / playTitan.flightMs) : .45 + .55 * clamp((now - arrival) / tail) : clamp(age / duration),
+      t = casting ? now < arrival ? Math.min(.44999, .45 * age / playTitan.flightMs) : .45 + .55 * clamp((now - arrival) / tail) : clamp(age / duration),
       z = big ? impact < 0 ? .443 * clamp(age / 1990) : .443 + .557 * clamp(impact / 2200) : reduced && !casting ? .72 : t;
     // 结算可能改变视口。响指是独立的全屏画布，按当前视口缩放即可。
     if (!canvas.isConnected || !big && (w !== innerWidth || h !== innerHeight)) {
@@ -830,12 +856,11 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
       follow?.();
       return;
     }
-    const interval = now - previous;
-    // 音效起播到响指峰值仅 62ms。低性能模式保留原像素预算，只在弹指时多采几帧。
-    const striking = big && !reduced && impact >= -80 && impact < 150;
-    // 命中回调刚画完短闪时，让本帧先显示扣血和短闪，避免同一帧再清屏重绘。
-    const flashed = powerCast && linked && !stop.land && stage.painted && performance.now() - arrival < 10;
-    if (document.hidden || flashed || interval < (low ? striking ? 15 : 31 : 10)) {
+    // 命中信号可能在刷新时间戳之后到达，限帧只比较原始时间戳。
+    const interval = stamp - previous;
+    const landing = casting && !reduced && now >= Math.min(expected, arrival) - 100 && now < arrival + 120;
+    const striking = landing || big && !reduced && impact >= -80 && impact < 150;
+    if (document.hidden || interval < (low ? striking ? 15 : 31 : landing ? 6 : 10)) {
       id = requestAnimationFrame(draw);
       return;
     }
@@ -852,21 +877,18 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
         canvas.height = Math.ceil(height * d);
       }
     }
-    previous = now;
+    previous = stamp;
     // 跟随首次命中帧，联机时以技能结算发来的落点信号为准。
-    if (casting && now >= arrival && (!linked || stop.land)) {
-      stop.land = null;
-      sound?.land();
-    }
+    if (casting && now >= arrival && !arrived) arrive();
     if (intro) warmStoneMist();
     // 宝石和装备在起手时、响指在台词时预绘，命中后不重复测字、描边和模糊阴影。
     if (captionAt && !captionImage && (casting || k >= 8 || big && impact < 0 && clock && age > 450)) {
       const label = document.createElement("canvas"), scale = Math.max(1, d);
-      const half = captionHalf(c);
-      label.width = Math.ceil((2 * half + F * 6 + 24) * scale);
-      label.height = Math.ceil((F * 1.7 + 24) * scale);
       const ctx = label.getContext("2d");
       if (ctx) {
+        const half = captionHalf(ctx);
+        label.width = Math.ceil((2 * half + F * 6 + 24) * scale);
+        label.height = Math.ceil((F * 1.7 + 24) * scale);
         const x = label.width / (2 * scale), y = F * 1.2 + 12;
         ctx.scale(scale, scale);
         paintCaption(ctx, x, y, half);
@@ -961,7 +983,7 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
         const points = fist(c, x, y, size, pose, bits, owned & ~empty);
         if (hand?.canvas === canvas) hand.points = points;
         return points;
-      }, hand?.points, light);
+      }, hand?.points, light, linked ? Math.max(0, Math.min(now, arrival) - expected) / 1000 : 0);
     } else for (const [x, y] of points) {
       const release = z;
       if (release <= 0) continue;

@@ -819,12 +819,12 @@ function soul(c, t, low, back, sign) {
 }
 
 const fields = [power, space, reality, timeField, mind, soul];
-function link(c, k, from, to, step, low, phase = 0, betweenGates = false) {
+function link(c, k, from, to, step, low, phase = 0, betweenGates = false, drift = 0) {
   const dx = to[0] - from[0], dy = to[1] - from[1], L = hypot(dx, dy);
   if (step <= .002 || step >= .999 || L < .016) return;
-  // 命中信号前留出最后半个落点半径，避免网络抖动时光核先停在目标身上。
-  const gap = betweenGates || step >= .41 ? 0 : min(.18, .58 / L);
-  const u = ease(0, .41, step) * (1 - gap);
+  // 飞行末端保留速度，光核连续抵达牌面。等主机信号时只有流光继续走，落点不能提前爆开。
+  const travel = ramp(0, .41, step);
+  const u = betweenGates ? ease(0, .41, step) : travel * travel * (2.3 - 1.3 * travel);
   const reach = max(.002, L * u);
   // Clear the neighbouring knuckles. The arc rises towards screen-up on either side.
   const bow = k < 4 && !betweenGates ? -min(.95, reach * .62) * dx / L : 0;
@@ -832,10 +832,10 @@ function link(c, k, from, to, step, low, phase = 0, betweenGates = false) {
   c.save();
   c.translate(...from); c.rotate(atan2(dy, dx));
   c.globalAlpha *= ease(1, .48, step) * ease(0, .12, step);
-  const time = step * 12 + phase;
+  const motion = step + drift, time = motion * 12 + phase;
   if (k === 0) {
-    arcs(c, 0, [0, 0], [reach, 0], 73, step, amplitude * .38, .034, 1, true, bow);
-    arcs(c, 0, [0, 0], [reach, 0], 92, step, amplitude * .65, .015, .87, !low, bow * .87);
+    arcs(c, 0, [0, 0], [reach, 0], 73, motion, amplitude * .38, .034, 1, true, bow);
+    arcs(c, 0, [0, 0], [reach, 0], 92, motion, amplitude * .65, .015, .87, !low, bow * .87);
     glint(c, reach / 2, bow, reach * .54, .22, hue[0], .55);
     // 电弧前端的光核随最后一段轨迹前进，抵达后交给落点的碎裂波。
     const core = ease(.57, .41, step);
@@ -862,12 +862,12 @@ function link(c, k, from, to, step, low, phase = 0, betweenGates = false) {
         const points = curve(48, p);
         stroke(c, points, hue[k], .045, .24);
         stroke(c, points, j % 2 ? hue[k] : hot[k], .011, .96);
-        const v = frac(.4 * j + (k === 3 ? -3 : 3) * step);
+        const v = frac(.4 * j + (k === 3 ? -3 : 3) * motion);
         glint(c, ...p(v), .12, .06, hot[k], .87);
       } else stream(c, k, p, (k === 2 ? .094 : .05) * amplitude, .87, low ? 20 : 42);
     }
     if (k === 3) for (let j = 0; j < 5; j++) {
-      const p = frac(j / 5 - step * 1.3);
+      const p = frac(j / 5 - motion * 1.3);
       c.save();
       c.translate(reach * p, bow * sin(p * PI));
       c.scale(.32, 1);
@@ -876,7 +876,7 @@ function link(c, k, from, to, step, low, phase = 0, betweenGates = false) {
     }
   }
   for (let j = 0; j < (low ? 17 : 42); j++) {
-    const p = frac(hash(16 + j) + step * (k === 3 ? -1 : 1.1)), s = hash(302 + j);
+    const p = frac(hash(16 + j) + motion * (k === 3 ? -1 : 1.1)), s = hash(302 + j);
     const y = (bow + sin(j * 712 + p * 3) * .34 * s) * sin(p * PI);
     stroke(c, [[reach * p, y], [reach * p - .15 * s, y * .93]], j % 3 ? hue[k] : hot[k], .003 + s * .006, .82);
   }
@@ -893,11 +893,11 @@ function field(c, k, point, r, t, opacity, low, back = false, seat) {
   fields[k](c, t, low, back, seat?.sign || 1, seat);
   c.restore();
 }
-function aim(c, k, from, to, radius, strength, low, phase = 0, betweenGates = false) {
+function aim(c, k, from, to, radius, strength, low, phase = 0, betweenGates = false, drift = 0) {
   c.save();
   c.translate(...from);
   c.scale(radius, radius);
-  link(c, k, [0, 0], [(to[0] - from[0]) / radius, (to[1] - from[1]) / radius], strength, low, phase, betweenGates);
+  link(c, k, [0, 0], [(to[0] - from[0]) / radius, (to[1] - from[1]) / radius], strength, low, phase, betweenGates, drift);
   c.restore();
 }
 function aura(c, k, center, radius, t, bits, low, unlock) {
@@ -975,7 +975,7 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
     const x = max(0, floor(left)), y = max(0, floor(top));
     draw.bounds = { x, y, width: max(1, min(w, Math.ceil(right)) - x), height: max(1, min(h, Math.ceil(bottom)) - y) };
   }
-  // 扣血时只提交一次短闪。上一帧已定位目标，不在结算中读布局、重画整只手或生成粒子。
+  // 命中时只提交一次短闪。上一帧已定位目标，不在结算中读布局、重画整只手或生成粒子。
   function flash(c, x, y, r, strength) {
     glint(c, x, y, r * 1.22, r * .87, tint, .87 * strength);
     if (strength > .01) flare(c, x, y, r * .82, k, strength);
@@ -1024,23 +1024,46 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
     field(iris, 4, [2 * unit, 1.5 * unit], unit, t, 1, true);
     return iris.canvas;
   }
-  let lastSocket, shade, echo, warming = 0;
-  function draw(c, progress, bits, foreground, hand, sharedSockets, light = low) {
+  // 飞行途中每次只画一张局部小图，覆盖命中后约 80ms。两扇门分别画，多人心灵共用一张。
+  // 缓存只属于这次施法。来不及准备时按实际进度直接绘制，不能等缓存或补播旧帧。
+  const opening = [];
+  const columns = multi ? (k === 4 ? 1 : 0) : seats.length;
+  const sampleStep = .012, sampleCount = 5 * columns;
+  function prepareOpening(z, light) {
+    if (opening.length >= sampleCount || z < .08 + .28 * opening.length / sampleCount) return;
+    const seat = seats[opening.length % columns];
+    if (k === 2 && seat.image && !seat.image.complete) return;
+    const unit = min(light ? 72 : columns > 1 ? 88 : 112, Math.ceil(seat.r * 1.2));
+    const image = document.createElement("canvas");
+    image.width = image.height = 4 * unit;
+    const ctx = image.getContext("2d");
+    if (!ctx) return;
+    ctx.lineCap = ctx.lineJoin = "round";
+    const t = floor(opening.length / columns) * sampleStep;
+    field(ctx, k, [2 * unit, 2 * unit], unit, .13 + .87 * t, 1, light || multi, false, seat);
+    opening.push(image);
+  }
+  let lastSocket, shade, echo, warming = 0, firstFrame = true;
+  function draw(c, progress, bits, foreground, hand, sharedSockets, light = low, drift = 0) {
+    // 创建场景时刚量过头像位置，首帧不在插入画布后立即强制刷新页面布局。
+    const track = !firstFrame;
+    firstFrame = false;
     // 跳过开场或重连时，每帧只算一小段星云。时间刻盘和现实立绘也在飞行期间准备。
     if (cloudRows < cloudSize) warmStoneMist();
     if (k === 0) {
       warmRay();
       if (!n) warmFragments();
     }
-    if (k === 2 && warming < seats.length) {
+    if (track && k === 2 && progress < .45 && warming < seats.length) {
       const seat = seats[warming++];
       seat.image = portraitOf(seat.node);
     }
     if (k === 3 && !n && !light && !multi && warming < 3 && progress > .04) dial(warming++, false);
     const landed = progress >= .45;
     const z = !reduced ? progress : n ? (unlock ? .615 : .31) : (landed ? .56 : .33);
-    // 力量在命中前跟随立绘，此后固定落点，避免扣血震动期间反复强制读取布局。
-    if (!n && (!landed || k > 1 && z < .82)) {
+    if (!n && !reduced && !landed && z < .38) prepareOpening(z, light);
+    // 飞行时跟随立绘，命中后锁定这次的手套和落点，避免换位、改牌或血量变化触发同步布局。
+    if (track && !n && !landed) {
       const rect = portraitBox(p);
       if (rect) { center[0] = handX(rect.x); center[1] = handY(rect.y); }
     }
@@ -1120,19 +1143,23 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
       const flight = landed ? .41 + .59 * ramp(.45, echo ? .535 : .69, z) : .41 * ramp(.17, .45, z);
       const visible = landed && t < .995;
       const phaseTime = .13 + .87 * t, fade = ease(1, .86, t);
-      const shared = visible && multi && k === 4 ? eyes(phaseTime) : null;
-      const bounce = .81 + .19 * ease(0, .16, t) + .068 * bell(t - .16, .08);
-      for (const seat of seats) {
+      const index = Math.round(t / sampleStep) * columns;
+      if (landed && opening.length && index >= opening.length) opening.length = 0;
+      const shared = visible && multi && k === 4 && !opening[index] ? eyes(phaseTime) : null;
+      const bounce = reduced ? 1 : 1 - .36 * (1 - ramp(0, .16, t)) ** 2 + .068 * bell(t - .16, .08);
+      for (let i = 0; i < seats.length; i++) {
+        const seat = seats[i];
         const { r, node, phase } = seat;
         // Space keeps the two original gates in place while the players swap seats.
-        if (k !== 1 && (k !== 0 || !landed) && node?.isConnected && z < .57) {
+        if (track && k !== 1 && !landed && node?.isConnected) {
           const b = portraitBox(node);
           if (b) { seat.x = b.x; seat.y = b.y; }
         }
         const dest = [seat.x, seat.y];
-        if (!reduced && node !== p) aim(c, k, socket, dest, r, flight, light || multi, phase);
+        if (!reduced && node !== p) aim(c, k, socket, dest, r, flight, light || multi, phase, false, drift);
         if (visible) {
           const R = r * bounce;
+          const tile = opening[index + (multi ? 0 : i)];
           if (echo) {
             // 连续命中时，前一道保留电弧、光核和扩散环，避免碎屑叠满角色牌。
             c.save();
@@ -1144,16 +1171,17 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
             arc(c, 0, 0, front, hue[0], .043, (1 - t) * .78);
             arc(c, 0, 0, front * 1.04, hot[0], .011, 1 - t);
             c.restore();
-          } else if (shared) {
+          } else if (tile || shared) {
+            const half = tile ? 2 * R : 1.5 * R;
             c.save();
             c.globalAlpha *= fade;
             c.globalCompositeOperation = "source-over";
-            c.drawImage(shared, seat.x - 2 * R, seat.y - 1.5 * R, 4 * R, 3 * R);
+            c.drawImage(tile || shared, seat.x - 2 * R, seat.y - half, 4 * R, 2 * half);
             c.restore();
           } else field(c, k, dest, R, phaseTime, fade, light || multi, false, seat);
-          flash(c, seat.x, seat.y, r, reduced ? .32 : 1 - ease(0, .215, t));
+          flash(c, seat.x, seat.y, reduced ? r : r * (1 + .38 * ramp(0, .16, t)), reduced ? .32 : 1 - ease(0, .215, t));
           if (!reduced && k === 0 && t < .33) {
-            const u = ease(0, .33, t);
+            const u = 1 - (1 - t / .33) ** 2;
             arc(c, ...dest, r * (.12 + u * 1.21), hot[k], 2.6 - u * 2, 1 - u);
           }
         }
@@ -1171,7 +1199,7 @@ export function createStoneScene(k, p, targets, n, low, reduced, w, h, captionAt
 }
 
 // 与实战共用纹理。每次只准备一小块，先准备首轮会用到的紫电。
-createStoneScene.prime = function* (c) {
+createStoneScene.prime = function* (c, low = false) {
   warmFragments();
   yield;
   while (rays.length < 8) {
@@ -1182,13 +1210,27 @@ createStoneScene.prime = function* (c) {
     warmStoneMist(8);
     yield;
   }
+  // 实战的常规刻盘是 768 像素。只预绘低配刻盘会让前三个飞行帧临时创建高清刻盘。
+  for (let i = 0; i < 3; i++) {
+    dial(i, true);
+    yield;
+    if (!low) {
+      dial(i, false);
+      yield;
+    }
+  }
+  // 在小画布上分批走完六种光环、飞行与落点路径。只使用几何尺寸，不读取角色或播放声音。
+  c.lineCap = c.lineJoin = "round";
+  const seat = { width: 72, height: 96, r: 54, sign: 1 };
   for (let k = 0; k < 6; k++) {
     cloud(k);
     for (const color of [hue[k], hot[k], deep[k], white]) glint(c, 0, 0, 20, 20, color);
+    aura(c, k, [0, 0], 54, .32, 1 << k, low, false);
     yield;
-  }
-  for (let i = 0; i < 3; i++) {
-    dial(i, true);
+    c.clearRect(-128, -128, 256, 256);
+    aim(c, k, [-85, 45], [80, -35], 42, .35, low);
+    yield;
+    field(c, k, [0, 0], seat.r, .3, 1, low, false, seat);
     yield;
   }
 };

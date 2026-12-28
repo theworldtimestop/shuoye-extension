@@ -31,7 +31,6 @@ characters.shuoye_mieba_boss = {
   ...characters.shuoye_mieba,
   hp: 10,
   maxHp: 10,
-  isUnseen: true,
   skills: ["shuoye_mb_boss_tianli"],
   trashBin: []
 };
@@ -53,7 +52,6 @@ const details = ["造成伤害时令其+1，受到伤害时令其-1，对一名�
 const snap = "限定技，出牌阶段，你可选择场上至多一半（向上取整）角色死亡，然后失去体力上限一半的体力。";
 // 只限制普通手套。挑战模式中普通灭霸与 BOSS 可以同时在场。
 const yangLimited = id => id === ids[2] && !!lib.shuoyeIf?.qumoshi?.();
-const yangRule = "阳间模式下，每颗宝石每轮只能发动其中一个效果一次，主动与触发效果共用该宝石的次数。常驻效果和响指不占宝石次数。";
 const unlockOrder = unlockNames.map(colored).join("");
 const effectLine = (effect, i) => "<br>" + colored(unlockNames[i] + "：" + effect, i);
 const gemLines = details.map(effectLine);
@@ -62,11 +60,11 @@ const fullPreview = { mbStones: gems.length, mbSnapUnlocked: true };
 // 卡牌、武将和天力链接默认展示全部彩色说明，局内手套传入自身的收集进度。
 function description(id, { mbStones = 0, mbSnapUnlocked = false } = fullPreview) {
   return "每轮游戏开始时，此装备依次获得" + unlockOrder + "。" +
-    "当你需要时，可弃置至多宝石数张牌（无限手套除外），发动等量效果。" + (yangLimited(id) ? yangRule : "") +
+    (yangLimited(id) ? "每轮每个宝石限一次，" : "") + "当你需要时，可弃置至多宝石数张牌发动等量效果。" +
     gemLines.slice(0, mbStones).join("") + (mbSnapUnlocked ? snapLine : "");
 }
 export const translates = {
-  shuoye_mieba_boss: "灭霸",
+  shuoye_mieba_boss: "终局之战·灭霸",
   shuoye_mb_boss_tianli: "天力",
   shuoye_mb_boss_tianli_info: tag + "游戏开始时，你将" + equipmentLinks(bossIds) + "置入装备区，且这些装备不可失去。你的摸牌阶段摸牌数、手牌上限和出牌阶段使用【杀】的次数上限各增加X，X为无限手套的宝石数。",
   shuoye_mieba: "灭霸",
@@ -121,13 +119,13 @@ playTitan.sound = stoneSound;
 function primeTitan(player) {
   if (!game.players.includes(player)) return;
   const play = lib.shuoyeMB?.play;
-  play?.prime?.();
-  play?.sound?.prime?.();
+  play?.prime?.(!!lib.config.low_performance);
 }
 lib.shuoyeMB = {
   play: playTitan,
   snapCost,
   protectsTurn: p => stoneActive(p, 4),
+  timeGuard: p => guardFx(p, 3, p),
   ensureScheme,
   bindRewrite,
   rememberExits,
@@ -253,8 +251,32 @@ const snapReady = p => !!glove(p)?.storage?.mbSnapUnlocked;
 function stoneActive(p, n) {
   return p && !p.removed && p.isAlive?.() && !p.classList.contains("out") && count(p) >= n && p.hasSkill(gloveSkill(p));
 }
+// 一个技能可能连续调用 cancel、finish、goto，或同时移出多名角色。
+// 在结算端合并同次拦截，离开事件属性和 isIn 的调用栈后再广播，不等动画。
+const guardBursts = new WeakMap();
+function guardFx(owner, k, target) {
+  if (game.online || _status.over) return;
+  const source = _status.event || owner;
+  let bursts = guardBursts.get(source);
+  if (!bursts) guardBursts.set(source, bursts = []);
+  let burst = bursts[k];
+  if (burst?.owner !== owner || performance.now() - burst.at > 400) {
+    bursts[k] = burst = { owner, at: performance.now(), shown: new Set(), pending: [] };
+  }
+  if (burst.shown.has(target)) return;
+  burst.shown.add(target);
+  burst.pending.push(target);
+  if (burst.pending.length !== 1) return;
+  const owned = (1 << count(owner)) - 1;
+  queueMicrotask(() => {
+    const targets = burst.pending.splice(0);
+    if (!_status.over) fx(owner, k, targets, 0, 1 << k, owned);
+  });
+}
 function blocksInterruption(turn, actor) {
-  return turn && turn.player !== actor && !turn.finished && !turn._phaseEndTriggered && stoneActive(turn.player, 4);
+  if (!turn || turn.player === actor || turn.finished || turn._phaseEndTriggered || !stoneActive(turn.player, 4)) return false;
+  guardFx(turn.player, 3, turn.player);
+  return true;
 }
 // 空间宝石只阻止新离场。此前已经离场的角色仍可由响指单独选中。
 const previousExits = new WeakMap();
@@ -277,6 +299,7 @@ function spaceOwner(target, enteringRest = false) {
 function stopExit(target, enteringRest = false) {
   const owner = spaceOwner(target, enteringRest);
   if (!owner) return false;
+  guardFx(owner, 1, target);
   game.log(target, "因", owner, "的", "#b【空间宝石】", "未被移出游戏");
   return true;
 }
@@ -294,8 +317,10 @@ function undoDirectExit(target) {
     if (previousExits.has(target)) previousExits.delete(target);
     return;
   }
-  if (!spaceOwner(target)) return;
+  const owner = spaceOwner(target);
+  if (!owner) return;
   clearExit(target);
+  guardFx(owner, 1, target);
   // 直接改 class 的技能可能已把离场广播给所有人，客机未必会立即调用 isIn。
   if (_status.connectMode && !game.online) game.broadcast(function (t) {
     lib.shuoyeMB?.clearExit?.(t);
@@ -444,7 +469,7 @@ function syncStones(p, n, card = glove(p)) {
   // reinit 先派发 postReconnect，后建立座位和实体牌，故在微任务中回填公开的宝石数。
   const entry = _status.postReconnect.shuoyeMbStones ??= [function (rows, cards) {
     queueMicrotask(() => {
-      lib.shuoyeMB?.play?.prime?.();
+      lib.shuoyeMB?.play?.prime?.(!!lib.config.low_performance);
       for (const [id, num] of Object.entries(rows)) {
         // 本体的座位快照不含弃牌堆。仅在编号缺失时还原该手套的注册记录，
         // 不将它放入任何区域。之后天力回收时本体按同一 cardid 找到它。
@@ -1186,7 +1211,7 @@ const menuSkill = {
   },
   prompt(e, p) {
     const { cap } = menu(p);
-    return "先弃置" + (cap === 1 ? "一" : "至多" + get.cnNumber(cap)) + "张牌（无限手套除外），再选择等量宝石效果。";
+    return "先弃置" + (cap === 1 ? "一" : "至多" + get.cnNumber(cap)) + "张牌，再选择等量宝石效果。";
   },
   filter(e, p) {
     return menu(p).cap > 0 && (!game.online || canPay(p, activeFor(p)));

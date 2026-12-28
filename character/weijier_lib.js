@@ -75,7 +75,11 @@ export function protectPhase(event) {
     function forcedEnd() {
         if (_status.over || _status.event === event || event.finished || event.manager?.tempEvent ||
             !event.player?.isIn() || (whole && _status.event?.name === "shuoye_mb_skip")) return false;
-        return lib.shuoyeWj.isXujie(event.player) || (whole && lib.shuoyeMB?.protectsTurn?.(event.player));
+        if (whole && lib.shuoyeMB?.protectsTurn?.(event.player)) {
+            lib.shuoyeMB.timeGuard?.(event.player);
+            return true;
+        }
+        return lib.shuoyeWj.isXujie(event.player);
     }
     for (const key of ["cancel", "finish", "untrigger"]) {
         const original = event[key];
@@ -124,8 +128,8 @@ export function protectPhase(event) {
             configurable: true, enumerable: true,
             get() { return index; },
             set(value) {
-                if (value > (index ?? 0) && forcedEnd() &&
-                    (value >= event.phaseList?.length || lib.shuoyeWj.isXujie(actor))) return;
+                if (value > (index ?? 0) &&
+                    (value >= event.phaseList?.length || lib.shuoyeWj.isXujie(actor)) && forcedEnd()) return;
                 index = value;
             }
         });
