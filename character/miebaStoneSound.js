@@ -263,7 +263,50 @@ export function createStoneSound(read, volume, mediaUrl) {
     };
   }
 
-  return { prime, warm, start, close };
+  // 捏合时只预热音频。给响指原声留出前 300ms，耳鸣在余响里淡入。
+  function snapRing(duration) {
+    if (!volume() || document.hidden) return;
+    let ctx;
+    try {
+      const Audio = globalThis.AudioContext || globalThis.webkitAudioContext;
+      if (!Audio) return;
+      ctx = context ??= new Audio({ latencyHint: "interactive" });
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    } catch { return; }
+    let cancel;
+    function land() {
+      const level = Math.min(1, volume());
+      const span = duration / 1000;
+      if (!level || document.hidden || ctx !== context || ctx.state !== "running" || cancel) return;
+      const tone = ctx.createOscillator(), gain = ctx.createGain();
+      const start = ctx.currentTime + .30, end = start + span;
+      tone.frequency.setValueAtTime(3160, start);
+      tone.frequency.exponentialRampToValueAtTime(3070, end);
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(.019 * level, start + span * .23);
+      gain.gain.exponentialRampToValueAtTime(.00035 * level, end - .014);
+      gain.gain.linearRampToValueAtTime(0, end);
+      tone.connect(gain).connect(ctx.destination);
+      tone.onended = () => {
+        cancel = null;
+        tone.disconnect();
+        gain.disconnect();
+      };
+      tone.start(start);
+      tone.stop(end);
+      cancel = () => {
+        if (ctx !== context || ctx.currentTime >= end) return;
+        const t = ctx.currentTime;
+        if (t < start) return tone.stop(t);
+        gain.gain.cancelScheduledValues(t);
+        gain.gain.setTargetAtTime(0, t, .003);
+        tone.stop(t + .015);
+      };
+    }
+    return { land, stop() { cancel?.(); } };
+  }
+
+  return { prime, warm, start, snapRing, close };
 }
 
 const path = "extension/朔夜/audio/skill/shuoye_mb_stones.mp3";

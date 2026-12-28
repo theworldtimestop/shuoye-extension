@@ -570,6 +570,31 @@ function snapPulse(t) {
   // 响指第一帧六石全亮，蓄力时只轻微起伏，弹指瞬间再到峰值。
   return Math.min(1, .94 + .035 * cos(17 * t) + .025 * (1 - smooth(t / .25)) + .105 * Math.exp(-((t - .935) ** 2) / .0019));
 }
+// 对整幅画面做轻微红青错位与失焦。色差层在游戏和手套上方，不改页面本身的缩放或滤镜。
+let snapVeilId = 0;
+function snapVeil(size, low) {
+  const veil = document.createElement("div");
+  veil.dataset.shuoyeSnapVeil = "";
+  veil.setAttribute("aria-hidden", "true");
+  veil.style.cssText = "position:fixed;inset:0;z-index:2147483001;pointer-events:none;" +
+    "background-image:linear-gradient(108deg,#ff83ac24,#ffdd8112 25%,#c9fff809 48%,#67dfff1c 76%,#af8dff26)";
+  const shift = Math.max(1.5, Math.min(3.5, size / 260));
+  const soft = low ? "blur(1.6px) hue-rotate(25deg)" : "blur(2.6px) saturate(1.25) hue-rotate(32deg)";
+  veil.style.backdropFilter = veil.style.webkitBackdropFilter = soft;
+  // 旧 WebView 和低画质保留整屏偏色和模糊，不做分通道合成。
+  if (!low && globalThis.CSS?.supports?.("backdrop-filter", "url(#rgb)")) {
+    const id = "shuoye-snap-rgb-" + ++snapVeilId;
+    veil.innerHTML = '<svg width="0" height="0" style="position:absolute">' +
+      '<filter id="' + id + '" color-interpolation-filters="sRGB">' +
+      '<feOffset in="SourceGraphic" dx="-' + shift + '"/>' +
+      '<feColorMatrix values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="red"/>' +
+      '<feOffset in="SourceGraphic" dx="' + shift + '"/>' +
+      '<feColorMatrix values="0 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0"/>' +
+      '<feBlend in2="red" mode="screen"/></filter></svg>';
+    veil.style.backdropFilter = "url(#" + id + ") " + soft;
+  }
+  return veil;
+}
 function wristAngle(f, pinch = 0, kick = 0) {
   return -.17 + .22 * f - .13 * pinch + .15 * kick;
 }
@@ -929,13 +954,17 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   // 保持飞行与命中时点，只延长握拳停留、落点扩散和余光。
   const tail = reduced ? 300 : 1460;
   const ash = big ? createTitanAsh(ts, low, reduced) : null;
+  // 定姿只控制手指。声光从本机响指采样起播时开始，独立于台词和捏合时长。
+  const holdAt = clock?.windup ? clock.windup * .81 : 1610;
+  const flashMs = 360;
   const duration = big ? 2200 + ash.duration : casting ? playTitan.flightMs + tail : reduced ? 600 : k < 6 ? 1920 : intro ? 1080 : k === 7 ? 1750 : 1250;
   if (layers.length >= 3) (layers.find(cancel => !cancel.snap) || layers[0])();
   // 无名杀把缩放变换放在 body 上。使用视口坐标，避免二次缩放导致命中点偏移。
   const root = stage?.node || canvas;
   document.documentElement.appendChild(root);
   if (intro) playTitan.sound?.warm();
-  const sound = scene ? playTitan.sound?.start(k, n, reduced) : null;
+  const veil = big && !reduced ? snapVeil(s, low) : null;
+  const sound = big ? playTitan.sound?.snapRing?.(flashMs) : scene ? playTitan.sound?.start(k, n, reduced) : null;
   let id, timer, next;
   function handoff(play) {
     let cancel;
@@ -950,6 +979,8 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
     cancelAnimationFrame(id);
     clearTimeout(timer);
     ash?.stop();
+    veil?.remove();
+    stop.land = null;
     sound?.stop();
     next = null;
     root.remove();
@@ -962,6 +993,7 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
     }
   }
   stop.snap = big;
+  if (big) stop.land = sound?.land;
   layers.push(stop);
   timer = setTimeout(stop, big && clock ? 7000 + ash.duration : duration + (casting ? 1500 : 500));
   const col = colors[k] || "#ffbf58";
@@ -1114,9 +1146,27 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
       const x = w / 2,
         y = h * .45,
         b = clamp(impact / 1160);
+      const elapsed = clock?.soundAt == null ? impact : now - clock.soundAt;
+      const phase = veil ? clamp(elapsed / flashMs) : 0;
+      const amount = smooth(phase / .17) * (1 - smooth((phase - .53) / .47));
+      if (amount > 0) {
+        if (!veil.isConnected) document.documentElement.appendChild(veil);
+        // 先回落白光，再让全屏色差和失焦一起收回。
+        veil.style.opacity = amount;
+        const white = .955 * (1 - smooth((phase - .32) / .35));
+        veil.style.backgroundColor = "rgba(255,255,255," + white + ")";
+      } else if (veil?.isConnected) veil.remove();
       if (z < .64) {
         c.save();
         c.globalAlpha *= clamp((.64 - z) * 6);
+        if (amount > 0) {
+          // 仅让手套和法阵轻推、回摆，不改变武将坐标或界面变换。
+          const roll = sin(tau * phase) * amount;
+          c.translate(x + s * .015 * roll, y - s * .012 * amount);
+          c.rotate(-.055 * roll);
+          c.scale(1 + .12 * amount, 1 + .12 * amount);
+          c.translate(-x, -y);
+        }
         for (let j = 0; j < 6; j++) {
           const a = j * tau / 6 + (reduced ? 0 : z * 3),
             R = reduced ? 0 : s * .39 * (1 - clamp(z / .44)) ** 1.3;
@@ -1141,7 +1191,7 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
           c.globalAlpha = flight ? 1 : 1 - smooth((impact - 34) / 270);
           c.globalCompositeOperation = "source-over";
           // Hold the middle finger against the thumb until the last syllable has ended.
-          const pose = .79 * clamp(age / (clock?.windup ? clock.windup * .81 : 1610)) + .145 * clamp((impact + 98) / 98) + .065 * clamp(impact / 115);
+          const pose = .79 * clamp(age / holdAt) + .145 * clamp((impact + 98) / 98) + .065 * clamp(impact / 115);
           fist(c, x, y, s * .51, reduced ? impact < 0 ? .79 : 1 : pose, 63, 63, true, flight);
           c.restore();
         }

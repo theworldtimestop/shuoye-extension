@@ -164,14 +164,17 @@ export function makeTitanQueue(speak, active) {
 // 只在台词结束后放开手指。响指采样从摩擦声到击掌峰值相隔 62 毫秒。
 // 结算用独立计时器，即使窗口失焦、动画帧暂停，也能结束本次技能。
 export function createSnapCue(animate, click, settled, count = 1) {
-  const clock = { strike: Infinity };
+  const clock = { soundAt: Infinity, strike: Infinity };
   const { finish } = createTitanAsh.timing(count);
   let timer, stop, sound, cancelled = false;
   function impact() {
     if (cancelled || Number.isFinite(clock.strike)) return;
     clearTimeout(timer);
-    clock.strike = performance.now() + 62;
+    // 白光和耳鸣跟随本机起播，弹指和化灰仍按采样峰值计时。
+    clock.soundAt = performance.now();
+    clock.strike = clock.soundAt + 62;
     timer = setTimeout(settled, 62 + finish + 40);
+    try { stop?.land?.(); } catch (e) { console.warn("朔夜·响指余音", e); }
   }
   function cancel() {
     cancelled = true;
