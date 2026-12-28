@@ -576,7 +576,7 @@ function snapVeil(size, low) {
   const veil = document.createElement("div");
   veil.dataset.shuoyeSnapVeil = "";
   veil.setAttribute("aria-hidden", "true");
-  veil.style.cssText = "position:fixed;inset:0;z-index:2147483001;pointer-events:none;" +
+  veil.style.cssText = "position:fixed;inset:0;z-index:2147483001;pointer-events:none;transition:none;opacity:0;will-change:opacity;" +
     "background-image:linear-gradient(108deg,#ff83ac24,#ffdd8112 25%,#c9fff809 48%,#67dfff1c 76%,#af8dff26)";
   const shift = Math.max(1.5, Math.min(3.5, size / 260));
   const soft = low ? "blur(1.6px) hue-rotate(25deg)" : "blur(2.6px) saturate(1.25) hue-rotate(32deg)";
@@ -597,15 +597,15 @@ function snapVeil(size, low) {
 }
 // 击响时整屏推近，白光退去时回震。和原有的页面变换叠加，不改本体的 body 缩放。
 const snapKickMs = 350;
-let activeKick;
-function kickScreen(size, low, elapsed) {
+let screenKick;
+function prepareScreenKick(size, low) {
   const screen = document.documentElement;
-  if (!screen.animate || elapsed >= snapKickMs) return;
+  if (!screen.animate) return null;
   const distance = Math.min(18, size * .019) * (low ? .7 : 1);
   const zoom = low ? .065 : .09;
   // 毫秒、推近量、横向和纵向位移。推近留出的边距始终大于震幅。
   const frames = [
-    [0, .32, -.48, .28], [32, .9, .45, -1], [66, 1, -.88, .58],
+    [0, 0, 0, 0], [9, .32, -.48, .28], [32, .9, .45, -1], [66, 1, -.88, .58],
     [106, .96, 1, .32], [142, .8, -.84, -.55], [178, .48, .56, .42],
     [214, .23, -.38, .15], [250, .28, .22, -.17], [298, .075, -.08, .06],
     [snapKickMs, 0, 0, 0],
@@ -613,15 +613,44 @@ function kickScreen(size, low, elapsed) {
     offset: ms / snapKickMs,
     transform: "translate3d(" + x * distance + "px," + y * distance + "px,0) scale(" + (1 + zoom * push) + ")",
   }));
+  let motion;
   try {
-    activeKick?.cancel();
-    const motion = screen.animate(frames, { duration: snapKickMs, composite: "add", fill: "none" });
-    activeKick = motion;
-    motion.oncancel = motion.onfinish = () => { if (activeKick === motion) activeKick = null; };
-    // 用响指时钟补偿首帧延迟，后续让浏览器独立合成，掉帧也能按时复位。
-    motion.currentTime = elapsed;
-    return motion;
-  } catch { /* 旧 WebView 没有动画接口时仍正常闪白和化灰。 */ }
+    // 捏指时先让浏览器合成整屏，停在原位，等本机响指落点再动。
+    motion = screen.animate(frames, { duration: snapKickMs, composite: "add", fill: "none" });
+    motion.pause();
+    motion.currentTime = 0;
+  } catch {
+    motion?.cancel();
+    return null;
+  }
+  screenKick?.cancel();
+  const promote = !screen.style.willChange;
+  if (promote) screen.style.willChange = "transform";
+  function release() {
+    if (screenKick !== camera) return;
+    if (promote && screen.style.willChange === "transform") screen.style.willChange = "";
+    screenKick = null;
+  }
+  const camera = {
+    moving: false,
+    play(elapsed) {
+      if (screenKick !== camera) return;
+      // 久切后台后不补震。正常掉帧仍从第一下冲击开始，灰化和结算按原时钟走。
+      if (elapsed >= 2 * snapKickMs) return camera.cancel();
+      try {
+        motion.currentTime = Math.max(9, Math.min(16, elapsed));
+        motion.play();
+        camera.moving = true;
+      } catch { camera.cancel(); }
+    },
+    cancel() {
+      motion.cancel();
+      release();
+    },
+  };
+  motion.oncancel = motion.onfinish = release;
+  screenKick = camera;
+  return camera;
 }
 function wristAngle(f, pinch = 0, kick = 0) {
   return -.17 + .22 * f - .13 * pinch + .15 * kick;
@@ -1107,7 +1136,8 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
       return;
     }
     late = !light && interval > 27 && interval < 220 ? late + 1 : 0;
-    if (late >= 2 && !striking || casting && !stacked && layers.length > 1) {
+    const shaking = big && screenKick?.moving;
+    if (late >= 2 && !striking && !shaking || casting && !stacked && layers.length > 1) {
       if (late >= 2) lightUntil = performance.now() + 6000;
       light = true;
       stacked = casting && layers.length > 1;
@@ -1120,6 +1150,7 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
       }
     }
     previous = stamp;
+    if (veil && kick === undefined && (age >= 320 || startKick)) kick = prepareScreenKick(s, low);
     // 跟随首次命中帧，联机时以技能结算发来的落点信号为准。
     if (casting && now >= arrival && !arrived) arrive();
     if (intro) warmStoneMist();
@@ -1187,7 +1218,14 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
         veil.style.opacity = amount;
         const white = .955 * (1 - smooth((phase - .32) / .35));
         veil.style.backgroundColor = "rgba(255,255,255," + white + ")";
-      } else if (veil?.isConnected) veil.remove();
+      } else if (veil && !veil.isConnected && age >= holdAt && impact < -100) {
+        // 定姿时用低于 1/255 的透明度预热一帧全屏滤镜，不提前涂白。
+        veil.style.opacity = ".003";
+        document.documentElement.appendChild(veil);
+      } else if (veil?.isConnected) {
+        if (phase >= 1) veil.remove();
+        else veil.style.opacity = "0";
+      }
       if (z < .64) {
         c.save();
         c.globalAlpha *= clamp((.64 - z) * 6);
@@ -1236,21 +1274,11 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
       }
       c.globalCompositeOperation = "source-over";
       if (impact >= 0) {
+        ash.draw(c, impact, shaking);
         if (startKick) {
           kicked = true;
-          kick = kickScreen(s, low, impact);
+          kick?.play(impact);
         }
-        // 灰化读取的是真实牌面在屏幕上的位置。转回画布坐标，避免整屏变换叠加两次。
-        if (activeKick) {
-          const box = canvas.getBoundingClientRect();
-          c.save();
-          if (box.width && box.height) {
-            c.scale(w / box.width, h / box.height);
-            c.translate(-box.left, -box.top);
-          }
-          ash.draw(c, impact);
-          c.restore();
-        } else ash.draw(c, impact);
       }
     } else if (k === 7) {
       for (const j of n ? [n - 1] : [0, 1, 2]) {

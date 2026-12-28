@@ -307,11 +307,12 @@ export function createTitanAsh(targets, low, reduced) {
       const card = pending.shift();
       if (!card.prepare()) pending.push(card);
     },
-    draw(c, ms) {
+    draw(c, ms, holdPosition = false) {
       // 依次扫过角色牌。只有前一张牌剩下的余烬可以与下一张重叠。
       const last = Math.min(cards.length - 1, Math.floor(ms / sweepMs));
       const first = Math.max(0, Math.floor((ms - 1100) / sweepMs) - 1);
-      for (let i = first; i <= last; i++) cards[i].measure();
+      // 牌面和画布随镜头一起动，震动期间沿用击响前的坐标，避免重复布局和二次偏移。
+      if (!holdPosition) for (let i = first; i <= last; i++) cards[i].measure();
       for (let i = first; i <= last; i++) cards[i].draw(c, ms - i * sweepMs);
     },
     stop() { for (const card of cards) card.stop(); },
