@@ -240,6 +240,8 @@ export function dialogue(actor, killer, snap, sound = true, cue) {
   const item = (person, index) => ({ actor: person, index, sound, name: speakerName(person) });
   if (snap) {
     if (!cue) {
+      // 选人前的对白已广播给所有端，持有手套的任何角色都在这一刻切曲。
+      lib.shuoyeMB?.scene?.("snap");
       const line = { arena };
       line.done = new Promise(resolve => {
         cue = { onStart() { line.start = performance.now(); }, onFinish: resolve, onCancel: resolve };
@@ -263,12 +265,12 @@ export function beginSnap(actor, targets, announced = false) {
   if (!actor || !ui.arena) return;
   // 确认时按最终人数补齐预绘，重连到选人中途的客机不再补喊一次。
   lib.shuoyeMB?.play?.primeSnap?.(targets.length, !!lib.config.low_performance);
-  // 复用响指广播和录像，各端独立判断主题曲是否已在播放。
-  lib.shuoyeMB?.scene?.("music");
   const arena = ui.arena;
   const line = snapLines.get(actor);
   snapLines.delete(actor);
   const early = line?.arena === arena ? line : null;
+  // 旧录像或选人中途重连的客机可能错过开场。正常确认时不再次定位。
+  if (!early) lib.shuoyeMB?.scene?.("snap");
   const elapsed = early?.start == null ? 0 : performance.now() - early.start;
   const windup = early ? Math.max(1050, titanLines[0].ms - elapsed) : announced ? 1050 : 0;
   const job = new Promise(resolve => {

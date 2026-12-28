@@ -1,6 +1,7 @@
 import { lib, game, ui, _status } from "noname";
 
 const track = "extension/朔夜/audio/bgm/shuoye_mb_avengers.mp3";
+const snapStart = 85; // 1:25
 const poster = "extension/朔夜/image/shuoye_mb_background.jpg";
 let playing, backdrop;
 
@@ -11,12 +12,14 @@ function sameTrack(src) {
 }
 
 // 保留引擎的音频元素，音量滑块、静音和各端自己的歌单继续生效。
-function playTheme() {
+function playTheme(snap = false) {
   const audio = ui.backgroundMusic;
   if (playing && (!playing.owns() || lib.config.background_music === "music_off")) playing.close();
   if (!audio || lib.config.background_music === "music_off") return;
   if (sameTrack(audio.src) && !audio.ended && !audio.error) {
     const current = playing;
+    // 已在播主题曲时直接定位，保留最初被暂停的曲目和进度。
+    if (snap) audio.currentTime = snapStart;
     if (audio.paused) audio.play()?.catch(() => current?.close());
     return;
   }
@@ -79,9 +82,10 @@ function playTheme() {
   audio.addEventListener("playing", started);
   timer = setTimeout(failed, 15000);
   try {
+    if (snap) audio.pause();
     audio.loop = false;
     audio.src = source;
-    audio.currentTime = 0;
+    audio.currentTime = snap ? snapStart : 0;
     audio.playbackRate = 1;
     audio.play()?.catch(failed);
   } catch {
@@ -119,7 +123,7 @@ function changeScene(cue) {
   }
   _status.shuoyeMbScene = true;
   if (cue === "first" || cue === "poster") showPoster();
-  if (cue !== "poster") playTheme();
+  if (cue !== "poster") playTheme(cue === "snap");
 }
 
 export function applyScene(cue) {

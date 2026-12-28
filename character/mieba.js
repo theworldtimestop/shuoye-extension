@@ -71,7 +71,7 @@ export const translates = {
   shuoye_mb_boss_tianli_info: tag + "游戏开始时，你将" + equipmentLinks(bossIds) + "置入装备区。这些装备不可失去或改变。若其将离开你的装备区，改为将其置入你的装备区。你的摸牌阶段摸牌数、手牌上限和出牌阶段使用【杀】的次数上限各增加X，X为无限手套的宝石数。",
   shuoye_mieba: "灭霸",
   shuoye_mb_tianli: "天力",
-  shuoye_mb_tianli_info: "首轮开始前，你获得并装备" + equipmentLinks(ids) + "。出牌阶段，若这些装备之一在牌堆或弃牌堆，你可弃置两张牌选择获得一件。你的摸牌数+宝石数。",
+  shuoye_mb_tianli_info: "首轮开始前，你获得并装备" + equipmentLinks(ids) + "。出牌阶段，若其中之一不在你的手牌或装备区，你可弃置一张牌获得游戏内的其中之一。你的摸牌数+宝石数。",
   shuoye_mb_blade: "暴君双刃刀",
   shuoye_mb_blade_info: "你的伤害牌被无效，抵消，或伤害被免疫时，令其强制生效且目标本回合技能失效。",
   shuoye_mb_armor: "泰坦战甲",
@@ -244,8 +244,75 @@ const stoneImpact = {
     await Promise.all(Array.from(hits, ([p, hit]) => impact(p, hit.k, hit.targets || targets, hit.mask, hit.owned)));
   }
 };
-function salvage() {
-  return [...ui.cardPile.childNodes, ...ui.discardPile.childNodes].filter(c => ids.includes(c.name));
+function commonCards() {
+  return Array.from(lib.commonArea.values()).flatMap(area => _status[area.areaStatusName] || []);
+}
+// 仅在结算端保留本局发出的原牌，其他扩展把牌暂存在自定义区域时也能找回。
+const issuedGear = new Set();
+lib.onover.push(() => issuedGear.clear());
+function gearCarrier(card) {
+  for (const seat of game.players.concat(game.dead)) {
+    const carrier = seat.getCards("ej", c => c.isViewAsCard && c.cards?.includes(card))[0];
+    if (carrier) return carrier;
+  }
+}
+function salvage(p) {
+  const missing = new Set(ids);
+  for (const c of p.getCards("he")) missing.delete(c.name);
+  if (!missing.size) return [];
+  const matches = c => missing.has(c.name) && !c.isViewAsCard && !c._selfDestroyed;
+  const found = new Set([...issuedGear, ...commonCards()].filter(matches));
+  for (const area of [ui.cardPile, ui.discardPile, ui.ordering, ui.special]) {
+    for (const c of area.childNodes) if (matches(c)) found.add(c);
+  }
+  for (const seat of game.players.concat(game.dead)) {
+    for (const c of seat.getCards("hejxs")) {
+      if (matches(c)) found.add(c);
+      if (c.isViewAsCard) for (const part of c.cards || []) if (matches(part)) found.add(part);
+    }
+  }
+  return [...found].filter(c => {
+    const source = gearCarrier(c) || c;
+    const owner = get.owner(source, "judge");
+    return !owner || lib.filter.canBeGained(source, p, owner, recoverId);
+  }).sort((a, b) => ids.indexOf(a.name) - ids.indexOf(b.name));
+}
+// 等 gainBefore、gainBegin 都通过再拆虚拟装备或判定牌。由引擎正常卸下整张，仅拿走选中的实体材料。
+function resolveGearMaterial(event, option) {
+  const { card, carrier } = event.mbGearMaterial;
+  if (option.state === "begin" && !event.losing_map && event.cards.includes(card)) {
+    event.cards[event.cards.indexOf(card)] = carrier;
+  } else if (option.state === "end" && event.losing_map && event.cards.includes(carrier)) {
+    event.cards.remove(carrier);
+    if (event.getl(event.source).cards.includes(card)) event.cards.push(card);
+  }
+}
+async function gainGear(p, cards) {
+  // 保留原列表，前龙门可取消整次获得，时间宝石等也可只移走其中一张。
+  const carrier = cards.length === 1 && gearCarrier(cards[0]);
+  const owner = cards.length === 1 && get.owner(carrier || cards[0], "judge");
+  const gain = p.gain(cards.slice(), "gain2");
+  if (owner) {
+    gain.source = owner;
+    if (owner.isOut()) gain.pushHandler("onNextLose", function (lose) {
+      if (lose.type === "gain") lose.includeOut = true;
+    });
+  }
+  if (carrier) {
+    Object.defineProperty(gain, "mbGearMaterial", { value: { card: cards[0], carrier } });
+    gain.pushHandler("onGain", resolveGearMaterial);
+  }
+  await gain;
+  const received = p.getHistory("gain").includes(gain) ? gain.cards : [];
+  const shared = commonCards();
+  const stranded = (carrier ? carrier.cards : cards).filter(c => !received.includes(c) && !c._selfDestroyed &&
+    (!c.parentNode || c.parentNode === ui.special) && !get.owner(c) && !gearCarrier(c) && !shared.includes(c));
+  if (!stranded.length) return;
+  await game.cardsDiscard(stranded);
+  const discarded = stranded.filter(c => c.parentNode === ui.discardPile);
+  if (discarded.length) game.broadcast(function (cards) {
+    for (const c of cards) if (c && (!c.parentNode || c.parentNode === ui.special)) c.discard();
+  }, discarded);
 }
 const glove = p => bossGloveOf(p) || p?.getEquip?.(ids[2]);
 const isBoss = p => !!p.getEquip(bossIds[2]);
@@ -1092,15 +1159,8 @@ async function execute(p, i, e, mask, reactionTarget) {
         else if (add) e.cards.push(extra);
         else {
           const removed = e.cards.pop();
-          // 开局天力从特殊区生成新装备，减掉的一张没有原持有者可退还。
-          // 放到弃牌堆供天力回收，普通摸牌、回收及别的技能的特殊区牌不受影响。
-          if (e.name === "gain" && removed?.parentNode === ui.special && ids.includes(removed.name) &&
-              e.getParent()?.name === "shuoye_mb_tianli") {
-            await game.cardsDiscard(removed);
-            if (removed.parentNode === ui.discardPile) game.broadcast(function (card) {
-              if (card && (!card.parentNode || card.parentNode === ui.special)) card.discard();
-            }, removed);
-          } else if (e.name === "gain" && removed?.original === "c" && !removed.parentNode) {
+          // 天力开局未获得的装备由 gainGear 统一处理。
+          if (e.name === "gain" && removed?.original === "c" && !removed.parentNode) {
             ui.cardPile.insertBefore(removed, ui.cardPile.firstChild);
             game.updateRoundNumber();
           }
@@ -1173,16 +1233,16 @@ function label(i) {
   const color = i === 8 ? snapColor : gemColors[levels[i] - 1];
   return '<div class="popup text textbutton" style="padding:5px 9px;line-height:1.45"><span style="color:' + color + ';text-shadow:0 0 7px ' + color + '77">◆ ' + gem + (action ? "宝石" : "") + '</span>' + (action ? "　" + action : "") + '</div>';
 }
-async function recoverItem(p) {
-  const list = salvage();
+async function recoverItem(p, candidates) {
+  // 费用结算可能改变牌的位置。不能把刚付掉的专属装备当成本次要拿回的牌。
+  const list = salvage(p).filter(c => candidates.includes(c));
   if (!list.length) return;
   const next = p.chooseButton(["天力·选择获得一件装备", list], true);
   const r = await titanAI.advise(next, b => titanAI.recovery(p, b.link), b => get.value(b.link)).forResult();
   const c = r.links?.[0];
-  if (!list.includes(c) || !salvage().includes(c)) return;
+  if (!list.includes(c) || !salvage(p).includes(c)) return;
   fx(p, 7, [], ids.indexOf(c.name) + 1, 0, (1 << (c.storage?.mbStones || 0)) - 1);
-  await p.gain(c, "gain2");
-  game.updateRoundNumber();
+  await gainGear(p, [c]);
 }
 const payment = {
   enable: "phaseUse",
@@ -1194,15 +1254,15 @@ const payment = {
 };
 const recoverSkill = {
   ...payment,
-  prompt: "天力 · 弃置两张牌，选择获得牌堆或弃牌堆中的一件专属装备。",
-  selectCard: 2,
+  prompt: "天力 · 弃置一张牌，选择获得游戏内一件不在你手牌或装备区的专属装备。",
+  selectCard: 1,
   onChooseToUse(e) {
-    if (_status.connectMode && !game.online && e.type === "phase") e.set("shuoyeMbRecover", salvage().length > 0);
+    if (_status.connectMode && !game.online && e.type === "phase") e.set("shuoyeMbRecover", salvage(e.player).length > 0);
   },
   filter(e, p) {
     if (busy.has(p) || !p.hasSkill("shuoye_mb_tianli")) return false;
-    if (game.online ? !e.shuoyeMbRecover : !salvage().length) return false;
-    return p.countCards("he", c => lib.filter.cardDiscardable(c, p, recoverId)) >= 2;
+    if (game.online ? !e.shuoyeMbRecover : !salvage(p).length) return false;
+    return p.countCards("he", c => lib.filter.cardDiscardable(c, p, recoverId)) > 0;
   },
   filterCard(c, p) {
     return lib.filter.cardDiscardable(c, p, recoverId);
@@ -1212,8 +1272,10 @@ const recoverSkill = {
     return titanAI.automated(p) ? titanAI.payment(botRecovery(p), c) : 7 - get.value(c, p);
   },
   async content(event, trigger, player) {
-    const cs = Array.from(new Set(event.cards || []));
-    if (cs.length !== 2 || !player.hasSkill("shuoye_mb_tianli") || !salvage().length || !validCost(player, cs, recoverId)) return;
+    const cs = event.cards || [];
+    if (cs.length !== 1 || !player.hasSkill("shuoye_mb_tianli") || !validCost(player, cs, recoverId)) return;
+    const candidates = salvage(player);
+    if (!candidates.length) return;
     busy.add(player);
     try {
       const cost = player.discard(cs).set("mbCost", true);
@@ -1222,7 +1284,7 @@ const recoverSkill = {
     } finally {
       busy.delete(player);
     }
-    await recoverItem(player);
+    await recoverItem(player, candidates);
   },
   ai: {
     order(item, p) {
@@ -1514,7 +1576,8 @@ export const skills = {
       const full = fullStonesEnabled();
       fx(player, 7);
       const cards = ids.map((id, i) => game.createCard2(id, suits[i], 5));
-      await player.gain(cards.slice(), "gain2");
+      for (const card of cards) issuedGear.add(card);
+      await gainGear(player, cards);
       // 等实际装备结算完再进入 roundStart。被转移的牌不追回，槽位被废时留在手里。
       for (const index of openingOrder) {
         const card = cards[index];

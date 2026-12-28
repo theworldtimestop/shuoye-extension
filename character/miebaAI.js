@@ -165,9 +165,9 @@ export function recoveryPlan(p, salvage, skill) {
   const cacheable = e?.name === "chooseToUse" && e.player === p;
   if (cacheable && recoveries.has(e)) return recoveries.get(e);
   const { cost, prices } = paymentCosts(p, skill);
-  const value = !_status.over && prices.length >= 2 ? Math.max(0, ...salvage().map(c => recovery(p, c))) : 0;
-  const worth = value > 0 && prices[1] < 12 && prices[0] + prices[1] < value + 4;
-  const decision = { cost, count: worth ? 2 : 0, order: !worth ? 0 : value >= 9 ? 9 : 5.5 };
+  const value = !_status.over && prices.length ? Math.max(0, ...salvage(p).map(c => recovery(p, c))) : 0;
+  const worth = value > 0 && prices[0] < 12 && prices[0] < value + 2;
+  const decision = { cost, count: worth ? 1 : 0, order: !worth ? 0 : value >= 9 ? 9 : 5.5 };
   if (cacheable) recoveries.set(e, decision);
   return decision;
 }
