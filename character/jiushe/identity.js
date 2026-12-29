@@ -1,5 +1,6 @@
 import { game, lib, ui, get, _status } from "noname";
 import { noteAscension } from "./state.js";
+import { cost, hand, has, hitScore, preferCard, side, skillWorth, viewValue, weak } from "./strategy.js";
 import { keepTriggerLocal, clearPublic, fx, consume, localChoice, put, saved, inPlay, all, markText, cardMenu, asLink, vcard, inpile, rewrite, fromLink } from "./common.js";
 
 export function learnable(p){
@@ -38,6 +39,32 @@ export function renameNuo(t) {
 }
 const record=p=>saved(p,"syjs_before");
 const uCount=p=>p.countMark("syjs_u");
+function acceptTrust(p,skill) {
+    if(!p.hasSkill("syjs_morph")||p.countMark("syjs_morph")+1<game.countPlayer())return true;
+    // 最后一次会永久留下借来的技能，同时只能使用第一张手牌。
+    if(!skill || skillWorth(p,skill)<1)return false;
+    const first=p.getCards("h")[0];
+    if(first && hand(p)>1){
+        if(["shan","wuxie"].includes(get.name(first,p)))return false;
+        if(weak(p)&&has(p,"tao")&&get.name(first,p)!=="tao")return false;
+    }
+    return hand(p)<3 || skillWorth(p,skill)>=1.5;
+}
+function rewriteValue(viewer,e,c) {
+    const p=e.player, info=lib.card[c.name];
+    const same=e.card.name===c.name, targets=e.targets || [];
+    if(["shan","wuxie"].includes(e.card.name))return same ? 5*side(viewer,p) : 0;
+    if(["shan","wuxie"].includes(c.name) || (info.filterAddedTarget&&!e.addedTargets?.length))return 0;
+    if(!targets.length)return info.notarget ? get.effect(p,c,p,viewer) : 0;
+    let score=0;
+    for(const t of targets){
+        if(e.excluded?.includes(t) || !inPlay(t))continue;
+        if(c.name==="guohe"&&!t.countDiscardableCards(p,"hej") || c.name==="shunshou"&&!t.countGainableCards(p,"hej") ||
+            get.type(c)==="delay"&&!t.canAddJudge(c))continue;
+        score+=get.effect(t,c,p,viewer);
+    }
+    return score;
+}
 const available=(e,p)=>inpile(["basic","trick","delay"]).filter(row=>{
     const c=fromLink(row);
     const n=get.cardNameLength(c);
@@ -68,7 +95,7 @@ export const identity={
             if(skill)p.addAdditionalSkill("syjs_last",skill);
             fx("trust",p,e.player);
             const prompt=(skill?"获得【"+get.translation(skill)+"】。":"")+"是否托管到本回合结束并摸一张牌？（无法提前取消）";
-            if(!((await p.chooseBool(prompt).set("choice",e.player!==p||p.countCards("h")<2).forResult()).bool))return;
+            if(!(await p.chooseBool(prompt).set("choice",acceptTrust(p,skill)).forResult()).bool)return;
             p.addTempSkill("syjs_auto",{global:["phaseAfter","phaseBeforeStart"]});
             p.addMark("syjs_morph",1,false);
             await p.draw();
@@ -113,17 +140,22 @@ export const identity={
         async content(event,e,p){
             keepTriggerLocal(event);
             const a=e.player,name=e.card.name;
-            if(!(await a.chooseBool("前有：令"+get.translation(p)+"记录【"+get.translation(name)+"】并摸一张牌，然后交给你一张牌？").set("choice",true).forResult()).bool)return;
+            const friendly=side(a,p)>0, canHit=hitScore(a,p)>0;
+            const invite=friendly||canHit||hand(a)<2;
+            if(!(await a.chooseBool("前有：令"+get.translation(p)+"记录【"+get.translation(name)+"】并摸一张牌，然后交给你一张牌？").set("choice",invite).forResult()).bool)return;
             p.logSkill("syjs_before",a);
             fx("before",a,p);
             put(p,"syjs_before",[...record(p),name],true);
             await p.draw();
             if(!inPlay(p)||!inPlay(a))return;
             if(p.countCards("he")){
-                const r=await p.chooseCard("he",true,"前有：交给上家一张牌").set("ai",c=>8-get.value(c)).forResult();
+                const r=await preferCard(p.chooseCard("he",true,"前有：交给上家一张牌"),p.getCards("he"),c=>{
+                    const gift=friendly && weak(a) && !weak(p) && ["shan","tao"].includes(get.name(c,p));
+                    return (gift ? 9 : 0)-cost(p,c);
+                }).forResult();
                 if(r.cards)await p.give(r.cards,a);
             }
-            if(!(await a.chooseBool("前有：对"+get.translation(p)+"造成1点伤害，并额外获得其一张牌？").set("choice",get.attitude(a,p)<0).forResult()).bool)return;
+            if(!(await a.chooseBool("前有：对"+get.translation(p)+"造成1点伤害，并额外获得其一张牌？").set("choice",hitScore(a,p)>0).forResult()).bool)return;
             await p.damage(a,1,"nocard");
             if(inPlay(p)&&inPlay(a)&&p.countGainableCards(a,"he"))await a.gainPlayerCard(p,"he",true);
         }
@@ -134,8 +166,10 @@ export const identity={
         async content(event,e,p){
             keepTriggerLocal(event);
             const a=p.next;
+            const original=rewriteValue(a,e,e.card);
             const row=await cardMenu(a,record(p).filter(n=>lib.card[n]).map(n=>asLink({name:n})),
-                "后有：将"+get.translation(p)+"的【"+get.translation(e.card)+"】改成已记录的牌？保留原目标",false);
+                "后有：将"+get.translation(p)+"的【"+get.translation(e.card)+"】改成已记录的牌？保留原目标",false,
+                c=>c.name===e.card.name ? 0 : rewriteValue(a,e,c)-original+side(a,p)*.6);
             if(!row)return;
             p.logSkill("syjs_after",a);
             fx("after",a,p);
@@ -155,7 +189,12 @@ export const identity={
         hiddenCard(p,name){return !p.hasSkill("syjs_u_used")&&get.type(name)!=="equip"&&get.cardNameLength({name})<=Math.min(4,uCount(p));},
         chooseButton:{
             dialog(e,p){return ui.create.dialog("兽终：消耗牌名字数枚【U】并增加等量体力上限",[available(e,p),"vcard"],"hidden");},
-            check(b){const p=_status.event.player;return p.getUseValue({name:b.link[2],nature:b.link[3]})+.25*get.cardNameLength({name:b.link[2]});},
+            check(b){
+                const p=_status.event.player, c=fromLink(b.link), n=get.cardNameLength(c);
+                const phase=_status.event.getParent()?.type==="phase", v=viewValue(p,c,phase);
+                if(!(v>0))return 0;
+                return v+n*.75+(p.maxHp<10&&p.maxHp+n>=10 ? 7 : 0);
+            },
             backup(links){
                 return localChoice({selectCard:-1,viewAs:{name:links[0][2],nature:links[0][3],isCard:true}},
                     {filterCard:()=>false});

@@ -1,6 +1,7 @@
 import { lib, game, get, _status } from "noname";
 import { track } from "./state.js";
 import { emit } from "./effects.js";
+import { bestIndex, recordValue } from "./strategy.js";
 
 // 选择事件会连同其父事件和父事件的 _trigger 下发。useCard 带有四个依赖房主
 // 上下文的动画函数。只让本包选择事件所需的参数过网，房主仍可正常取触发事件。
@@ -88,13 +89,24 @@ export async function option(p, labels, prompt, best = 0, cancel = false) {
         .set("prompt", prompt).set("choice", best).set("ai", () => _status.event.choice).forResult();
     return r.control === "cancel2" ? -1 : r.index;
 }
-export async function cardMenu(p, list, prompt, forced = true) {
+export async function cardMenu(p, list, prompt, forced = true, rank = c => recordValue(p,c)) {
     if (!list.length) return;
     if (list.length === 1 && forced) return list[0];
-    const r = await p.chooseButton([prompt, [list, "vcard"]], forced).set("ai", b => {
-        const pl = _status.event.player, c = { name:b.link[2], nature:b.link[3], isCard:true };
-        return Math.max(0.1, pl.getUseValue(c)) + (c.name === "tao" ? 3 : 0);
-    }).forResult();
+    const event = p.chooseButton([prompt, [list, "vcard"]], forced);
+    if (!_status.connectMode) {
+        // 单机手动打开菜单时无须估算整副牌。切到托管后由本体在选择时调用。
+        event.ai = b => rank(fromLink(b.link));
+    } else {
+        // 联机只发送牌名与属性，不能把 rank 对当前出牌事件的引用带到客机。
+        const grades = list.map(row => rank(fromLink(row)));
+        const i = bestIndex(grades, n => n);
+        const pick = i >= 0 && (forced || grades[i] > 0) ? list[i] : null;
+        event.set("syjsPick",pick).set("ai", b => {
+            const row = _status.event.syjsPick;
+            return row && row[2] === b.link[2] && row[3] === b.link[3] ? 1 : 0;
+        });
+    }
+    const r = await event.forResult();
     if (r.bool) return r.links[0];
 }
 // chooseUseTarget 默认会把 get.effect_use 的实现整体发过去，其中的
@@ -153,6 +165,9 @@ export function rewrite(e, c) {
 // chooseButton 的 backup 会经 _sendskill 原样回传。筛选与评分只在做选择的机器上执行，
 // 将它们留在本地，结果对象只带 viewAs、区域和数量。扣费与次数由房主的常驻触发技结算。
 export function localChoice(data, local) {
+    // 从 chooseButton 回到 chooseToUse/Respond 后，1.11.7 的 backup 只接收 ai1。
+    // 同一份材料评分也保留为 check，供直接选技能的路径使用。两者均不参与联机序列化。
+    if (local.check && !local.ai1) local = {...local, ai1:local.check};
     for (const [key, value] of Object.entries(local)) {
         Object.defineProperty(data, key, {value, writable:true, configurable:true, enumerable:false});
     }

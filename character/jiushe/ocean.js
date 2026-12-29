@@ -1,4 +1,5 @@
 import { game, lib, get, ui, _status } from "noname";
+import { convertCost, cost, damageAmount, hitScore, life, preferCard, side } from "./strategy.js";
 import { keepTriggerLocal, clearPublic, fx, localChoice, put, saved, inPlay, choose, option, pid, artificial, all, inpile, fromLink, hasRealTarget, parent } from "./common.js";
 
 const waters=p=>p.getExpansions("syjs_dream");
@@ -26,7 +27,8 @@ async function tears(p,t,cs){
     fx("tears",p,t,cs.length);
     const total=drops(t);
     if(!total.length||total.length<t.maxHp)return;
-    const n=t===p?1:await option(t,["弃置泪并交出1点体力上限","交出全部泪"],"碧海潮生：泪已达到体力上限",t.maxHp>2&&total.length>4?0:1);
+    const loseMax=side(t,p)<0 && t.maxHp>=3 && (t.hp<t.maxHp || total.length>=5);
+    const n=t===p?1:await option(t,["弃置泪并交出1点体力上限","交出全部泪"],"碧海潮生：泪已达到体力上限",loseMax?0:1);
     if(n===0){
         await t.loseToDiscardpile(total);
         await t.loseMaxHp(1);
@@ -46,6 +48,50 @@ function opportunity(e,p){
 }
 function windTargets(p,c){
     return all().filter(t=>hasRealTarget(p,c,t));
+}
+function windValue(p,c) {
+    // 扶摇即使转成群体牌也只有一个目标。仅持有人可以根据自己的暗水规划明置。
+    const best=Math.max(0,...windTargets(p,c).map(t=>get.effect(t,c,p,p)));
+    if(!best||!p.hasSkill("syjs_dream"))return best;
+    const ids=saved(p,"syjs_faceup");
+    const reveal=waters(p).filter(x=>x.name===c.name&&!ids.includes(x.cardid)).length;
+    return best+Math.min(6,reveal*3);
+}
+function reflectValue(e,p,t,response) {
+    if(response)return side(p,e.player)<0 ? -4 : 0;
+    const effect=get.effect(t,e.card,e.player,p);
+    if(effect<=0)return effect;
+    const count=new Set(e.targets).size===1 ? e.effectCount||1 : e.targets.filter(a=>a===t).length;
+    if(e.card.name==="tao"&&t.maxHp-t.hp<=count)return 0;
+    if(e.card.name==="shunshou"&&t.countGainableCards(e.player,"hej")<=count)return 0;
+    if(e.card.name==="guohe"&&t.countDiscardableCards(e.player,"hej")<=count)return 0;
+    if(get.type(e.card)==="delay")return 0;
+    return effect;
+}
+function bindValue(p,t) {
+    if(p===t || p.maxHp<=1 || locked(p,t) || side(p,t)>=0)return 0;
+    const ceiling=p.maxHp-1;
+    const cost=(p.hp>ceiling?3:0)+(ceiling<bright(p).length?0:2)+(ceiling===1?5:0);
+    const follow=bright(p).length || p.hasCard(c=>get.tag(c,"damage") && p.canUse(c,t),"h");
+    // 变更上限和绝毁的收益要扣除自己损失的上限，以及送给对手的不屈。
+    return -side(p,t)*(2*(t.maxHp-ceiling)+Math.max(0,t.hp-ceiling)*2+(follow?3:0)-2)-cost;
+}
+function tideCount(p,t,limit) {
+    let best=1, top=-Infinity;
+    const missing=t.maxHp-drops(t).length;
+    const endure=t.hasSkill("gzbuqu")||t.hasSkill("syjs_unyield");
+    for(let n=1;n<=limit;n++){
+        const amount=damageAmount(p,t,n), lethal=amount>=life(t);
+        const useful=Math.min(amount,Math.max(1,life(t))+(endure?3:0));
+        // 能击杀时留住其余水；打不穿时优先让泪留在目标身上，限制回复。
+        const score=useful*2+(lethal&&!endure?8:0)+(n<missing?1.5:0)-n*.55;
+        if(score>top){top=score;best=n;}
+    }
+    return best;
+}
+function waterCost(p,c) {
+    const quota=p.storage.syjs_quota?.[c.name] || 0;
+    return (["sha","shan","tao","wuxie"].includes(c.name)?4:0)+(get.value(c,p)||0)*.2-Math.min(2,quota);
 }
 export const ocean={
     syjs_dream:{
@@ -74,12 +120,12 @@ export const ocean={
         filter(e,p){return owners().length>0&&p.countCards("hes")>0&&inpile().some(x=>windTargets(p,fromLink(x)).length);},
         chooseButton:{
             dialog(e,p){return ui.create.dialog("扶摇：选择一种基本牌或普通锦囊牌",[inpile().filter(x=>windTargets(p,fromLink(x)).length),"vcard"],"hidden");},
-            check(b){const p=_status.event.player,c={name:b.link[2],nature:b.link[3]};return p.getUseValue(c);},
+            check:b=>windValue(_status.event.player,fromLink(b.link)),
             backup(links){
                 return localChoice({position:"hes",filterCard:true,selectCard:1,popname:true,
                     viewAs:{name:links[0][2],nature:links[0][3]},selectTarget:1},{
                     filterTarget(c,p,t){return lib.filter.targetEnabled(c,p,t)&&lib.filter.targetInRange(c,p,t);},
-                    check:c=>7-get.value(c)
+                    check:convertCost
                 });
             },prompt:links=>"扶摇：将一张牌当【"+get.translation(fromLink(links[0]))+"】对一名角色使用"
         },ai:{order:4,result:{player:1}}
@@ -107,9 +153,10 @@ export const ocean={
                 const response=!e.targets.length&&e.respondTo?.[0];
                 const targets=response?[response]:[...new Set(e.targets)].filter(t=>inPlay(t)&&!e.excluded.includes(t));
                 if(!targets.length)break;
-                const [t]=await choose(p,targets,"浮生若梦：选择【"+get.translation(name)+"】的一个目标（剩余"+(left-i)+"次）",t=>Math.abs(get.effect(t,e.card,e.player,p))+.01);
+                const values=new Map(targets.map(t=>[t,reflectValue(e,p,t,response)]));
+                const [t]=await choose(p,targets,"浮生若梦：选择【"+get.translation(name)+"】的一个目标（剩余"+(left-i)+"次）",t=>Math.abs(values.get(t)));
                 if(!t)break;
-                const best=get.effect(t,e.card,e.player,p)<0||response?1:0;
+                const best=values.get(t)<0||response?1:0;
                 const action=await option(p,["额外结算一次","令其无效"],"浮生若梦 · "+get.translation(t),best,true);
                 if(action<0)break;
                 p.addTempSkill("syjs_quota",{global:"phaseAfter"});
@@ -140,7 +187,7 @@ export const ocean={
                 if(!inPlay(t))continue;
                 await t.draw();
                 if(!t.countCards("he"))continue;
-                const r=await t.chooseCard("he",true,"碧海潮生：将一张牌置为【泪】").set("ai",c=>7-get.value(c)).forResult();
+                const r=await preferCard(t.chooseCard("he",true,"碧海潮生：将一张牌置为【泪】"),t.getCards("he"),c=>-cost(t,c)).forResult();
                 if(r.bool)await tears(p,t,r.cards);
             }
         },
@@ -159,7 +206,7 @@ export const ocean={
         trigger:{player:"phaseUseBegin"},direct:true,
         filter:(e,p)=>p.maxHp>0,
         async content(event,e,p) {
-            const [t]=await choose(p,all(),"洛水惊鸿：失去1点体力上限，令一名角色获得不屈并调整上限",t=>t===p||p.maxHp<2||locked(p,t)?0:-get.attitude(p,t));
+            const [t]=await choose(p,all(),"洛水惊鸿：失去1点体力上限，令一名角色获得不屈并调整上限",t=>bindValue(p,t));
             if(!t)return;
             p.logSkill("syjs_luo",t);
             fx("luo",p,t);
@@ -240,8 +287,10 @@ export const ocean={
         async content(event,e,p){
             const t=event.target,cs=bright(p);
             if(!cs.length)return;
+            const spend=tideCount(p,t,cs.length);
+            const ids=cs.slice().sort((a,b)=>waterCost(p,a)-waterCost(p,b)).slice(0,spend).map(c=>c.cardid);
             const r=await p.chooseButton(["浩露倾天：弃置任意张明置【水】",cs],[1,cs.length],true)
-                .set("ai",()=>1).forResult();
+                .set("syjsTide",ids).set("ai",b=>_status.event.syjsTide.includes(b.link.cardid)?1:0).forResult();
             if(!r.links?.length)return;
             const n=r.links.length;
             put(p,"syjs_faceup",saved(p,"syjs_faceup").filter(id=>!r.links.some(c=>c.cardid===id)));
@@ -250,6 +299,9 @@ export const ocean={
             await tears(p,t,get.cards(n));
             if(inPlay(t))await t.damage(n,p,"nocard");
             if(inPlay(t)&&inPlay(p))await water(p,n);
-        },ai:{order:9,result:{target:(p,t)=>-Math.max(1,bright(p).length)}}
+        },ai:{order:9,result:{target(p,t){
+            const n=tideCount(p,t,bright(p).length);
+            return -hitScore(p,t,n)/(1+.08*n);
+        }}}
     }
 };

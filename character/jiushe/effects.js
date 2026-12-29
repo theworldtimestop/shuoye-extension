@@ -2,10 +2,13 @@ import { lib, game, _status } from "noname";
 import { track } from "./state.js";
 import { render, duration, tracks } from "./art.js";
 import { purpleStamp, purpleImpact } from "./arcana.js";
+import { meteorImpact, primeMeteor, flashMeteor, warmMeteor } from "./celestial.js";
 
 // 只广播角色和可序列化的数值，由每台机器根据自己的座次和缩放定位。
 let layer, surface, raf, frameTime=0;
 const shots=[];
+// 与灭霸的宝石一样，只等飞行的 440ms。尾光沿用原来的时长，不占用结算。
+const meteorFlight=440;
 let primed=false, queued=false, lightUntil=0, lateFrames=0, thin=false;
 // 参照无限手套的做法，在打出苍后的空闲时间准备茈。没有苍的对局不占这份缓存。
 function primePurple(wave){
@@ -96,16 +99,22 @@ function tick(now){
     if(!shots.length || document.hidden || !layer?.isConnected || surface.isContextLost?.()){stop();return;}
     for(let i=shots.length-1;i>=0;i--){
         const s=shots[i];
-        if(now-s.start>=s.ms||!active(s.wave))shots.splice(i,1);
+        const limit=s.cue&&!s.landed?3600:s.ms;
+        if(now-s.start>=limit||!active(s.wave))shots.splice(i,1);
     }
     if(!shots.length){stop();return;}
     const low=slow(),purple=shots.some(s=>s.key==="burst"),gap=now-frameTime;
     const first=shots[0],monkey=shots.every(s=>s.monkey);
     const crowded=monkey&&shots.length>1;
-    const interval=low?(purple?31:40):(crowded||monkey&&thin?30:15);
-    if(frameTime&&gap<interval){raf=requestAnimationFrame(tick);return;}
+    const meteor=shots.some(s=>s.cue);
+    const striking=meteor&&shots.some(s=>s.cue&&(s.landed?now-s.landed<100:Math.abs(now-s.start-s.ms*meteorImpact)<85));
+    const interval=low?(striking?15:purple||meteor?31:40):(crowded||monkey&&thin?30:15);
+    // 联机等待或录像暂停时，同一个未命中帧无需在每次刷新时重画。
+    if((frameTime&&gap<interval)||(shots.length===1&&first.held&&!first.landed)){
+        raf=requestAnimationFrame(tick);return;
+    }
     // 连续两帧超出预算才降档。短暂连击不反复缩放画布，也不拉长演出或等待结算。
-    if((purple||monkey)&&!low&&!thin){
+    if((purple||monkey||meteor)&&!low&&!thin){
         lateFrames=frameTime&&gap>(crowded?46:27)&&gap<220?lateFrames+1:0;
         if(lateFrames>=2)lightUntil=now+6000;
         if((purple&&shots.length>1)||now<lightUntil)thin=true;
@@ -115,11 +124,13 @@ function tick(now){
     if(!local&&layer.style.transform){
         layer.style.width="100vw";layer.style.height="100vh";layer.style.transform="";
     }
-    const box=local?null:layer.getBoundingClientRect(),w=local?960:box.width,h=local?560:box.height;
+    // 命中时血条、标记和震动都在变化。沿用飞行末帧的坐标，不追着震动中的立绘跑。
+    const fixed=shots.length===1&&first.landed&&first.frame;
+    const box=local?null:fixed?.box||layer.getBoundingClientRect(),w=local?960:box.width,h=local?560:box.height;
     if(!w||!h){stop();return;}
     // 限制高分辨率机器的总像素。连触发只复用一个画布和一条 RAF。
     // 跨座位的棍影仍按桌面坐标命中，限制实际分配的像素。降档时只减细节，不再重建画布。
-    const limit=monkey ? (low?480000:860000)
+    const limit=meteor ? (low?500000:1080000) : monkey ? (low?480000:860000)
         : purple||thin ? (low||thin?620000:1080000) : (low?940000:2750000);
     const width=local?local.width:w,height=local?local.height:h;
     const density=local ? local.size*Math.min(window.devicePixelRatio||1,low?1:1.25)
@@ -138,12 +149,20 @@ function tick(now){
         return points.get(p);
     };
     for(let i=0;i<shots.length;){
-        const s=shots[i],t=(now-s.start)/s.ms;
+        const s=shots[i];
+        let t=(now-s.start)/s.ms;
+        if(s.cue){
+            const approach=meteorImpact-.012;
+            s.held=!s.landed&&shots.length===1&&t>=approach;
+            t=s.landed?Math.max(meteorImpact,t):Math.min(approach,t);
+        }
         if(t>0){
-            const a=point(s.p),targets=s.ts.map(point);
+            const cached=s.landed&&s.frame;
+            const a=cached?cached.a:point(s.p),targets=cached?cached.targets:s.ts.map(point);
+            if(s.cue&&!cached)s.frame={box,a,targets};
             surface.save();
             try{
-                const shot={w,h,a,b:targets[0]||a,targets,key:s.key,n:s.n,pulses:s.pulses,style:s.wave?.style,t,low:low||thin&&(s.key==="burst"||s.monkey)||shots.length>=3,seed:s.seed};
+                const shot={w,h,a,b:targets[0]||a,targets,key:s.key,n:s.n,pulses:s.pulses,style:s.wave?.style,t,low:low||thin&&(s.key==="burst"||s.monkey||!!s.cue)||shots.length>=3,seed:s.seed};
                 // 跨座位的棍影加入时，近景仍保持同一尺寸和中心，不随整桌画布突然放大。
                 if(!local&&s.monkey&&s.local){
                     const frame=staffBox(s,false);
@@ -155,6 +174,7 @@ function tick(now){
                     }
                 }
                 if(s.key==="wanwoCard")shot.paint=lib.shuoyeArt?.paint;
+                if(s.cue&&!s.landed)warmMeteor(surface,shot);
                 render(surface,shot);
                 if(layer.style.visibility==="hidden")layer.style.visibility="";
             }catch(error){
@@ -173,7 +193,7 @@ async function charge(key,p,targets,amount,options,ms,point){
     const speed=lib.config.game_speed==="vvfast" ? .5 : (!_status.connectMode&&reduced() ? .55 : 1);
     const wave={...options,ms:ms*speed},at=performance.now()+wave.ms*point;
     emit(key,p,targets,amount,wave);
-    if(!_status.connectMode&&!active(wave))return;
+    if(!_status.connectMode&&(!active(wave)||(key==="nine"&&!shots.some(s=>s.cue===wave.cue))))return;
     const wait=at-performance.now();
     if(wait>0)await new Promise(resolve=>setTimeout(resolve,wait));
 }
@@ -186,6 +206,31 @@ export function smallPurple(p,target,n,paired=false){
     const style=paired?"paired":"bolt";
     return charge("violet",p,[target],n,{modern:true,style},paired?1080:1260,paired ? .5 : .525);
 }
+export function flyMeteor(p,target,n,cue){
+    return charge("nine",p,[target],n,{cue},Math.round(meteorFlight/meteorImpact),meteorImpact);
+}
+function settleMeteor(cue,landed,p,ts,n){
+    let i=shots.findIndex(s=>s.cue===cue);
+    // 录像跳转、长时间询问或切回前台时，原画布可能已经回收。只续上落点。
+    if(i<0&&landed&&ts[0]){
+        queueShot("nine",p,ts,n,{cue,ms:meteorFlight/meteorImpact});
+        i=shots.findIndex(s=>s.cue===cue);
+    }
+    if(i<0||shots[i].landed)return;
+    if(!landed){
+        shots.splice(i,1);
+        if(!shots.length)stop();
+        return;
+    }
+    // 血条刷新时只贴预绘的光核。下一次刷新跳过限帧，由命中帧接着画冲击环。
+    const s=shots[i];
+    s.landed=performance.now();
+    s.ms=duration("nine")*(s.ms*meteorImpact/meteorFlight);
+    s.start=s.landed-s.ms*meteorImpact;
+    frameTime=0;
+    const f=s.frame;
+    if(f&&f.targets[0]&&surface)flashMeteor(surface,f.targets[0],f.box.width,f.box.height);
+}
 export function techniqueFx(key,p,t){
     emit(key,p,t,1,{modern:true,style:"technique",ms:key==="blue"?870:950});
 }
@@ -196,6 +241,10 @@ function pulseList(targets,n,wave){
     });
 }
 export function play(key,p,ts=[],n=1,wave=0){
+    if(key==="nineHit"||key==="nineMiss"){
+        if(wave?.cue)settleMeteor(wave.cue,key==="nineHit",p,ts,n);
+        return;
+    }
     // 第一轮可能早于技能画笔注册。只让该段演出等本端画笔，发牌不等待。
     if(key==="wanwoCard"&&lib.shuoyeSkillArtReady){
         lib.shuoyeSkillArtReady.then(()=>queueShot(key,p,ts,n,wave));
@@ -224,7 +273,9 @@ function queueShot(key,p,ts,n,wave){
     }
     const now=performance.now(), targets=ts.filter(Boolean);
     const purple=key==="burst";
-    const dupe=shots.find(s=>s.key===key && p===s.p && (purple
+    const cue=key==="nine"&&wave?.cue;
+    if(cue)primeMeteor();
+    const dupe=!cue&&shots.find(s=>!s.cue&&s.key===key && p===s.p && (purple
         ? typeof wave==="number" && wave>0 && s.wave===wave && now-s.start<s.ms*.74
         : s.wave?.style===wave?.style && now-s.start<170));
     if(dupe && purple){
@@ -242,7 +293,7 @@ function queueShot(key,p,ts,n,wave){
     const ms=wave?.ms||duration(key)*(reduced() ? .55 : 1);
     const monkey=tracks.wukong.includes(key);
     const local=["staffEquip","staffReturn","staffGain","wanwoCard","transform","sage"].includes(key);
-    shots.push({key,p,ts:targets,n,wave,ms,pulses,seed,start:now,local,monkey});
+    shots.push({key,p,ts:targets,n,wave,ms,pulses,seed,start:now,local,monkey,cue});
     if(shots.length>(slow()?2:4))shots.shift();
     // 来不及预绘时，只把首次画布分配让给空闲帧。沿用原起始时间，发牌与结算继续进行。
     if(!raf&&coldCard){

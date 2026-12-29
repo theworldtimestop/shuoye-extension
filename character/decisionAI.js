@@ -1,4 +1,5 @@
 import { game, get, lib, ui, _status } from "noname";
+import { archivePlans, archiveOrder, archiveAttack, archiveReserve } from "./jiushe/turnAI.js";
 
 // 只在本地 AI 的选择事件上装评分器。不写技能、卡牌、玩家或原型。
 // 三列分别是普通出牌偏好、优先尝试的技能（仍须原 AI 愿意发动）、策略说明。
@@ -108,6 +109,10 @@ export const plans = {
 const short = id => id.replace(/^shuoye_?/, "");
 const profiles = new Map(Object.entries(plans).map(([id, [cards, skills]]) =>
     ["shuoye_" + id, { id, cards: new Set(cards.split(" ")), skills: new Set(skills.split(" ")) }]));
+for (const [id,[cards,skills]] of Object.entries(archivePlans)) {
+    profiles.set(id,{ id, archive:true, cards:new Set(cards.split(" ")), skills:new Set(skills.split(" ")) });
+}
+profiles.set("syjs_nuo",profiles.get("syjs_nuoji"));
 const clonePlan = {id:"zhihai",cards:new Set(["heal","hit"]),skills:new Set()};
 const profile = p => profiles.get(p.name1) || profiles.get(p.name) || profiles.get(p.name2) ||
     (String(p.name1 || p.name).startsWith("shuoye_zhihai_") ? clonePlan : null);
@@ -127,8 +132,10 @@ const tagged = (c,key) => !!c.hasGaintag?.(key);
 const focus = t => (life(t) <= 1 ? 4 : life(t) <= 2 ? 2 : 0) + (hand(t) === 0 ? 1 : 0);
 const enemies = p => game.players.filter(t => t !== p && t.isIn() && enemy(p,t));
 const known = (p,t) => t === p || t.isUnseen?.() !== true;
-const isBot = e => !game.online && e.player && !e.isMine() && !e.isOnline() && !e.player.ws && !e.player._trueMe &&
-    !e.player.isUnderControl?.() && !e.player.isMad?.() && (e.player !== game.me || _status.auto === true);
+// 辩阴只托管这一名角色，不会切换全局 auto，联机时也仍保留原连接。
+const isBot = e => !game.online && e.player && !e.isMine() && !e.isOnline() && !e.player._trueMe &&
+    !e.player.isUnderControl?.() && !e.player.isMad?.() &&
+    ((!e.player.ws && (e.player !== game.me || _status.auto === true)) || e.player.hasSkill("syjs_auto"));
 
 function cardOrder(p,plan,c,base) {
     // 只重排引擎已经愿意使用的牌，避免把负收益牌变成可用牌。
@@ -144,6 +151,7 @@ function cardOrder(p,plan,c,base) {
     if (cards.has("cycle") && ["wuzhong","wugu","zengbin"].includes(name)) n += 1.6;
     if (cards.has("strip") && ["shunshou","guohe","zhujinqiyuan"].includes(name)) n += 2.1;
     if (cards.has(type)) n += 1.1;
+    if (plan.archive) n += archiveOrder(p,id,c,name,type,hit);
     switch (id) {
         case "kongyuanxingzhe": {
             const slot = p.getCards("h").indexOf(c) + 1;
@@ -330,7 +338,7 @@ function attackScore(p,plan,t,c,base) {
         case "wutiaowu": if (has(t,"shuoyewuliang_block") && life(t)>1) weight *= 0.35; break;
         case "sunhanhua": case "hunyuantianzun": if (t.countCards("e")) weight += 0.3; break;
     }
-    return base*weight;
+    return base*weight*(plan.archive ? archiveAttack(p,plan.id,t,c) : 1);
 }
 
 // 不把救命牌和关键转化素材当作普通低价值弃牌。只比较本人手牌。
@@ -342,6 +350,7 @@ function reserve(p,plan,c) {
     if (name === "wuxie" && p.countCards("h",{name}) === 1) keep += 1.5;
     if (tagged(c,"shuoye_weitelumu_suohou")) keep += 4;
     if (plan.cards.has("slash") && name === "sha") keep += 0.6;
+    if (plan.archive) keep += archiveReserve(p,plan.id,c,name);
     switch (plan.id) {
         case "zhaoyun": if (get.suit(c,p) === "heart") keep += 3; break;
         case "lx_guang": if (name==="sha" || name==="shan") keep += 1.5; break;

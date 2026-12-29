@@ -1,4 +1,5 @@
 import { game, lib, ui, get, _status } from "noname";
+import { bestIndex, cost, hand, preferCard, recordValue, side, viewValue, weak } from "./strategy.js";
 import { fx, moved, localChoice, all, inPlay, choose, option, put, saved, markText, asLink, fromLink, inpile, cardMenu } from "./common.js";
 
 // 扣置后保留原实体和 cardid。真牌面仅在结算端的 WeakMap 中，绝不写进选择事件或联机快照。
@@ -35,6 +36,31 @@ function legal(p,c,name) {
     return c.name==="syjs_cover"&&(p.hasSkill("syjs_grudge")?record(p).includes(name):c.storage?.syjsHidden===name);
 }
 function covers(p){return p.getCards("h",c=>c.name==="syjs_cover");}
+function sealValue(p,c) {
+    const match=record(p).includes(c.name);
+    return recordValue(p,c)+(match?-7:2)+(p.hasCard(x=>x.name===c.name&&plain(x),"he")?2:0);
+}
+function giftPlan(p,seats) {
+    // 送出的牌弃置后会揭示。只把原牌名可命中记录的符交给队友，避免误触法怨。
+    const safe=p.countCards("he",c=>plain(c)&&record(p).includes(c.name)&&cost(p,c)<8);
+    const friends=seats.filter(t=>t!==p&&side(p,t)>0);
+    const need=t=>side(p,t)*(1+Number(weak(t))+2/(hand(t)+1));
+    friends.sort((a,b)=>need(b)-need(a));
+    const recipients=friends.slice(0,safe);
+    return t=>recipients.includes(t)?2+need(t):t===p?1:0;
+}
+function coverValue(p,c,friend) {
+    const match=record(p).includes(c.name);
+    return (match?(friend?24:5):0)-cost(p,c);
+}
+function resealValue(p,c) {
+    if(p.hasSkill("syjs_grudge")){
+        if(record(p).some(n=>["tao","shan","wuxie"].includes(n)))return 0;
+        return record(p).length ? (hand(p)>p.getHandcardLimit() ? 1 : 0) : 4;
+    }
+    if(game.hasPlayer(a=>a.hasSkill("syjs_grudge")) && weak(p))return 0;
+    return ["tao","shan","wuxie","jiu"].includes(c.storage?.syjsHidden)?0:1;
+}
 function choices(p,e){
     const cards=covers(p);
     if(!cards.length)return [];
@@ -52,19 +78,21 @@ export const talisman={
         enable:"phaseUse",usable:1,marktext:"符",intro:{content:v=>markText(v||[])},
         async content(event,e,p){
             await p.draw();
-            const link=await cardMenu(p,inpile(["basic","trick"],false),"符蛊：声明并记录一个牌名");
+            const link=await cardMenu(p,inpile(["basic","trick"],false),"符蛊：声明并记录一个牌名",true,c=>sealValue(p,c));
             if(!link)return;
             const name=link[2];
             put(p,"syjs_seal",[...new Set(record(p).concat(name))],true);
             game.log(p,"声明了",fromLink(link));watch();
             const max=Math.min(game.countPlayer(),p.countCards("he",plain));
             if(!max)return;
-            const ts=await choose(p,all(),"符蛊：选择至多"+max+"名角色，依次各交给一张扣置牌",t=>get.attitude(p,t),true,[1,max]);
+            const seats=all();
+            const ts=await choose(p,seats,"符蛊：选择至多"+max+"名角色，依次各交给一张扣置牌",giftPlan(p,seats),true,[1,max]);
             fx("seal",p,ts);
             for(const t of ts){
                 if(!inPlay(t)||!p.countCards("he",plain))continue;
-                const r=await p.chooseCard("he",true,"扣置交给"+get.translation(t)+"，声明为【"+get.translation(name)+"】",
-                    c=>c.name!=="syjs_cover").set("ai",c=>8-get.value(c)).forResult();
+                const choice=p.chooseCard("he",true,"扣置交给"+get.translation(t)+"，声明为【"+get.translation(name)+"】",
+                    c=>c.name!=="syjs_cover");
+                const r=await preferCard(choice,p.getCards("he",plain),c=>coverValue(p,c,t!==p&&side(p,t)>0)).forResult();
                 if(!r.bool)continue;
                 const c=r.cards[0];
                 // 先解除实体装备再扣置，否则 lose 无法按原装备名移除技能。
@@ -84,7 +112,7 @@ export const talisman={
         filter:(e,p)=>choices(p,e).length>0,
         chooseButton:{
             dialog(e,p){return ui.create.dialog("符蛊：选择要使用或打出的牌名",[choices(p,e),"vcard"],"hidden");},
-            check(b){return _status.event.getParent().type==="phase"?_status.event.player.getUseValue({name:b.link[2]}):1;},
+            check(b){return viewValue(_status.event.player,fromLink(b.link),_status.event.getParent().type==="phase");},
             backup(links){
                 return localChoice({viewAs:{name:links[0][2]},position:"h",selectCard:1},{
                     filterCard(c,p){const name=lib.skill.syjs_playseal_backup.viewAs.name;
@@ -93,13 +121,13 @@ export const talisman={
             },
             prompt:links=>"将一张扣置牌当【"+get.translation(links[0][2])+"】使用或打出"
         },
-        ai:{order:7,respondSha:true,respondShan:true,skillTagFilter:(p,tag)=>covers(p).some(c=>legal(p,c,tag==="respondSha"?"sha":"shan"))}
+        ai:{order:7,result:{player:1},respondSha:true,respondShan:true,skillTagFilter:(p,tag)=>covers(p).some(c=>legal(p,c,tag==="respondSha"?"sha":"shan"))}
     },
     syjs_reseal:{
         enable:"phaseUse",filter:(e,p)=>covers(p).length>0,position:"h",
         filterCard:{name:"syjs_cover"},discard:false,lose:false,delay:false,
         async content(event,e,p){await p.recast(event.cards);},
-        check(c){return c.storage?.syjsHidden?1:5;},ai:{order:1,result:{player:1}}
+        check:c=>resealValue(_status.event.player,c),ai:{order:1,result:{player:1}}
     },
     syjs_trace:{
         trigger:{player:"loseBefore"},forced:true,silent:true,firstDo:true,
@@ -130,13 +158,15 @@ export const talisman={
                     if(!(await p.chooseBool("法怨：摸一张牌并扣置一张手牌？").set("choice",true).forResult()).bool)continue;
                     await p.draw();
                     if(p.countCards("h",plain)){
-                        const r=await p.chooseCard("h",true,"扣置一张牌",c=>c.name!=="syjs_cover").set("ai",c=>7-get.value(c)).forResult();
+                        const r=await preferCard(p.chooseCard("h",true,"扣置一张牌",c=>c.name!=="syjs_cover"),
+                            p.getCards("h",plain),c=>coverValue(p,c,false)).forResult();
                         if(r.bool)flip(r.cards[0],"",true);
                     }
                 }else if(t===p){
                     const names=record(p);
                     if(names.length){
-                        const index=await option(p,names.map(n=>get.translation(n)),"法怨：清除一条记录");
+                        const index=await option(p,names.map(n=>get.translation(n)),"法怨：清除一条记录",
+                            bestIndex(names,n=>-recordValue(p,{name:n,isCard:true})));
                         put(p,"syjs_seal",names.filter((_,i)=>i!==index),true);
                     }
                 }else if(inPlay(t))await t.loseHp(1);

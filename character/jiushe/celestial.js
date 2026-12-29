@@ -1,4 +1,4 @@
-import { PI, TAU, sin, cos, abs, clamp, mix, frac, smooth, tint } from "./painter.js";
+import { PI, TAU, sin, cos, abs, clamp, mix, frac, smooth, tint, out, stage } from "./painter.js";
 const ice="#6deaff",lilac="#a38cff",gold="#ffbb38",plum="#9852ff",pink="#fc589c",white="#fffbff";
 
 function crystal(d,x,y,k,a,col){
@@ -173,6 +173,54 @@ export function phantomArt(d){
 
 // 九陨的九个位置固定对应九项属性，陨击从本次被删掉的属性发出。
 const runes=["限","体","杀","摸","甲","攻","御","伤","手"];
+export const meteorImpact=.55;
+// 飞行中备好一枚小光核，扣血回调只需在上一帧的落点贴一次。
+let flash;
+export function primeMeteor(){
+    if(flash)return;
+    const node=document.createElement("canvas");
+    node.width=node.height=128;
+    const c=node.getContext("2d");
+    if(!c)return;
+    const g=c.createRadialGradient(64,64,0,64,64,64);
+    for(const [at,color] of [[0,white],[.12,"#fffac9"],[.29,"#ffbf48eb"],[.61,"#ff630858"],[1,"#ff4f1700"]])g.addColorStop(at,color);
+    c.fillStyle=g;c.fillRect(0,0,128,128);
+    flash=node;
+}
+export function flashMeteor(c,[x,y],w,h){
+    if(!flash)return;
+    const r=104*clamp(Math.min(w/960,h/560),.48,1.8);
+    c.save();
+    try{
+        c.globalCompositeOperation="lighter";
+        c.drawImage(flash,x-r,y-r,2*r,2*r);
+    }finally{c.restore();}
+}
+function eruption(d,x,y,after){
+    const spread=out(after);
+    d.glow(x,y,214,"#ff561c",.9*(1-smooth(0,.42,after)));
+    d.shock(x,y,217,gold,spread,.51);
+    d.sparks(x,y,247,gold,77,spread);
+}
+// 与宝石落点相同，飞行期间每帧最多准备一张小图，覆盖命中后的前约 80ms。
+// 仅缓存本地火花和扩散环。缺帧时直接画当前进度，不追帧、不等缓存。
+const openings=new WeakMap();
+const sample=.02;
+export function warmMeteor(surface,shot){
+    if(shot.t<.06||shot.t>.44)return;
+    let images=openings.get(surface);
+    if(!images)openings.set(surface,images=[]);
+    if(images.length>=5||shot.t<.06+images.length*.065)return;
+    const node=document.createElement("canvas"),size=shot.low?224:336;
+    node.width=node.height=size;
+    const c=node.getContext("2d");
+    if(!c)return;
+    const after=(images.length+.5)*sample;
+    c.setTransform(size/448,0,0,size/448,size/2,size/2);
+    const d=stage(c,{...shot,w:960,h:560,t:meteorImpact+after*(1-meteorImpact)});
+    eruption(d,0,0,after);
+    images.push(node);
+}
 function phoenix(d,x,y,k){
     const {at,t,poly,line,glyph,gradient,glow,star}=d;
     at(x,y,-.08,k,()=>{
@@ -194,7 +242,7 @@ function phoenix(d,x,y,k){
     });
 }
 export function meteorArt(d){
-    const {key,t,n,ax,ay,bx,by,w,h,charge,fire,tail,impact,rand,low,at,alpha,glow,haze,ring,poly,star,line,flare,silk,gradient}=d;
+    const {key,t,n,ax,ay,bx,by,w,h,charge,tail,rand,low,at,alpha,glow,haze,ring,poly,line,flare,silk}=d;
     const attack=key==="nine",r=131*charge,base=attack?clamp(n-1,0,8):-1;
     const scale=attack?.83:1,dx=clamp(ax,126,w-126),dy=clamp(ay,115,h-115);
     haze(dx,dy,266,"#390916",.94);
@@ -223,9 +271,12 @@ export function meteorArt(d){
         }
         d.sparks(dx,dy,222,gold,58,tail,.91);return;
     }
-    const q=smooth(.26,.55,t),fall=v=>[mix(x,bx,v),mix(y,by,v)-144*sin(v*PI)];
+    // 末段仍向前飞，抵达、落雷和冲击环共用同一时点。信号到来前不在目标处预爆。
+    const flight=clamp((t-.17)/(meteorImpact-.17));
+    const q=flight*flight*(2.2-1.2*flight),fall=v=>[mix(x,bx,v),mix(y,by,v)-144*sin(v*PI)];
+    const after=clamp((t-meteorImpact)/(1-meteorImpact)),spread=out(after);
     const [u,v]=fall(q);
-    alpha(smooth(.12,.31,t)*(1-tail*.87),()=>{
+    alpha(smooth(.1,.23,t)*(1-spread*.87),()=>{
         for(let i=0;i<(low?4:9);i++){
             const a=rand(i)*PI*2,co=[cos(a)*20,sin(a)*23];
             silk(k=>{
@@ -239,9 +290,15 @@ export function meteorArt(d){
             d.thunder(u+124*cos(ang),v+120*sin(ang),u,v,gold,21,i);
         }
     });
-    if(t>.36)d.thunder(bx-65,-15,bx,by,gold,23,8,24);
-    glow(bx,by,214,"#ff561c",impact*.9);
-    d.shock(bx,by,217,gold,tail,.51);d.sparks(bx,by,247,gold,77,tail);
+    if(t<meteorImpact)return;
+    d.thunder(bx-65,-15,bx,by,gold,23,8,24);
+    const image=openings.get(d.c)?.[Math.floor(after/sample)];
+    if(!image)return eruption(d,bx,by,after);
+    d.c.save();
+    try{
+        d.c.globalCompositeOperation="lighter";
+        d.c.drawImage(image,bx-224,by-224,448,448);
+    }finally{d.c.restore();}
 }
 const prism=["#60ccff","#6cf5c8","#fcdd62","#ff8b5e","#fa5495","#b58fff"];
 function headdress(d,x,y,k,a){

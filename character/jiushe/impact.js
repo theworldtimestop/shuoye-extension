@@ -1,5 +1,5 @@
-import { game, lib, get } from "noname";
-import { showPurple, smallPurple, techniqueFx } from "./effects.js";
+import { game, lib, get, _status } from "noname";
+import { showPurple, smallPurple, techniqueFx, emit, flyMeteor } from "./effects.js";
 
 // 只观察指定父事件的直接子事件。队列、卡牌引用和后续操作都留在房主的 WeakMap 内。
 // 引擎会把 onNextX 复制到子事件。即使另一扩展也挂有回调，过网的入口也只读本机 lib。
@@ -21,6 +21,52 @@ export function dispatchImpact(child, state) {
         if (child[key]?.length === 1) Object.defineProperty(child, key, { enumerable: false });
     }
     if (state === action.phase) action.run(child);
+}
+
+// 九陨只认这一笔伤害。自陨时引擎会移除已阵亡的 source，演出仍从原座位出发。
+const meteors = new WeakMap();
+let nextMeteor = 0;
+export async function meteorDamage(hit, source, attribute) {
+    meteors.set(hit, { source, attribute });
+    try { await hit; }
+    finally {
+        observers.delete(hit);
+        finishMeteor(hit, false);
+    }
+}
+export async function launchMeteor(hit) {
+    const flight = meteors.get(hit);
+    if (!flight || flight.cue || game.online || _status.video) return;
+    flight.cue = ++nextMeteor;
+    // 有的 UI 裁掉了 checkUpdate。用直接子事件兜底，不等到濒死、求桃结束。
+    try {
+        watch(hit, "ChangeHp", change => meteorContact(change, change.player), "end");
+        await flyMeteor(flight.source, hit.player, flight.attribute, flight.cue);
+    }
+    catch (error) { console.warn("[朔夜] 九陨起手", error); }
+}
+function finishMeteor(hit, landed) {
+    const flight = meteors.get(hit);
+    if (!flight) return;
+    meteors.delete(hit);
+    if (!flight.cue) return;
+    try {
+        emit(landed ? "nineHit" : "nineMiss", flight.source, hit.player, flight.attribute, {cue:flight.cue});
+    } catch (error) { console.warn("[朔夜] 九陨落点", error); }
+}
+function meteorContact(change, target) {
+    const hit = change?.parent;
+    if (hit?.name !== "damage" || !hit.syjsMeteor || hit.player !== target || hit._cancelled || hit.unreal || change._cancelled) return;
+    if (change.num < 0 || change.hujia > 0) finishMeteor(hit, true);
+}
+// 与飞刀、双刃刀相同，在写入体力、抵扣护甲后通知各端，不在此处等待动画。
+if (lib.hooks?.checkUpdate && !lib.hooks.checkUpdate.some(fn => fn.name === "shuoyeMeteorImpact")) {
+    lib.hooks.checkUpdate.push(function shuoyeMeteorImpact(target) {
+        const change = _status.event;
+        if (change?.name === "changeHp" && change.player === target && !game.online && !_status.video) {
+            meteorContact(change, target);
+        }
+    });
 }
 
 // 在本体扣血（含护甲）后、开始求桃前接下一段。防伤若取消了 changeHp，外层循环会继续。

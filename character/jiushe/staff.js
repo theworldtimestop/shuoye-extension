@@ -1,5 +1,19 @@
 import {lib, game, get} from "noname";
 import {choose, fx, inPlay, keepTriggerLocal} from "./common.js";
+import {life} from "./strategy.js";
+
+function repeatValue(p,t,c,count,score){
+    if(count===1||score<=0)return score*count;
+    let useful=count;
+    if(get.tag(c,"damage")){
+        const first=1+p.countMark("syjs_sky");
+        useful=Math.max(1,1+life(t)-first);
+    }else if(c.name==="tao")useful=Math.max(0,t.maxHp-t.hp);
+    else if(c.name==="guohe")useful=t.countDiscardableCards(p,"hej");
+    else if(c.name==="shunshou")useful=t.countGainableCards(p,"hej");
+    else if(get.type(c)==="delay")useful=1;
+    return Math.min(count,useful)*score;
+}
 
 const name = "syjs_jingubang";
 export const staff = {
@@ -42,7 +56,7 @@ export const staffSkills = {
             const scores=new Map(choices.map(t=>[t,get.effect(t,card,p,p)]));
             const baseline=focus?choices.reduce((sum,t)=>sum+scores.get(t),0):0;
             keepTriggerLocal(event);
-            const [target]=await choose(p,choices,prompt,t=>count*scores.get(t)-baseline);
+            const [target]=await choose(p,choices,prompt,t=>repeatValue(p,t,card,count,scores.get(t))-baseline);
             if(!choices.includes(target))return;
             p.logSkill("syjs_jingubang_skill",target);
             if(focus){

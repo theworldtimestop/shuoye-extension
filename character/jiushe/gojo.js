@@ -1,6 +1,7 @@
 import { game, get, lib } from "noname";
 import { showPurple } from "./effects.js";
 import { together } from "./impact.js";
+import { hand, has, life, side, weak } from "./strategy.js";
 import { keepTriggerLocal, fx, clearPublic, moved, consume, choose, option, all, inPlay, put, pid, isTrick, parent } from "./common.js";
 
 function adjust(p, owner, key, n, expiry) {
@@ -35,10 +36,34 @@ function paint(cards, bit) {
 function donors(t) {
     return all().filter(p => p !== t && get.distance(t,p) === 1);
 }
-function worth(p,t) {
-    const near = donors(t);
-    return Math.max(near.filter(a=>a.countCards("he")).length * Math.sign(get.attitude(p,t)),
-        -Math.min(near.length,t.countCards("he")) * Math.sign(get.attitude(p,t)));
+function reversePlan(p,t) {
+    const near=donors(t), from=near.filter(a=>a.countCards("he"));
+    const worth=a=>side(p,a)*(hand(a)<2 ? 1.4 : 1);
+    // 随机移牌只算期望值。可见的异色标记有机会合成茈，不读别人的暗手牌。
+    const fusion=(a,bit)=>3*a.countCards(a===p?"he":"e",c=>hue(c)===bit)/a.countCards("he");
+    const take=from.length ? from.reduce((v,a)=>v+worth(t)-worth(a)+fusion(a,2),0) : -Infinity;
+    const n=Math.min(near.length,t.countCards("he"));
+    const give=n ? n*(near.reduce((v,a)=>v+worth(a),0)/near.length-worth(t)+fusion(t,1)) : -Infinity;
+    return {take,give,value:Math.max(take,give)};
+}
+function bluePlan(p) {
+    // 从座次最远的可攻击敌人往回看，路径外的敌人不白送牌。
+    const path=new Set(), seats=all(), sha={name:"sha",isCard:true};
+    const canStrike=has(p,"sha") && p.getCardUsable("sha")>0;
+    if(canStrike){
+        for(let a=p.previous,i=0;a&&a!==p&&i<seats.length;a=a.previous,i++){
+            if(path.size || (side(p,a)<0 && p.canUse(sha,a) && get.effect(a,sha,p,p)>0))path.add(a);
+        }
+    }
+    const splash=[...new Set([p.previous,p.next])].filter(a=>a&&a!==p)
+        .reduce((v,a)=>v-side(p,a)*(life(a)<=2?3:1),0);
+    return t=>{
+        if(t===p)return life(p)>1 && splash>=0 && (splash>0 || !path.size) ? 2 : 0;
+        const relation=side(p,t);
+        if(relation<0 && path.has(t))return life(t)<=2 ? 5 : 3;
+        if(relation>0 && !path.has(t) && !t.hasMark("syjs_azure_mark") && weak(t) && !hand(t))return 1;
+        return 0;
+    };
 }
 function ban(t) {
     if (inPlay(t)) t.addTempSkill("syjs_silence",{global:"phaseAfter"});
@@ -92,6 +117,9 @@ export const gojo = {
             adjust(from,p,"syjs_approach",-1,"roundStart");
             fx("limit",p,from);
         },
+        ai:{effect:{target(c,p,t){
+            if(p&&p!==t&&typeof c!=="string"&&get.distance(p,t)>1)return "zerotarget";
+        }}},
     },
     syjs_approach:distance("syjs_approach"),
     syjs_reverse:{
@@ -100,13 +128,15 @@ export const gojo = {
         async content(event,e,p){
             keepTriggerLocal(event);
             const seats=e.targets.filter(t=>inPlay(t)&&donors(t).some(a=>a.countCards("he")||t.countCards("he")));
-            const [t]=await choose(p,seats,"反转：选择此牌的一个目标",t=>worth(p,t));
+            const plans=new Map(seats.map(t=>[t,reversePlan(p,t)]));
+            const [t]=await choose(p,seats,"反转：选择此牌的一个目标",t=>plans.get(t).value);
             if (!t) return;
             const near=donors(t), from=near.filter(a=>a.countCards("he"));
             const modes=[];
             if (from.length) modes.push("收牌·苍");
             if (t.countCards("he")) modes.push("给牌·赫");
-            const n=await option(p,modes,"反转：令"+get.translation(t)+"向距离为1的角色收牌或给牌",get.attitude(p,t)<0?modes.length-1:0,true);
+            const plan=plans.get(t);
+            const n=await option(p,modes,"反转：令"+get.translation(t)+"向距离为1的角色收牌或给牌",plan.give>plan.take?modes.length-1:0,true);
             if (n<0) return;
             const take=modes[n]==="收牌·苍";
             const pool=t.getCards("he");
@@ -173,7 +203,12 @@ export const gojo = {
             ban(t);
             if(inPlay(t)&&amount>0)await t.loseHp(amount);
         },
-        ai:{order:11,result:{target(p,t){const n=Math.max(0,t.maxHp-t.countCards("h"));return n>=t.hp?-12:-n-0.4;}}}
+        ai:{order:11,result:{target(p,t){
+            const n=Math.max(0,t.maxHp-hand(t));
+            if(n>=t.hp)return -14;
+            if(!n)return t.hasSkill("syjs_silence")||!p.hasCard(c=>get.tag(c,"damage"),"h")?0:-.6;
+            return -(n+.6)/(t.hp-n);
+        }}}
     },
     syjs_silence:{
         charlotte:true,mark:true,marktext:"禁",intro:{content:"本回合不能使用牌，仍可打出牌。"},
@@ -192,7 +227,11 @@ export const gojo = {
             adjust(e.player,p,"syjs_far",1,"phaseAfter");
             fx("infinity",p,e.player);
             if(get.distance(e.player,p)>e.player.getAttackRange())e.getParent().excluded.add(p);
-        }
+        },
+        ai:{effect:{target(c,p,t){
+            if(p&&p!==t&&typeof c!=="string"&&["basic","trick","delay"].includes(get.type(c))&&
+                get.distance(p,t)+1>p.getAttackRange())return "zerotarget";
+        }}}
     },
     syjs_far:distance("syjs_far"),
     syjs_blue:{
@@ -200,7 +239,7 @@ export const gojo = {
         filter(e,p){return isTrick(e.card)&&!p.hasSkill("syjs_blue_used")&&!e.getParent().excluded?.includes(e.target);},
         async content(event,e,p) {
             keepTriggerLocal(event);
-            const list=await choose(p,all(),"苍：令任意名角色各摸一张并获得一枚「苍」",t=>t===p?2:get.attitude(p,t)>0?0:4,false,[1,Infinity]);
+            const list=await choose(p,all(),"苍：令任意名角色各摸一张并获得一枚「苍」",bluePlan(p),false,[1,Infinity]);
             if(!list.length)return;
             p.addTempSkill("syjs_blue_used",{global:"phaseAfter"});
             p.logSkill("syjs_blue",list);
@@ -238,6 +277,10 @@ export const gojo = {
             await p.useCard({name:"wugu",isCard:true},ts.slice(),false);
             for(const t of ts)if(t!==p)ban(t);
         },
-        ai:{order:12,result:{target(p,t){return p===t?3:get.attitude(p,t)>0?0:-1.8;}}}
+        ai:{order:12,result:{target(p,t){
+            if(p===t)return 3;
+            if(side(p,t)>=0||t.hasSkill("syjs_silence"))return 0;
+            return has(p,"sha")&&p.inRange(t)&&life(t)<=4 ? -2 : 0;
+        }}}
     },
 };

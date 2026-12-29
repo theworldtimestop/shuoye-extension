@@ -1,4 +1,6 @@
 import { game, lib, get, ui, _status } from "noname";
+import {meteorDamage, launchMeteor} from "./impact.js";
+import { bestIndex, convertCost, hand, has, hitScore, recordValue, viewValue, weak } from "./strategy.js";
 import {clearPublic, fx,consume,localChoice,put,saved,choose,all,cardKey,byKey,asLink,fromLink,cardMenu,markText,parent,noAnswer,inPlay } from "./common.js";
 
 // 筋斗变化按当前两个牌堆的并集判断。花色不细分，各属性杀分开记录。
@@ -46,11 +48,25 @@ function value(p,i){
         case 8:return p.getHandcardLimit();
     }
 }
+// 先比较能否收掉目标，再比较永久损失。出杀和射程已去掉一项时，另一项通常也可以舍弃。
+function ninePick(p,ids,amounts) {
+    const foes=all().filter(t=>t!==p && get.attitude(p,t)<0);
+    const reserve=hand(p)>2 ? 3 : 1.8;
+    const loss=[1000,500,gone(p,5) ? .4 : 5.5,8,p.hp<=2 ? 9 : 6,gone(p,2) ? .4 : 5.5,
+        weak(p)?4:2.2,9,reserve];
+    const scores=new Map();
+    return ids[bestIndex(ids,i=>{
+        const n=amounts[i];
+        if(!scores.has(n))scores.set(n,Math.max(0,...foes.map(t=>hitScore(p,t,n,true))));
+        return scores.get(n)-loss[i];
+    })];
+}
 // 沿用无限手套的文字按钮面板。用原属性编号作 link，删掉前面的属性后仍能对准本项。
 async function chooseTrait(p,ids){
     if(ids.length===1)return ids[0];
-    const pick=[8,6,5,2,3,4,7,1,0].find(i=>ids.includes(i));
-    const buttons=ids.map(i=>[String(i),`<div class="popup text textbutton syjs-nine-option">${traits[i]}　${value(p,i)}点</div>`]);
+    const amounts=Object.fromEntries(ids.map(i=>[i,value(p,i)]));
+    const pick=ninePick(p,ids,amounts);
+    const buttons=ids.map(i=>[String(i),`<div class="popup text textbutton syjs-nine-option">${traits[i]}　${amounts[i]}点</div>`]);
     const result=await p.chooseButton(["九陨 · 选择一项归零并删除，数字为伤害量",[buttons,"textbutton"]],true,1)
         .set("syjsPick",String(pick)).set("ai",b=>b.link===_status.event.syjsPick?1:0).forResult();
     const link=String(result?.links?.[0]);
@@ -60,9 +76,11 @@ async function lastHit(p,data){
     if(!data?.victim||data.done||!inPlay(data.victim))return;
     data.done=true;
     const t=data.victim;
-    fx("nine",p,t,data.index+1);
     t.addSkill("syjs_scorch");
-    try{await t.damage(data.amount,p,"nocard").set("syjsMeteor",true).set("forceDie",true);}
+    try{
+        const hit=t.damage(data.amount,p,"nocard").set("syjsMeteor",true).set("forceDie",true);
+        await meteorDamage(hit,p,data.index+1);
+    }
     finally{t.removeSkill("syjs_scorch");}
 }
 export const myths={
@@ -72,7 +90,14 @@ export const myths={
         filter(e,p){return e.name==="die"||unseen(p).length>0;},
         async content(event,e,p){
             if(e.name==="die"){p.addMark("syjs_kills",1,false);p.markSkill("syjs_transform");return;}
-            const row=await cardMenu(p,unseen(p),"煞变：从牌堆和弃牌堆记录一个未记录的非装备牌名");
+            const own=e.player===p, known=saved(p,"syjs_transform").map(byKey);
+            const row=await cardMenu(p,unseen(p),"煞变：从牌堆和弃牌堆记录一个未记录的非装备牌名",true,c=>{
+                let score=recordValue(p,c);
+                if(!own && !has(p,c.name) && ["shan","wuxie","tao"].includes(c.name))score+=5;
+                if(own && p.hasMark("syjs_sky") && get.tag(c,"damage") && score>0)score+=3;
+                if(known.some(x=>x.name===c.name))score-=6;
+                return score;
+            });
             if(!row)return;
             put(p,"syjs_transform",[...saved(p,"syjs_transform"),cardKey(fromLink(row))],true);
             game.log(p,"记录了",fromLink(row));
@@ -98,10 +123,15 @@ export const myths={
         hiddenCard(p,name){return p.countMark("syjs_changes")<=p.countMark("syjs_kills")&&p.countCards("hes")>0&&saved(p,"syjs_transform").some(k=>byKey(k).name===name);},
         chooseButton:{
             dialog(e,p){return ui.create.dialog("煞变",[ready(e,p),"vcard"],"hidden");},
-            check(b){const p=_status.event.player;return _status.event.getParent()?.type==="phase"?p.getUseValue({name:b.link[2],nature:b.link[3]}):1;},
+            check(b){
+                const p=_status.event.player,c=fromLink(b.link),phase=_status.event.getParent()?.type==="phase";
+                const v=viewValue(p,c,phase);
+                if(!phase||!v)return v;
+                return v+(get.tag(c,"damage")&&p.hasMark("syjs_sky")?2:0)-(has(p,c.name)?2:0);
+            },
             backup(links){
                 return localChoice({viewAs:{name:links[0][2],nature:links[0][3]},filterCard:true,position:"hes"},
-                    {check:c=>7-get.value(c)});
+                    {check:convertCost});
             },
             prompt:links=>"将一张牌当"+get.translation(fromLink(links[0]))+"使用或打出"
         },
@@ -150,7 +180,7 @@ export const myths={
         async content(event,e,p){refreshSage({player:p});}
     },
     syjs_nine:{
-        trigger:{global:"roundStart",player:"phaseBegin"},forced:true,forceDie:true,
+        trigger:{global:"roundStart",player:"phaseBegin"},forced:true,locked:true,forceDie:true,
         mark:true,marktext:"陨",intro:{markcount:(v,p)=>levels(p).filter(x=>x>=0).length,
             content:(v,p)=>traits.map((name,i)=>gone(p,i)?"<s>"+name+"</s>":name+" · "+value(p,i)).join("<br>")},
         filter:(e,p)=>levels(p).some(n=>n>=0),
@@ -172,7 +202,7 @@ export const myths={
             const data=event.syjsFall={index:i,amount};
             if(amount){
                 const [victim]=await choose(p,all(),"九陨：可对一名角色造成"+amount+"点伤害，期间其无法回复体力",
-                    t=>t===p?-100:-get.attitude(p,t)*(t.hp<=amount?5:1));
+                    t=>hitScore(p,t,amount,true));
                 data.victim=victim;
             }
             if(i===0)await p.loseMaxHp(amount);
@@ -229,8 +259,16 @@ export const myths={
             }
         }
     },
+    // 先处理增减伤与防伤的询问，最后才让流光起飞。沿用受击者身上的临时技能。
+    syjs_scorch_flight:{
+        charlotte:true,silent:true,forced:true,lastDo:true,priority:-1000,
+        trigger:{player:"damageBegin4"},
+        filter:e=>e.syjsMeteor&&!e.unreal&&!e._cancelled&&e.num>0,
+        async content(event,e){await launchMeteor(e);}
+    },
     syjs_scorch:{
         charlotte:true,mark:true,marktext:"焚",intro:{content:"此次九陨及其濒死结算期间无法回复体力。"},
+        group:"syjs_scorch_flight",
         trigger:{player:"recoverBefore"},silent:true,forced:true,firstDo:true,
         async content(event,e){e.cancel();},
         mod:{cardSavable(c,p,t){if(p===t)return false;}},

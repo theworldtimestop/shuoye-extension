@@ -1,4 +1,5 @@
 import { lib, game, get, ui, _status } from "noname";
+import { cost, hand, preferCard, side, viewValue, weak } from "./strategy.js";
 import { useScore, keepTriggerLocal, clearPublic, moved, fx, consume, localChoice, choose, all, inPlay, isTrick, basic, saved, put, linked, vcard, markForTurn, adjustHand, inpile, fromLink, hasRealTarget, option } from "./common.js";
 
 const legalEquip=(c,t)=>get.type(c,false)==="equip"&&t.canEquip(c,true)&&t.canUse(c,t);
@@ -39,6 +40,41 @@ function batch(e,p){
 }
 function candidates(p) {
     return all().filter(t=>t.countCards("h")===p.countCards("h"));
+}
+function craftValue(p,t) {
+    if(side(p,t)<=0)return 0;
+    const occupied=t.countCards("e"), equipped=t.getCards("e").some(c=>c.storage?.syjsCraft);
+    const choice=Math.min(3,hand(t))*.35;
+    return Math.max(.1, 2+choice-occupied*.55-(equipped?1:0)+(weak(t)&&!t.getEquip(2)?1.4:0));
+}
+function equalValue(p,t,ref) {
+    const hp=Math.min(ref.hp,t.maxHp), delta=hp-t.hp, cards=hand(ref)-hand(t);
+    const hpValue=delta*(Math.min(hp,t.hp)<=1 ? 3.7 : 2.35);
+    const grotto=t===p && Math.abs(cards)>=2 && p.countMark("syjs_grotto_count")<2 ? .85 : 0;
+    return side(p,t)*(hpValue+cards+(hp<=0?-10:0))+grotto;
+}
+function grottoValue(p,t,list) {
+    // 随机锦囊保留随机性，只评估当前能对该目标使用的牌的平均收益。
+    const friend=side(p,t)>0;
+    let total=0, count=0;
+    for(const c of list){
+        if(!hasRealTarget(p,c,t))continue;
+        const effect=get.effect(t,c,p,p);
+        if(friend && (effect<0 || get.tag(c,"damage") || get.type(c)==="delay"))return 0;
+        total+=effect;
+        count++;
+    }
+    return count ? total/count : 0;
+}
+function adaptPayment(c) {
+    const p=_status.event.player;
+    if(ui.selected.cards.length>=2)return 0;
+    const value=cost(p,c);
+    if(ui.selected.cards.length)return Math.max(1,30-value);
+    // 第一张要看成对的总成本，避免先点了便宜牌，随后被迫交出高价值同名牌。
+    const other=p.getCards("hs",{name:get.name(c,p)}).filter(x=>x!==c);
+    if(!other.length)return 0;
+    return Math.max(1,50-value-Math.min(...other.map(x=>cost(p,x))));
 }
 function adaptCards(e,p){
     if(!e.respondTo&&!["chooseToRespond"].includes(e.name)&&e.type!=="dying")return [];
@@ -85,10 +121,8 @@ export const moon={
             if(!inPlay(t)||get.owner(c)!==t||!t.canEquip(c,true))return;
             await t.useCard(c,t,false);
             if(!t.countCards("h")||get.position(c,true)==="d")return;
-            const r=await t.chooseCard("h",true,"助械：重铸一张手牌，装备触发时可追加使用同名牌").set("ai",x=>{
-                const p=_status.event.player;
-                return 8-get.value(x)+Math.max(0,p.getUseValue(x))*.65;
-            }).forResult();
+            const r=await preferCard(t.chooseCard("h",true,"助械：重铸一张手牌，装备触发时可追加使用同名牌"),
+                t.getCards("h"),x=>Math.min(12,Math.max(0,t.getUseValue(x)))*.8-cost(t,x)).forResult();
             const card=r.cards?.[0];
             if(!card)return;
             const copy=vcard(card.name,card.nature);
@@ -100,7 +134,7 @@ export const moon={
                 game.log(c,"附加了",copy);
             }
         },
-        ai:{order:10,result:{target:2},viewHandcard:true,
+        ai:{order:10,result:{target:craftValue},viewHandcard:true,
             skillTagFilter(p,tag,t){return !!t?.hasCard(c=>get.type(c,false)==="equip"&&!c.storage?.syjsHidden,"h");}}
     },
     syjs_motor:{
@@ -150,12 +184,12 @@ export const moon={
         async content(event,e,p){
             keepTriggerLocal(event);
             const a=e.player;
-            const [b]=await choose(p,adjustTargets(e,p),"墨录：选择与使用者互相参照的目标",()=>1);
+            const [b]=await choose(p,adjustTargets(e,p),"墨录：选择与使用者互相参照的目标",
+                t=>Math.max(equalValue(p,a,t),equalValue(p,t,a)));
             if(!b)return;
-            const score=(x,y)=>get.attitude(p,x)*((Math.min(y.hp,x.maxHp)-x.hp)*2+y.countCards("h")-x.countCards("h"));
             const pair=(x,y)=>get.translation(x)+"→"+get.translation(y)+"（"+Math.min(y.hp,x.maxHp)+"体力，"+y.countCards("h")+"手牌）";
-            const best=score(a,b)>score(b,a)?1:0;
-            const n=await option(p,[pair(b,a),pair(a,b)],"墨录：调整箭头左侧角色",Math.max(score(a,b),score(b,a))<=0?2:best,true);
+            const ab=equalValue(p,a,b),ba=equalValue(p,b,a);
+            const n=await option(p,[pair(b,a),pair(a,b)],"墨录：调整箭头左侧角色",Math.max(ab,ba)<=0?2:ab>ba?1:0,true);
             if(n<0)return;
             const [t,ref]=n?[a,b]:[b,a];
             markForTurn(p,"syjs_equal_count");
@@ -179,7 +213,8 @@ export const moon={
         },
         async content(event,e,p){
             const n=batch(e,p);
-            const [t]=await choose(p,candidates(p),"洞天：对一名手牌数相同的角色使用"+n+"次随机锦囊",t=>-get.attitude(p,t));
+            const list=inpile(["trick","delay"]).map(fromLink);
+            const [t]=await choose(p,candidates(p),"洞天：对一名手牌数相同的角色使用"+n+"次随机锦囊",t=>grottoValue(p,t,list));
             if(!t)return;
             markForTurn(p,"syjs_grotto_count");
             p.logSkill("syjs_grotto",t);
@@ -198,11 +233,11 @@ export const moon={
         hiddenCard(p,name){return ["basic","trick"].includes(get.type(name))&&p.hasCard(c=>p.countCards("hs",{name:get.name(c,p)})>=2,"hs");},
         chooseButton:{
             dialog(e,p){return ui.create.dialog("观玄：使用或打出至少两张同名牌响应",[adaptCards(e,p),"vcard"],"hidden");},
-            check:()=>1,
+            check:b=>viewValue(_status.event.player,fromLink(b.link),false),
             backup(links){
                 return localChoice({viewAs:{name:links[0][2],nature:links[0][3]},position:"hs",selectCard:[2,Infinity],complexCard:true},{
                     filterCard(c,p){return ui.selected.cards.length?get.name(c,p)===get.name(ui.selected.cards[0],p):p.countCards("hs",{name:get.name(c,p)})>=2;},
-                    check(c){return ui.selected.cards.length>=2?0:9-get.value(c);}});
+                    check:adaptPayment});
             },
             prompt(links){return "选择至少两张同名牌，当"+get.translation(fromLink(links[0]))+"响应";}
         },
