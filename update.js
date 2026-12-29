@@ -232,13 +232,58 @@ async function localFile(path) {
 		throw new Error("无法读取本地文件 " + path + "，请检查存储权限");
 	}
 }
-async function verify(path, expected) {
-	if (await contentHash(await game.promises.readFile(path)) !== expected) throw new Error("文件写入后校验失败 " + path);
+// 旧版 Cordova 把 onwriteend 当成成功回调，写入失败时也可能触发它。
+// 分块串行写入，避免大文件一次跨过 WebView 桥，每一块都要等原生写入完成。
+async function writeMobile(root, dir, name, data) {
+	const parent = await mobileEntry(root, dir);
+	if (!parent.getFile) return false;
+	const entry = await new Promise((ok, fail) => parent.getFile(name, { create: true }, ok, fail));
+	if (!entry.createWriter) return false;
+	const writer = await new Promise((ok, fail) => entry.createWriter(ok, fail));
+	function writeStep(start) {
+		return new Promise((ok, fail) => {
+			writer.onerror = writer.onabort = () => fail(writer.error || new Error("手机写入中断"));
+			writer.onwriteend = () => writer.error ? fail(writer.error) : ok();
+			start();
+		});
+	}
+	const bytes = data instanceof ArrayBuffer ? data : new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice().buffer;
+	if (writer.length) await writeStep(() => writer.truncate(0));
+	const chunk = 256 * 1024;
+	for (let offset = 0; offset < bytes.byteLength; offset += chunk) {
+		if (offset) writer.seek(offset);
+		await writeStep(() => writer.write(bytes.slice(offset, offset + chunk)));
+	}
+	return true;
 }
-async function writeVerified(path, data, expected) {
+async function verify(path, expected, size) {
+	// 部分手机刚完成写入或移动时会读到旧内容。只重读一次，不能跳过整文件校验。
+	const attempts = mobileRoot() ? 2 : 1;
+	for (let attempt = 1; attempt <= attempts; attempt++) {
+		try {
+			const saved = await game.promises.readFile(path);
+			if (await contentHash(saved) === expected) return;
+			const detail = size == null ? "" : "（应写入 " + size + " 字节，读回 " + saved.byteLength + " 字节）";
+			throw new Error("文件写入后校验失败" + detail);
+		} catch (error) {
+			if (attempt === attempts) throw error;
+			await new Promise(resolve => setTimeout(resolve, 80));
+		}
+	}
+}
+async function writeVerified(path, data, expected, label) {
 	const slash = path.lastIndexOf("/");
-	await game.promises.writeFile(data, path.slice(0, slash), path.slice(slash + 1));
-	await verify(path, expected);
+	const dir = path.slice(0, slash), name = path.slice(slash + 1);
+	const root = mobileRoot();
+	try {
+		if (!root || !await writeMobile(root, dir, name, data)) {
+			const result = await game.promises.writeFile(data, dir, name);
+			if (result?.target?.error || result?.code) throw result.target?.error || result;
+		}
+		await verify(path, expected, data.byteLength);
+	} catch (error) {
+		throw new Error(label + "：" + (error?.message || "写入失败，错误码 " + (error?.code ?? error)));
+	}
 }
 async function removeFile(path) {
 	const root = mobileRoot();
@@ -268,14 +313,17 @@ async function replaceFile(row, source, hash) {
 				if (await localFile(source) === null) throw error;
 				// 部分 WebView 不支持 moveTo，直接写到刚腾出的路径。
 			}
-			if (!row.temp) return verify(row.path, hash);
+			if (!row.temp) {
+				try { return await verify(row.path, hash); }
+				catch (error) { throw new Error(row.file + "：" + (error.message || error.code || error)); }
+			}
 		}
 	}
-	await writeVerified(row.path, await game.promises.readFile(source), hash);
+	await writeVerified(row.path, await game.promises.readFile(source), hash, row.file);
 }
 async function installFiles(rows, progress, job) {
 	const changed = [];
-	const id = ".shuoye-update-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+	const id = "sy-backup-" + Date.now() + "-" + Math.random().toString(36).slice(2);
 	const dirs = new Set();
 	try {
 		// 联机下载和安装可能跨越多次启动。先确认原文件没变、所有备份都写好，再开始替换。
@@ -292,7 +340,7 @@ async function installFiles(rows, progress, job) {
 			if (hash !== row.oldHash) throw new Error(row.file + " 在下载后有变化，已保留本地文件，请重新检查");
 			if (before !== null) {
 				row.backup = CACHE + "/" + id + "-" + i + ".bak";
-				await writeVerified(row.backup, before, row.oldHash);
+				await writeVerified(row.backup, before, row.oldHash, "备份 " + row.file);
 			}
 		}
 		for (const [i, row] of rows.entries()) {
@@ -508,7 +556,7 @@ async function stageFiles(rows, release, job, progress) {
 					const data = await downloadVerifiedFile(row.file, row.hash, release, job.controller.signal);
 					checkJob(job);
 					try {
-						await writeVerified(row.temp, data, row.hash);
+						await writeVerified(row.temp, data, row.hash, "暂存 " + row.file);
 					} catch (error) {
 						await forget(row.temp);
 						throw error;
@@ -524,7 +572,7 @@ async function stageFiles(rows, release, job, progress) {
 		}
 	}
 	// 对局和自动下载都限制为单文件，避免启动检查延续到对局后仍在并行下载。
-	const limit = canInstall(job) ? (mobileRoot() ? 2 : 3) : 1;
+	const limit = canInstall(job) && !mobileRoot() ? 3 : 1;
 	await Promise.all(Array.from({ length: Math.min(limit, rows.length) }, worker));
 	if (failure) throw failure;
 	return reused;
@@ -542,13 +590,13 @@ function installedManifest(plan, previous) {
 async function applyPlan(plan, rows, previous, job, progress) {
 	const manifest = installedManifest(plan, previous);
 	const data = new TextEncoder().encode(JSON.stringify(manifest, null, 2)).buffer;
-	const temp = CACHE + "/.shuoye-update-" + Date.now() + ".json";
+	const temp = CACHE + "/sy-manifest-" + Date.now() + ".json";
 	const canDeferReload = typeof lib.status?.reload === "number" && typeof game.reload2 === "function";
 	let locked = false;
 	try {
 		const hash = await contentHash(data);
 		rows.push({ file: "manifest.json", path: ROOT + "/manifest.json", oldHash: plan.hash, temp, hash });
-		await writeVerified(temp, data, hash);
+		await writeVerified(temp, data, hash, "暂存 manifest.json");
 		for (let i = 0; !job.startup && game.importedPack && i < 50; i++) {
 			checkJob(job);
 			await new Promise(resolve => setTimeout(resolve, 300));

@@ -12061,6 +12061,9 @@ shuoye_weituan: {
                             filterCard: { cardid: links[1].cardid },
                             selectCard: [1, -1],
                             position: 'x',
+                            // 环牌已由 cardid 锁定。[1,-1] 不会自动提交，须让使用和响应事件都等确认，
+                            // 否则开启自动确认时会沿用上次的技能选择，再次弹出神核选牌框。
+                            manualConfirm: true,
                             viewAs: {
                                 name: links[0][2],
                                 nature: links[0][3],
@@ -12069,7 +12072,7 @@ shuoye_weituan: {
                         };
                     },
                     prompt(links) {
-                        return '将一张环区牌当' + (get.translation(links[0][3]) || '') + get.translation(links[0][2]) + '使用或打出';
+                        return '神核：已选环区牌' + get.translation(links[1]) + '，当' + (get.translation(links[0][3]) || '') + get.translation(links[0][2]) + '使用或打出';
                     },
                 },
                 hiddenCard(player, name) {
