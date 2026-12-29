@@ -71,9 +71,36 @@ function validManifest(m) {
 		});
 }
 
+// 十周年 UI 的 Eruda 还会异步读取 fetch 响应的副本。慢源传到一半时被取消，
+// 副本的读取也会失败，更新器接不到那个 Promise。仅在有 Eruda 时改用 XHR。
+async function requestWithXHR(url, type, ms, headers, signal) {
+	const xhr = new window.XMLHttpRequest();
+	// XHR 没有 cache: "no-store"，保留原查询参数并避免复用旧的分支清单和提交号。
+	xhr.open("GET", url + (url.includes("?") ? "&" : "?") + "_sy=" + Date.now(), true);
+	xhr.timeout = ms;
+	xhr.responseType = type === "arrayBuffer" ? "arraybuffer" : "text";
+	for (const [name, value] of Object.entries(headers ?? {})) xhr.setRequestHeader(name, value);
+	const abort = () => xhr.abort();
+	signal?.addEventListener("abort", abort);
+	try {
+		await new Promise((resolve, reject) => {
+			xhr.onload = resolve;
+			xhr.onabort = () => reject(new Error("请求已停止"));
+			xhr.ontimeout = () => reject(new Error("请求超时"));
+			xhr.onerror = () => reject(new Error("网络请求失败"));
+			xhr.send();
+		});
+		if (xhr.status < 200 || xhr.status >= 300) throw new Error("HTTP " + xhr.status);
+		return type === "json" ? JSON.parse(xhr.response) : xhr.response;
+	} finally {
+		signal?.removeEventListener("abort", abort);
+	}
+}
+
 // 超时覆盖响应体读取。老 WebView 没有 AbortSignal.timeout，也不能一直等一个坏源。
 async function request(url, type, ms, headers, signal) {
 	if (signal?.aborted) throw new Error("请求已停止");
+	if (window.eruda && typeof window.XMLHttpRequest === "function") return requestWithXHR(url, type, ms, headers, signal);
 	const controller = new AbortController();
 	const abort = () => controller.abort();
 	const timer = setTimeout(abort, ms);
