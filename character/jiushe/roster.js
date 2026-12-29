@@ -19,7 +19,14 @@ export const roster = [
     ["aio", "艾欧丽娅", "星光", "female", "wei", 3, "together winter", "png"],
 ];
 export const idOf = id => "syjs_" + id;
-export const archive = roster.map(r => r[0]).filter(id => !["moon", "ink", "nuoji"].includes(id)).map(idOf);
+// 已有作品分组的武将从「旧设」移出，两个入口共用这份名单。
+export const rosterGroups = {
+    shuoye_sort_qunyou: ["nuoji"],
+    shuoye_sort_sai: ["ink", "glory", "hunling", "ocean", "aio"],
+    shuoye_sort_tongsu: ["moon", "yuji"],
+};
+const grouped = new Set(Object.values(rosterGroups).flat());
+export const archive = roster.map(([id]) => id).filter(id => !grouped.has(id)).map(idOf);
 export function portrait(id, file) {
     return "extension/朔夜/image/" + (file.includes(".") ? file : idOf(id) + "." + file);
 }

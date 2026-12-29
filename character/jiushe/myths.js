@@ -1,5 +1,5 @@
 import { game, lib, get, ui, _status } from "noname";
-import {clearPublic, fx,consume,localChoice,put,saved,choose,all,option,cardKey,byKey,asLink,fromLink,cardMenu,markText,parent,noAnswer,inPlay } from "./common.js";
+import {clearPublic, fx,consume,localChoice,put,saved,choose,all,cardKey,byKey,asLink,fromLink,cardMenu,markText,parent,noAnswer,inPlay } from "./common.js";
 
 // 筋斗变化按当前两个牌堆的并集判断。花色不细分，各属性杀分开记录。
 function unseen(p){
@@ -45,6 +45,16 @@ function value(p,i){
         case 7:return 1+add(p,7);
         case 8:return p.getHandcardLimit();
     }
+}
+// 沿用无限手套的文字按钮面板。用原属性编号作 link，删掉前面的属性后仍能对准本项。
+async function chooseTrait(p,ids){
+    if(ids.length===1)return ids[0];
+    const pick=[8,6,5,2,3,4,7,1,0].find(i=>ids.includes(i));
+    const buttons=ids.map(i=>[String(i),`<div class="popup text textbutton syjs-nine-option">${traits[i]}　${value(p,i)}点</div>`]);
+    const result=await p.chooseButton(["九陨 · 选择一项归零并删除，数字为伤害量",[buttons,"textbutton"]],true,1)
+        .set("syjsPick",String(pick)).set("ai",b=>b.link===_status.event.syjsPick?1:0).forResult();
+    const link=String(result?.links?.[0]);
+    return ids.find(i=>String(i)===link)??pick;
 }
 async function lastHit(p,data){
     if(!data?.victim||data.done||!inPlay(data.victim))return;
@@ -155,9 +165,7 @@ export const myths={
                 return;
             }
             const ids=traits.map((s,i)=>i).filter(i=>stage[i]>=0);
-            const pick=[8,6,5,2,3,4,7,1,0].find(i=>ids.includes(i));
-            const which=await option(p,ids.map(i=>traits[i]+" · "+value(p,i)),"九陨：选择一项归零并删除，数字为伤害量",ids.indexOf(pick));
-            const i=ids[which],amount=value(p,i);
+            const i=await chooseTrait(p,ids),amount=value(p,i);
             stage[i]=-1;
             put(p,"syjs_nine",stage,true);
             game.log(p,"删除了","#y"+traits[i],"，减少了","#y"+amount);
