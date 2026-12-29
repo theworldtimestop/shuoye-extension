@@ -21,8 +21,8 @@ function primePurple(wave){
 }
 let reducedMotion;
 const reduced=()=>(reducedMotion??=globalThis.matchMedia?.("(prefers-reduced-motion: reduce)"))?.matches;
-// 现版五条悟与 iF 沿用本体动画开关。玩家可单独关闭旧设演出。
-const active=wave=>!document.hidden&&(wave?.modern ? lib.config.animation!==false&&!reduced() : lib.config.extension_朔夜_jiushe_fx!==false);
+// 旧设特效默认播放，现版五条悟与 iF 仍沿用本体动画和减少动态效果设置。
+const active=wave=>!document.hidden&&(!wave?.modern||(lib.config.animation!==false&&!reduced()));
 const slow=()=>lib.config.low_performance || reduced();
 // 空闲时分别预绘。万我只画一次通用牌框和中文牌名，不逐张加载整个牌池。
 const readyCards=new Set(),queuedCards=new Set();

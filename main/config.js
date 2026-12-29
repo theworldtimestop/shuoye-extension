@@ -61,15 +61,6 @@ export const config = {
             }
         },
     },
-    jiushe_fx: {
-        name: "旧设技能特效",
-        init: true,
-        intro: "控制本次收录的16张卡的技能演出，包括群友、同素异形、赛尔号分包的三张。仅影响本机，关闭后仍正常结算。",
-        onclick(enabled) {
-            game.saveExtensionConfig("朔夜", "jiushe_fx", enabled);
-            if (!enabled) lib.syjs?.stop?.(true);
-        },
-    },
     spine_enabled: {
         name: "骨骼动画",
         init: true,
