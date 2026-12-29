@@ -15,7 +15,7 @@ import translates from "./translate.js";
 import characterIntros from "./intro.js";
 import characterFilters from "./characterFilter.js";
 import characterTitles from "./characterTitle.js";
-import characterReplaces from "./characterReplace.js";
+import createCharacterReplaces from "./characterReplace.js";
 import dynamicTranslates from "./dynamicTranslate.js";
 import voices from "./voices.js";
 import { characterSort, characterSortTranslate } from "./sort.js";
@@ -87,7 +87,7 @@ export const characterReady = game.import("character", function () {
 		},
 		dynamicTranslate: { ...dynamicTranslates, ...mb.dynamicTranslates, ...puni.dynamicTranslates },
 		characterIntro: { ...altair.intros, ...characterIntros, ...wjIntros, ...izIntros, ...hyIntros, ...syd.intros, ...lsj.intros, ...mb.intros, ...puni.intros },
-		characterReplace: { ...characterReplaces },
+		characterReplace: createCharacterReplaces(lib.characterReplace),
 		card: { ...mb.cards, ...altair.cards, ...cards, ...wjCards, ...izCards },
 		skill: { ...altair.skills, ...skills, ...epicSkills, ...wjSkills, ...izSkills, ...hySkills, ...syd.skills, ...lsj.skills, ...mb.skills, ...puni.skills },
 		translate: { ...altair.translates, ...translates, ...epicTranslates, ...wjTranslates, ...voices, ...characterSortTranslate, ...izTranslates, ...hyTranslates, ...syd.translates, ...lsj.translates, ...mb.translates, ...puni.translates },
