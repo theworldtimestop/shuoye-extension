@@ -109,10 +109,16 @@ const quModeAllow = [
 	"shuoye_chunyeying",
 ];
 
+// 客机收到房主的模式后，选将和技能结算应使用同一条房间规则。
+function isYangMode() {
+	if (game.online && typeof _status.shuoyeQumoshi === "boolean") return _status.shuoyeQumoshi;
+	return lib.config.extension_朔夜_qumoshi;
+}
+
 const characterFilters = {};
 for (const name of [...Object.keys(characters), ...Object.keys(epicCharacters), "shuoye_altair", "shuoye_v", "shuoye_mieba", "shuoye_mieba_boss", "shuoye_sp_shuoye"]) {
 	characterFilters[name] = () => {
-		if (lib.config.extension_朔夜_qumoshi) {
+		if (isYangMode()) {
 			return quModeAllow.includes(name);
 		}
 		if (banCharacters.includes(name)) {
@@ -126,7 +132,7 @@ for (const name of [...Object.keys(characters), ...Object.keys(epicCharacters), 
 // 只能通过【一念】变身进入；开启「李信调试」后才作为可选武将显示。
 for (const name of ["shuoye_lx_guang", "shuoye_lx_an"]) {
 	characterFilters[name] = () => {
-		if (lib.config.extension_朔夜_qumoshi) {
+		if (isYangMode()) {
 			return false;
 		}
 		// 录像复现时保持可见：否则关掉「李信调试」后候选池会少两个，选将结果顺位错位
@@ -139,7 +145,7 @@ for (const name of ["shuoye_lx_guang", "shuoye_lx_an"]) {
 
 // 【维吉尔】数据在 weijier.js，不在上面的遍历里，这里单独登记：计入「禁顶阴」、阳间模式禁用
 characterFilters.shuoye_weijier = () => {
-	if (lib.config.extension_朔夜_qumoshi) return false;
+	if (isYangMode()) return false;
 	return !lib.config.extension_朔夜_jinmiao;
 };
 // 【魔影】/「V」为召唤物：不进选将池
