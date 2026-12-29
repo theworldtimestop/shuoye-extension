@@ -59,7 +59,7 @@ export const identity={
     syjs_trust:{
         trigger:{global:"phaseBegin"},forced:true,
         mark:true,marktext:"辩",
-        intro:{content(v,p){return "已托管 "+p.countMark("syjs_morph")+" / "+game.countPlayer()+" 次<br>本回合获得："+(v?get.translation(v):"无");}},
+        intro:{content(v,p){return "已托管 "+p.countMark("syjs_morph")+" / "+game.countPlayer()+" 次<br>本回合获得："+(v?lib.syjs.links.learned(v):"无");}},
         async content(event,e,p){
             p.removeAdditionalSkill("syjs_last");
             const pool=Array.from(new Set(all().filter(t=>t!==p).flatMap(learnable))).filter(s=>!p.hasSkill(s)&&s!=="syjs_trust");
@@ -150,7 +150,7 @@ export const identity={
         }
     },
     syjs_u:{
-        enable:"chooseToUse",marktext:"U",intro:{content:"持有#枚【U】。达到10点体力上限时变身。"},
+        enable:"chooseToUse",marktext:"U",intro:{content:v=>"持有"+(v||0)+"枚"+lib.syjs.links.markU+"。达到10点体力上限时变身。"},
         filter(e,p){return !p.hasSkill("syjs_u_used")&&uCount(p)>0&&available(e,p).length>0;},
         hiddenCard(p,name){return !p.hasSkill("syjs_u_used")&&get.type(name)!=="equip"&&get.cardNameLength({name})<=Math.min(4,uCount(p));},
         chooseButton:{

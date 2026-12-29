@@ -113,7 +113,10 @@ export async function adjustHand(p, n) {
     if (d > 0) await p.draw(d);
     else if (d < 0) await p.chooseToDiscard("h", -d, true);
 }
-export function markText(cards) { return cards.map(c => "【" + get.translation(c) + "】").join("、"); }
+export function markText(cards) {
+    // 这里只列牌名。传入 isCard 会让本体在属性杀后面附加虚拟牌的花色。
+    return cards.map(c => "【" + get.translation(typeof c === "string" ? c : {name:c.name,nature:c.nature}) + "】").join("、");
+}
 // 转化保留使用牌事件、牌的实体、目标和响应关系。不可把原实体的 isCard 继承到新牌。
 export function rewrite(e, c) {
     const raw = e.card;

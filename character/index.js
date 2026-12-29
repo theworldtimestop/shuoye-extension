@@ -29,7 +29,8 @@ import { characters as izCharacters, cards as izCards, skills as izSkills, trans
 // 【混元天尊】并入本包（角色/技能/翻译/换肤/特效见 hunyuantianzun.js）
 import { characters as hyCharacters, skills as hySkills, translates as hyTranslates, intros as hyIntros, titles as hyTitles, substitutes as hySubstitutes } from "./hunyuantianzun.js";
 
-game.import("character", function () {
+// 本体在 game.import 返回的 Promise 完成后才把武将包写入 lib.imported.character。
+export const characterReady = game.import("character", function () {
 	const shuoye = {
 		name: "shuoye",
 		connect: true,

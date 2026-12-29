@@ -554,6 +554,78 @@ function shuoyeInstallIfPoptipStyle() {
     }
 }
 
+// 联机直启会跳过模式选择页。脚本加载和 game.import 注册都结束后才能让本体扫描武将包。
+let characterLoad;
+const moduleReadError = /failed to fetch dynamically imported module|importing a module script failed|error loading dynamically imported module|failed to load module script/i;
+async function loadShuoyeCharacters() {
+    if (_status.reloading) return;
+    let failedScript = "";
+    function noteFailure(entries) {
+        for (const entry of entries) {
+            if (!(entry.responseStatus >= 400)) continue;
+            let path;
+            try { path = decodeURI(entry.name).split("?")[0]; } catch { continue; }
+            const file = path.split("/extension/朔夜/")[1];
+            if (file?.endsWith(".js")) failedScript = "\n" + file + "（" + entry.responseStatus + "）";
+        }
+    }
+    try {
+        let pack;
+        try {
+            pack = await import("../character/index.js");
+        } catch (error) {
+            // WebView 可能记住本页失败的模块请求。只重试读取失败，注册失败不能再跑一次。
+            if (_status.reloading) return;
+            if (!moduleReadError.test(error?.message)) throw error;
+            await new Promise(resolve => setTimeout(resolve, 160));
+            if (_status.reloading) return;
+            // 浏览器常只报入口 URL。仅在重试期间记录本扩展实际读取失败的脚本。
+            let observer;
+            try {
+                observer = new PerformanceObserver(list => noteFailure(list.getEntries()));
+                observer.observe({ entryTypes: ["resource"] });
+            } catch {} // 旧 WebView 不支持时仍可重试
+            try {
+                pack = await import("../character/index.js?shuoye-retry");
+            } finally {
+                try { noteFailure(observer?.takeRecords?.() || []); } catch {}
+                observer?.disconnect?.();
+            }
+        }
+        await pack.characterReady;
+        lib.translate.shuoye_character_config = "朔夜";
+    } catch (error) {
+        if (_status.reloading) return;
+        console.error("[朔夜] 武将包导入失败", error);
+        // 启动时弹系统对话框会阻塞其他扩展和本体的超时检查。等本体完成初始化再报告。
+        const report = () => {
+            if (_status.reloading) return;
+            let detail = error?.message || String(error);
+            if (moduleReadError.test(detail)) {
+                detail = "武将脚本或依赖文件读取失败。请到「扩展 → 朔夜 → 检查更新」修复后重启。" + failedScript;
+            }
+            alert("『朔夜』武将包导入失败\n" + detail);
+        };
+        if (Array.isArray(lib.onfree)) lib.onfree.push(report);
+        else report();
+    }
+}
+
+function registerShuoyeCharacters() {
+    const task = characterLoad ??= loadShuoyeCharacters();
+    // 与本体 game.import("character", ...) 同一队列。提前加入，避免本体收集任务时
+    // index.js 还没执行。其他扩展和本体包可并行加载，非标准启动流程则直接等待。
+    if (Array.isArray(_status.extensionLoading) && Array.isArray(lib.onload)) {
+        const importing = _status.importing ??= {};
+        const pending = importing.character ??= [];
+        if (Array.isArray(pending)) {
+            if (!pending.includes(task)) pending.push(task);
+            return;
+        }
+    }
+    return task;
+}
+
 export async function precontent() {
     // 【兼容一中杀】一中杀重写的 loseHp 内容会 broadcast 一个调用 game.yzs_playAudio 的函数。
     // 若一中杀未加载/未定义该函数，客机执行 loseHp 广播时会报 game.yzs_playAudio is not a function。
@@ -747,16 +819,7 @@ export async function precontent() {
             img.src = lib.assetURL + path;
         }
     } catch (e) {}
-    Promise.all([
-        import("../character/index.js"),
-    ])
-        .then(() => {
-            lib.translate.shuoye_character_config = "朔夜";
-        })
-        .catch(err => {
-            alert("『朔夜』扩展导入失败", err);
-            console.error("Error:『朔夜』扩展导入失败" + err.message);
-        });
+    const characters = registerShuoyeCharacters();
 
     game.playshuoyeMP4 = function (name, time, book, player, mute) {
         if (!game.getFileList || !player || !player.node || !player.node.avatar) return;
@@ -1786,5 +1849,5 @@ export async function precontent() {
         console.error("[朔夜] 淘汰赛模式注册失败", e);
     }
 
-    
+    if (characters) await characters;
 }

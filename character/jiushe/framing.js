@@ -51,6 +51,9 @@ export function framingCSS(){
         css+=layers.join(',')+'{background-size:'+s+'% auto!important;background-position:'+x+'% '+y+'%!important;background-repeat:no-repeat!important}\n';
     }
     return css+`
+#window noname-poptip[poptip^="syjs_link_"]{cursor:pointer;white-space:nowrap;text-underline-offset:0.14em}
+#window > #poptip.syjs-tip{background-color:#202631}
+#window > #poptip.syjs-tip .text{line-height:1.45}
 .card.syjs-backed {background:repeating-linear-gradient(45deg,#1b232e 0 3px,#232e37 4px 5px)!important;color:#efdcb7!important}
 .card.syjs-backed>* {visibility:hidden!important}
 .card.syjs-backed::before {content:"符";position:absolute;inset:7px;outline:1px solid #aa7b4d;outline-offset:2px;border:1px solid #c99456;display:grid;place-items:center;font:bold 44px KaiTi,serif;color:#954131;background:radial-gradient(ellipse,#f4d098,#d0a668 67%,#8d5b36)}

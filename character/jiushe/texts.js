@@ -58,24 +58,116 @@ const aliases = {
     u_gain:"u", u_change:"u", change:"transform", nine_caps:"nine", nine_stats:"nine", nine_last:"nine", reflect:"dream", floor:"dream", tear_limit:"tears", border_use:"border",
     first:"together", reorder:"together", rescue:"together", round_reset:"together", trace:"seal", uncover:"seal",
 };
-export function translations(){
+// 在加载武将包时才生成原生词条。卡面原文和离线图鉴仍可直接读 rules。
+// 单独的词条类型保留【】、[] 或无括号的原样，也不把同名标记加入全局规则列表。
+export function createLinks(lib,get) {
+    const tips=lib.poptip;
+    if(!tips?.addType)return {
+        learned:s=>get.translation(s),
+        summon:"【唤剑】", markU:"【U】"
+    };
+    const cache=new Map();
+    const type=tips.addType("syjs");
+    function link(key,label,info,dialog){
+        const id="syjs_link_"+key;
+        if(cache.has(id))return cache.get(id);
+        tips.add({id,type,name:label,info,dialog(popup){
+            popup.classList.add("syjs-tip");
+            if(dialog)return dialog(popup);
+            popup._place_text=popup.add('<div class="text">'+info+'</div>');
+            return popup;
+        }});
+        // 选将提示挂载前也要能读到原文，挂载后由本体填入同一段文字。
+        const html='<noname-poptip poptip="'+id+'">'+label+'</noname-poptip>';
+        cache.set(id,html);
+        return html;
+    }
+    function openSkill(key,label,id,name,body){
+        return link(key,label,body,dialog=>{
+            dialog.add('<div class="text center">【'+name+'】</div>');
+            dialog._place_text=dialog.add('<div class="text">'+(lib.translate[id+"_info"]||body)+'</div>');
+            return dialog;
+        });
+    }
+    function skill(key,label="【"+definitions[key][0]+"】"){
+        const [name,body]=definitions[key];
+        return openSkill(key,label,"syjs_"+key,name,body);
+    }
+    // 按牌的内部名打开本体卡牌详情，避免同名牌混用。
+    function cardLink(key,label,id,note=""){
+        return link(key,label,note,dialog=>{
+            if(note)dialog.add('<div class="text">'+note+'</div>');
+            const showCard=tips.createDialog.get("cardDialog");
+            if(showCard && lib.card[id]){
+                showCard(dialog,id);
+                // nodeintro 会改写弹窗 id，还原后才能沿用朔夜的词条层级。
+                dialog.id="poptip";
+            }else dialog.add('<div class="text">'+(lib.translate[id+"_info"]||label)+'</div>');
+            return dialog;
+        });
+    }
+    const water="【浮生若梦】置于武将牌上的牌。同名转化牌或虚拟牌被使用时，明置所有同名【水】，本次只获得1点护甲。从下一张同名牌起才可用新明置的【水】追加结算或令其无效。";
+    const armor=lib.translate.rule_hujia_info||"每点护甲可抵挡1点伤害，不影响手牌上限。";
+    const blue=link("blue","[苍]","魏·旧五条悟用【苍】放在角色身上的标记。发动【赫】时，逆时针路径上有标记的角色同时引爆，每枚造成2点伤害，随后移去标记。五条悟本人因此至多受1点伤害，上下家各受他原本的引爆伤害。");
+    const trust=skill("trust"), block=skill("block"), unyield=skill("unyield","[不屈]");
+    const markInfo="【兽终】的标记。消耗的枚数等于所选牌的牌名字数，至多4枚。变身后，剩余标记交由【终极】使用。";
+    const tokens={
+        "【辩阴】":trust,
+        "【难出】":block,
+        "【诺】":link("nuo","【诺】","诺鸡发动【离鸡】后的名字。性别改为女，保留最后随机获得的技能，失去"+trust+"，获得"+block+"。"),
+        "【是】":link("yes","【是】","选择接受【辩阴】的托管。你摸一张牌，由系统代为操作至当前回合结束，期间不能手动取消。只有你会被托管。"),
+        "【法怨】":skill("grudge"),
+        "扶摇":skill("wind","扶摇"),
+        "[不屈]":unyield,
+        "[U]":link("u","[U]",markInfo),
+        "[水淹七军]":cardLink("flood","[水淹七军]","shuoye_lx_shuiyan"),
+        "[兽之七冠]":cardLink("crown","[兽之七冠]","shuoye_shouzhizhiguan","【末那识·十六夜残花】只进行一次即时判定，不摸牌，也不把牌置入判定区。"),
+        "[获得/交给]":link("direction","[获得/交给]","五条悟选择统一的收牌或给牌方向。每人从手牌和装备区中随机转移一张。给牌不足时，随机选出等量收牌人。"),
+        "[苍]":link("azure","[苍]","群·旧五条悟发动【反转】时，所选角色收到的牌获得此标记。兼有[赫]的牌成为[茈]。标记在牌进入弃牌堆时清除。"),
+        "[赫]":link("scarlet","[赫]","群·旧五条悟发动【反转】时，所选角色给出的牌获得此标记。兼有[苍]的牌成为[茈]。标记在牌进入弃牌堆时清除。"),
+        "[茈]":link("violet","[茈]","同时带有[苍]和[赫]的牌。按使用前的[茈]数加1确定需要的闪数和伤害翻倍次数。例如有两张[茈]时使用其中一张，需3张闪，基础1点伤害翻至8点。"),
+        "【水】":link("water","【水】",water),
+        "[水]":link("square_water","[水]",water),
+        "【泪】":link("tears","【泪】","由【碧海潮生】或【浩露倾天】置于武将牌上的牌。除沧岚外，持有者不能回复体力，对其他角色造成伤害或令其失去体力时至多为1点。"),
+        "【绝毁伤害】":link("absolute","【绝毁伤害】","无法被免疫、转移或减少。按朔夜的绝毁规则，结算后体力低于0的角色死亡。体力恰为0时仍可依靠"+unyield+"存活。"),
+        "护甲":link("armor","护甲",armor),
+        "护盾":link("shield","护盾",armor),
+        "重铸":link("recast","重铸","将指定的牌置入弃牌堆，然后摸等量的牌。"),
+        "扣置牌":link("sealed","扣置牌","【符蛊】扣置的牌计入手牌数。收牌人看不到原牌，可按声明的牌名使用、打出或重铸。进入弃牌堆时展示原牌。"),
+        "应变效果":link("adapt","应变效果","【观玄】按响应所用的牌数，为下一张牌随机选取不同且适用的应变效果，例如摸牌、增伤或增减目标。无需满足应变条件。"),
+        "底牌":link("original","底牌","本次用牌所用的实体牌。转化结果与实体牌不同时，结算后另视为依次使用各张底牌，不移动原来的实体牌。能使用的必须重新选择合法目标使用，不能使用的跳过。"),
+    };
+    function describe(key,text){
+        return text.replace(/【[^【】：]+】|\[[^\]]+\]|扶摇(?=：)|护甲|护盾|重铸|扣置牌|应变效果|底牌/g,s=>
+            s==="[苍]"&&(key==="blue"||key==="red") ? blue : tokens[s]||s);
+    }
+    // 【辩阴】会随机获得技能，同一项在本机只注册一次。
+    function learned(id){
+        const name=get.plainText(get.translation(id)), info=lib.translate[id+"_info"];
+        if(!info)return name;
+        return openSkill("learned_"+encodeURIComponent(id),name,id,name,info);
+    }
+    return {describe,learned,summon:skill("summon"),markU:link("mark_u","【U】",markInfo)};
+}
+const definitions={
+    ...rules,
+    playseal:["用符","将一张扣置牌当作声明的牌使用或打出。拥有【法怨】时可改用自己记录的任一牌名。"],
+    reseal:["重铸","出牌阶段，你可重铸一张扣置牌。"],
+    unyield:["不屈","当你的体力值低于1时，每差1点翻开一张牌置于武将牌上。若这些牌的点数各不相同，你不会进入濒死状态。回复体力时移去对应数量的牌。"],
+};
+export function translations(describe=(_,text)=>text){
     const entries = {};
-    for (const [id, [name, desc]] of Object.entries({
-        ...rules,
-        playseal:["用符","将一张扣置牌当作声明的牌使用或打出。拥有【法怨】时可改用自己记录的任一牌名。"],
-        reseal:["重铸","出牌阶段，你可重铸一张扣置牌。"],
-        unyield:["不屈","当你的体力值低于1时，每差1点翻开一张牌置于武将牌上。若这些牌的点数各不相同，你不会进入濒死状态。回复体力时移去对应数量的牌。"],
-    })) {
+    for (const [id, [name, desc]] of Object.entries(definitions)) {
         entries["syjs_"+id]=name;
-        entries["syjs_"+id+"_info"]=desc;
+        entries["syjs_"+id+"_info"]=describe(id,desc);
     }
     for (const [id,name] of Object.entries(extra)) entries["syjs_"+id]=name;
     for (const [id,source] of Object.entries(aliases)){
         entries["syjs_"+id]=rules[source][0];
-        entries["syjs_"+id+"_info"]=rules[source][1];
+        entries["syjs_"+id+"_info"]=entries["syjs_"+source+"_info"];
     }
     Object.assign(entries,{
-        syjs_cover_info:"此牌已被扣置。可按声明牌名使用、打出或重铸，进入弃牌堆时展示原牌。",syjs_cover_bg:"符",
+        syjs_cover_info:describe("cover","此牌已被扣置。可按声明牌名使用、打出或重铸，进入弃牌堆时展示原牌。"),syjs_cover_bg:"符",
         syjs_as_sha:"拥君·杀",syjs_as_shan:"拥君·闪",syjs_yin_bg:"念",syjs_azure_mark_bg:"苍",
         syjs_before_bg:"前",syjs_adapt_fire_bg:"玄",syjs_sky_bg:"破",syjs_transform_bg:"变",syjs_together_bg:"偕",syjs_dream_bg:"水",
         syjs_delay_bg:"境",syjs_drop_bg:"泪",syjs_morph_bg:"离",syjs_nine_bg:"陨",syjs_seal_bg:"符",syjs_genius_bg:"才",

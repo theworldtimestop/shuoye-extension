@@ -116,7 +116,7 @@ export const warriors={
     },
     syjs_summon_track:{trigger:{global:"damageEnd"},forced:true,silent:true,
         filter:e=>e.source===e.player,async content(event,e){e.player.addTempSkill("syjs_selfhit",{global:"phaseAfter"});}},
-    syjs_selfhit:{charlotte:true,mark:true,marktext:"反",intro:{content:"本回合已对自己造成伤害，不能响应【唤剑】持有者的牌。"}},
+    syjs_selfhit:{charlotte:true,mark:true,marktext:"反",intro:{content:()=>"本回合已对自己造成伤害，不能响应"+lib.syjs.links.summon+"持有者的牌。"}},
     syjs_summon_ban:{trigger:{player:"useCard"},forced:true,silent:true,
         async content(event,e){e.directHit.addArray(all().filter(t=>t.hasSkill("syjs_selfhit")||t.getHistory("damage",d=>d.source===t).length));}},
     syjs_paradise:{
