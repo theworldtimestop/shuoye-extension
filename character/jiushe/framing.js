@@ -34,7 +34,7 @@ export const frames={
     gojo:[130,48,32], satoru:[372,31,37], laoxin:[258,32,0],
     nuoji:[149,49,12], hunling:[124,50,30], moon:[139,46,8], frog:[133,28,0],
     lambda:[136,35,70], ink:[145,57,20], yuji:[148,59,3], ocean:[147,57,60],
-    glory:[143,46,38], wukong:[141,44,60], aio:[400,48,41],
+    glory:[143,46,38], wukong:[141,44,100], aio:[400,48,41],
 };
 export function framingCSS(){
     let css=skillLabelCSS();
@@ -51,6 +51,9 @@ export function framingCSS(){
         css+=layers.join(',')+'{background-size:'+s+'% auto!important;background-position:'+x+'% '+y+'%!important;background-repeat:no-repeat!important}\n';
     }
     return css+`
+/* 悟空的竖框贴底取景。方形小头像少上移一点，避免切到头冠。 */
+:is(.player.minskin,.player:not(.fullskin,.fullskin2),#historybar) :is(.avatar,.avatar2):not(.primary-avatar,.deputy-avatar)[style*="syjs_wukong.webp"],
+.button.character:not(.longcharacter,.buttons > .button,.decadeUI)[style*="syjs_wukong.webp"]{background-position-y:70%!important}
 #window noname-poptip[poptip^="syjs_link_"]{cursor:pointer;white-space:nowrap;text-underline-offset:0.14em}
 #window > #poptip.syjs-tip{background-color:#202631}
 #window > #poptip.syjs-tip .text{line-height:1.45}
