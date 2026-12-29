@@ -1,6 +1,6 @@
 import { lib, game, _status } from "noname";
 import { track } from "./state.js";
-import { render, duration } from "./art.js";
+import { render, duration, tracks } from "./art.js";
 import { purpleStamp, purpleImpact } from "./arcana.js";
 
 // 只广播角色和可序列化的数值，由每台机器根据自己的座次和缩放定位。
@@ -53,8 +53,8 @@ function primeCard(key,wave){
 }
 export function primeStaff(modern=false){
     const wave=modern?{modern:true}:0;
-    if(modern)primeCard("wanwoCard",wave);
     primeCard("staffGain",wave);
+    primeCard(modern?"wanwoCard":"transform",wave);
 }
 const position=t=>t?.dataset?.position;
 const seen=(el)=>el?.isConnected&&el.clientWidth>1;
@@ -65,18 +65,20 @@ function anchor(p,box){
     const rect=el.getBoundingClientRect();
     return [rect.left+rect.width*.5-box.left,rect.top+rect.height*.48-box.top];
 }
-// 装备、回手、领牌只在头像附近绘制。按头像宽度取景，牌向桌内展开，给万我的徽记留出位置。
-function staffBox(s){
+// 孙悟空的近景共用一块画布，连播时不在头像和全屏之间反复更换尺寸。
+function staffBox(s,mount=true){
     const node=seen(s.p.node?.avatar)?s.p.node.avatar:s.p;
     if(!seen(node))return;
     const r=node.getBoundingClientRect(),x=r.left+r.width*.5,y=r.top+r.height*.48;
     const size=Math.min(1.2,Math.max(.48,r.width/160));
-    const side=s.key==="staffEquip"?0:x<innerWidth/2?90:-90;
+    const side=(x<innerWidth/2?1:-1)*(s.monkey?42:90);
     const a=[480-side,280+(y<innerHeight/2?-1:1)];
-    const width=side?580:416,height=side?540:416;
+    const width=s.monkey?696:580,height=540;
     const left=Math.round(x-(width/2-side)*size),top=Math.round(y-(height/2+a[1]-280)*size);
-    layer.style.width=width*size+"px";layer.style.height=height*size+"px";
-    layer.style.transform="translate("+left+"px,"+top+"px)";
+    if(mount){
+        layer.style.width=width*size+"px";layer.style.height=height*size+"px";
+        layer.style.transform="translate("+left+"px,"+top+"px)";
+    }
     return {a,size,width,height};
 }
 export function stop(archiveOnly=false){
@@ -91,28 +93,41 @@ export function stop(archiveOnly=false){
 }
 function tick(now){
     raf=0;
-    if(!shots.length || document.hidden || !layer?.isConnected){stop();return;}
+    if(!shots.length || document.hidden || !layer?.isConnected || surface.isContextLost?.()){stop();return;}
+    for(let i=shots.length-1;i>=0;i--){
+        const s=shots[i];
+        if(now-s.start>=s.ms||!active(s.wave))shots.splice(i,1);
+    }
+    if(!shots.length){stop();return;}
     const low=slow(),purple=shots.some(s=>s.key==="burst"),gap=now-frameTime;
-    if(frameTime&&gap<(low?(purple?31:40):15)){raf=requestAnimationFrame(tick);return;}
+    const first=shots[0],monkey=shots.every(s=>s.monkey);
+    const crowded=monkey&&shots.length>1;
+    const interval=low?(purple?31:40):(crowded||monkey&&thin?30:15);
+    if(frameTime&&gap<interval){raf=requestAnimationFrame(tick);return;}
     // 连续两帧超出预算才降档。短暂连击不反复缩放画布，也不拉长演出或等待结算。
-    if(purple&&!low&&!thin){
-        lateFrames=frameTime&&gap>27&&gap<220?lateFrames+1:0;
+    if((purple||monkey)&&!low&&!thin){
+        lateFrames=frameTime&&gap>(crowded?46:27)&&gap<220?lateFrames+1:0;
         if(lateFrames>=2)lightUntil=now+6000;
-        if(shots.length>1||now<lightUntil)thin=true;
+        if((purple&&shots.length>1)||now<lightUntil)thin=true;
     }
     frameTime=now;
-    const local=shots.length===1&&shots[0].local&&staffBox(shots[0]);
+    const local=first.local&&(shots.length===1||monkey&&shots.every(s=>s.local&&s.p===first.p))&&staffBox(first);
     if(!local&&layer.style.transform){
         layer.style.width="100vw";layer.style.height="100vh";layer.style.transform="";
     }
     const box=local?null:layer.getBoundingClientRect(),w=local?960:box.width,h=local?560:box.height;
     if(!w||!h){stop();return;}
     // 限制高分辨率机器的总像素。连触发只复用一个画布和一条 RAF。
-    const limit=purple||thin?(low||thin?620000:1080000):(low?940000:2750000);
-    const d=local?local.size*Math.min(window.devicePixelRatio||1,low?1:1.25):
-        Math.min(window.devicePixelRatio||1,low||thin?1:1.5,Math.sqrt(limit/(w*h)));
-    const wi=Math.round((local?local.width:w)*d),hi=Math.round((local?local.height:h)*d);
-    if(layer.width!==wi||layer.height!==hi){layer.width=wi;layer.height=hi;}
+    // 跨座位的棍影仍按桌面坐标命中，限制实际分配的像素。降档时只减细节，不再重建画布。
+    const limit=monkey ? (low?480000:860000)
+        : purple||thin ? (low||thin?620000:1080000) : (low?940000:2750000);
+    const width=local?local.width:w,height=local?local.height:h;
+    const density=local ? local.size*Math.min(window.devicePixelRatio||1,low?1:1.25)
+        : Math.min(window.devicePixelRatio||1,low||thin&&!monkey?1:1.5);
+    const d=Math.min(density,Math.sqrt(limit/(width*height)));
+    const wi=Math.round(width*d),hi=Math.round(height*d);
+    if(layer.width!==wi)layer.width=wi;
+    if(layer.height!==hi)layer.height=hi;
     surface.setTransform(d,0,0,d,local?(wi-w*d)/2:0,local?(hi-h*d)/2:0);
     surface.clearRect(0,0,w,h);
     // 自身引爆时，上下家可能也是下一处引爆点。每帧对同一座位只读取一次布局。
@@ -124,14 +139,24 @@ function tick(now){
     };
     for(let i=0;i<shots.length;){
         const s=shots[i],t=(now-s.start)/s.ms;
-        if(t>=1||!active(s.wave)){shots.splice(i,1);continue;}
-        if(t>=0){
+        if(t>0){
             const a=point(s.p),targets=s.ts.map(point);
             surface.save();
             try{
-                const shot={w,h,a,b:targets[0]||a,targets,key:s.key,n:s.n,pulses:s.pulses,style:s.wave?.style,t,low:low||thin&&s.key==="burst"||shots.length>=3,seed:s.seed};
+                const shot={w,h,a,b:targets[0]||a,targets,key:s.key,n:s.n,pulses:s.pulses,style:s.wave?.style,t,low:low||thin&&(s.key==="burst"||s.monkey)||shots.length>=3,seed:s.seed};
+                // 跨座位的棍影加入时，近景仍保持同一尺寸和中心，不随整桌画布突然放大。
+                if(!local&&s.monkey&&s.local){
+                    const frame=staffBox(s,false);
+                    if(frame){
+                        surface.translate(a[0],a[1]);
+                        surface.scale(frame.size,frame.size);
+                        surface.translate(-frame.a[0],-frame.a[1]);
+                        shot.a=shot.b=frame.a;shot.w=960;shot.h=560;shot.targets=[];
+                    }
+                }
                 if(s.key==="wanwoCard")shot.paint=lib.shuoyeArt?.paint;
                 render(surface,shot);
+                if(layer.style.visibility==="hidden")layer.style.visibility="";
             }catch(error){
                 console.error("[朔夜] 旧设演出 "+s.key,error);
                 shots.splice(i,1);continue;
@@ -180,7 +205,9 @@ export function play(key,p,ts=[],n=1,wave=0){
 }
 function queueShot(key,p,ts,n,wave){
     if(!active(wave)||!p||!document.body)return;
-    const warmKey=key.startsWith("staff")?"staffGain":key==="wanwoCard"?key:null;
+    // 客机未必执行武将的技能 init，收到开局装备时也可预绘下一次煞变。
+    if(key==="staffEquip"&&!wave?.modern)primeCard("transform",wave);
+    const warmKey=key.startsWith("staff")?"staffGain":(key==="wanwoCard"||key==="transform"?key:null);
     const coldCard=warmKey&&!readyCards.has(warmKey);
     if(coldCard)readyCards.add(warmKey);
     if(key==="burst"||key==="blue"&&!wave?.modern)primePurple(wave);
@@ -188,7 +215,8 @@ function queueShot(key,p,ts,n,wave){
         layer=document.createElement("canvas");
         layer.className="syjs-film";
         layer.setAttribute("aria-hidden","true");
-        layer.style.cssText="position:fixed;inset:0;width:100vw;height:100vh;z-index:11000;pointer-events:none;background:transparent;contain:strict";
+        // 首帧完成前不合成空画布，尤其是联机开局同时领牌和装备时。
+        layer.style.cssText="position:fixed;inset:0;width:100vw;height:100vh;z-index:11000;pointer-events:none;background:transparent!important;contain:strict;visibility:hidden";
         // 本体可给 body 单独缩放。以视口为根，与武将的 getBoundingClientRect 坐标一致。
         document.documentElement.appendChild(layer);
         surface=layer.getContext("2d",{alpha:true});
@@ -212,8 +240,9 @@ function queueShot(key,p,ts,n,wave){
     const seed=[...key].reduce((a,c)=>(a*31+c.charCodeAt(0))&65535,71);
     const pulses=purple?pulseList(targets,n,wave):undefined;
     const ms=wave?.ms||duration(key)*(reduced() ? .55 : 1);
-    const local=key==="staffEquip"||key==="staffReturn"||key==="staffGain"||key==="wanwoCard";
-    shots.push({key,p,ts:targets,n,wave,ms,pulses,seed,start:now,local});
+    const monkey=tracks.wukong.includes(key);
+    const local=["staffEquip","staffReturn","staffGain","wanwoCard","transform","sage"].includes(key);
+    shots.push({key,p,ts:targets,n,wave,ms,pulses,seed,start:now,local,monkey});
     if(shots.length>(slow()?2:4))shots.shift();
     // 来不及预绘时，只把首次画布分配让给空闲帧。沿用原起始时间，发牌与结算继续进行。
     if(!raf&&coldCard){

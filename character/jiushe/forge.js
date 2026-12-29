@@ -1,4 +1,4 @@
-import { PI, TAU, sin, cos, mix, frac, smooth, tint } from "./painter.js";
+import { PI, TAU, sin, cos, mix, frac, smooth, tint, stage } from "./painter.js";
 const gold="#ffc85c",cream="#fff1c7",blue="#8ae9ff",fire="#ff5030",white="#fffcfc";
 function cog(d,x,y,r,teeth,rotation,bevel=false){
     const {c,at,ring,gradient,poly,line,dot,glow,star,low}=d;
@@ -252,24 +252,53 @@ function cloud(d,x,y,s,a){
         d.glyph("M-7 -3 C5 -15 12 2 1 3 M17 -9 C21 -23 37 -14 33 -5 Q26 2 21 -9 M54 1 Q61 -8 66 -2 M-53 8 L-23 7",null,"#ffdd9d",1);
     });
 }
+// 棍端花纹和六张符牌不随轨迹变化。保留矢量原稿，只在本机首次使用时栅格化一次。
+let endCap, tiles;
+function stamp(width,height,paint){
+    const sheet=document.createElement("canvas");
+    sheet.width=width*3;sheet.height=height*3;
+    const c=sheet.getContext("2d");
+    if(!c)return;
+    c.scale(3,3);
+    paint(stage(c,{w:960,h:560,t:.5,a:[0,0],b:[0,0]}));
+    return sheet;
+}
+function cap(d){
+    const {at,line,gradient,oval,glyph}=d;
+    const metal=gradient(0,-19,0,19,"#65330c","#f4981d","#ffe587","#fffbd5","#efa317","#99430a","#4c220d");
+    d.c.fillStyle=metal;d.c.fillRect(-72,-17,72,34);
+    for(let x of [-81,-76,-66,-61,-57,-11,-6,-1]){
+        d.c.fillStyle=metal;d.c.fillRect(x,-19,4,38);
+        line(x,-18,x,18,"#7a3f12",1.12);line(x+2,-17,x+2,17,cream,.8);
+    }
+    for(let k of [0,1])at(-35,0,k*PI,.95,()=>{
+        glyph("M -19 -12 L -2 -12 L -8 -5 Q-10 0 -3 1 L 14 -11 L 6 -11",null,"#855311",2.6);
+        glyph("M -19 -13 L -2 -13 L -8 -6 Q-10 -1 -3 0 L 14 -12 L 6 -12",null,"#fff0b3",1.13);
+    });
+    oval(2,0,4,18,metal,"#ffd971",1.43);
+}
+function tile(d,i){
+    d.poly([-20,-33,20,-33,20,33,-20,33],"#49162e",gold,1.6);
+    d.poly([-16,-29,16,-29,16,29,-16,29],"#9f2118",cream,.71);
+    d.text("天地水火风雷"[i],0,1,22,cream);
+    d.star(0,-25,4,gold);
+}
+function charms(){
+    return tiles??=stamp(288,74,d=>{
+        for(let i=0;i<6;i++)d.at(i*48+24,37,0,1,()=>tile(d,i));
+    });
+}
 function rod(d,x,y,a,len,r){
-    const {at,line,gradient,poly,oval,glyph,ring,glow}=d;
+    const {at,line,gradient}=d;
+    endCap??=stamp(94,44,p=>p.at(84,22,0,1,()=>cap(p)));
     at(x,y,a,r,()=>{
-        const metal=gradient(0,-19,0,19,"#65330c","#f4981d","#ffe587","#fffbd5","#efa317","#99430a","#4c220d");
         const body=gradient(0,-14,0,14,"#220816","#9f160e","#ff7450","#9e160d","#30071d");
         d.c.fillStyle=body;d.c.fillRect(-len,-14,len,28);
         line(-len,-14,0,-14,gold,.9);line(-len,14,0,14,gold,.86);
+        if(r<.5)d.c.imageSmoothingQuality="medium";
         for(let i=0;i<2;i++)at(i?-len:0,0,i?PI:0,1,()=>{
-            d.c.fillStyle=metal;d.c.fillRect(-72,-17,72,34);
-            for(let x of [-81,-76,-66,-61,-57,-11,-6,-1]){
-                d.c.fillStyle=metal;d.c.fillRect(x,-19,4,38);
-                line(x,-18,x,18,"#7a3f12",1.12);line(x+2,-17,x+2,17,cream,.8);
-            }
-            for(let k of [0,1])at(-35,0,k*PI,.95,()=>{
-                glyph("M -19 -12 L -2 -12 L -8 -5 Q-10 0 -3 1 L 14 -11 L 6 -11",null,"#855311",2.6);
-                glyph("M -19 -13 L -2 -13 L -8 -6 Q-10 -1 -3 0 L 14 -12 L 6 -12",null,"#fff0b3",1.13);
-            });
-            oval(2,0,4,18,metal,"#ffd971",1.43);
+            if(endCap)d.c.drawImage(endCap,-84,-22,94,44);
+            else cap(d);
         });
     });
 }
@@ -332,7 +361,7 @@ function staffArt(d){
     const x=ax+orbit*(ax<d.w/2?1:-1),y=ay+(ay<d.h/2?1:-1)*orbit*(gain?.29:.51)-sin(towards*PI)*73;
     const scale=(back?1:gain?.56:.8)*(.52+.48*charge)*(1-.86*towards);
     const angle=-.93+(back?-1:1)*((back?1-f:1-charge)*PI*1.2+.23*tail);
-    d.haze(x,y,164,"#40101c",.92);
+    d.haze(x,y,164,"#762515",.32);
     glow(x,y,139,"#ff862a",.79);
     at(x,y,0,scale,()=>{
         if(gain){
@@ -364,9 +393,9 @@ function staffArt(d){
 }
 export function monkeyArt(d){
     if(d.key.startsWith("staff"))return staffArt(d);
-    const {key,t,n,ax,ay,bx,by,length,angle,charge,fire:f,tail,impact,haze,glow,at,rand,alpha,silk,poly,gradient,line,star,flare,low}=d;
+    const {key,t,n,ax,ay,bx,by,length,angle,charge,fire:f,tail,impact,haze,glow,at,rand,alpha,silk,gradient,line,star,flare,low}=d;
     const sky=key==="sky",sage=key==="sage",x=sky?bx:ax,y=sky?by:ay;
-    haze(x,y,260,"#39111a",1);
+    haze(x,y,236,"#812d1a",.32);
     for(let i=0;i<5;i++){
         const s=i%2?1:-1,q=frac(t*.45+rand(i));
         alpha(sin(q*PI),()=>cloud(d,x+s*(q*240-150),y+(i-2)*57,rand(i+20)*.43+.82,s*.14));
@@ -396,9 +425,8 @@ export function monkeyArt(d){
             at(x1,y1,a+PI/2,.65+.21*sin(a),()=>{
                 if(sage){rod(d,0,38,PI/2,181,.49);}
                 else{
-                    poly([-20,-33,20,-33,20,33,-20,33],"#49162e",gold,1.6);
-                    poly([-16,-29,16,-29,16,29,-16,29],"#9f2118",cream,.71);
-                    d.text(["天","地","水","火","风","雷"][i],0,1,22,cream);star(0,-25,4,gold);
+                    if(charms())d.c.drawImage(tiles,i*144,0,144,222,-24,-37,48,74);
+                    else tile(d,i);
                 }
             });
         }

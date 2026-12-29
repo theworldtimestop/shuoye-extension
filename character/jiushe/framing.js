@@ -54,6 +54,14 @@ export function framingCSS(){
 /* 悟空的竖框贴底取景。方形小头像少上移一点，避免切到头冠。 */
 :is(.player.minskin,.player:not(.fullskin,.fullskin2),#historybar) :is(.avatar,.avatar2):not(.primary-avatar,.deputy-avatar)[style*="syjs_wukong.webp"],
 .button.character:not(.longcharacter,.buttons > .button,.decadeUI)[style*="syjs_wukong.webp"]{background-position-y:70%!important}
+/* 实战按框高取景，盖过新版布局的强制顶对齐。原版给金箍棒装备栏留出脸下方的空间。 */
+#window #arena>.player>:is(.avatar,.avatar2,.primary-avatar,.deputy-avatar):not(.has-outcrop)[style*="syjs_wukong.webp"]{
+    background-size:auto 135%!important;background-position:44% 100%!important;background-repeat:no-repeat!important
+}
+/* 十周年的装备栏另有位置，主副将保持图鉴里的相对高度。 */
+#window #arena>.player>:is(.primary-avatar,.deputy-avatar):not(.has-outcrop)[style*="syjs_wukong.webp"]{
+    background-size:auto 121%!important
+}
 #window noname-poptip[poptip^="syjs_link_"]{cursor:pointer;white-space:nowrap;text-underline-offset:0.14em}
 #window > #poptip.syjs-tip{background-color:#202631}
 #window > #poptip.syjs-tip .text{line-height:1.45}
