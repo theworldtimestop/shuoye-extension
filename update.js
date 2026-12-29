@@ -10,6 +10,13 @@ const API = "https://api.github.com/repos/" + REPO;
 const ROOT = "extension/" + EXTNAME;
 // backup 目录不会被 genManifest.js 发布。只复用下载完整且重新校验通过的文件。
 const CACHE = ROOT + "/backup/shuoye-update";
+const JOURNAL = CACHE + "/sy-install.json";
+const INSTALLING = CACHE + "/sy-install.ready";
+const START_FILES = [
+	"extension.js", "update.js", "version.js", "main/precontent.js", "main/content.js",
+	"main/package.js", "main/config.js", "character/index.js",
+];
+const isHash = value => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 // 镜像源，顺序与 main/config.js 的 update_source 选项一致
 const MIRRORS = ["", "https://gh-proxy.com/", "https://hk.gh-proxy.com/", "https://tvv.tw/"];
 // 本地开发文件禁止在线写入或清理。
@@ -54,12 +61,12 @@ const validPath = file => !/[\\:%?#<>"|*\x00-\x1f]/.test(file) &&
 function validManifest(m) {
 	const names = new Set(["manifest.json"]);
 	return typeof m?.version === "string" && /^\d+(\.\d+)*$/.test(m.version) && m.files && typeof m.files === "object" &&
-		["extension.js", "character/index.js", "main/config.js", "version.js"].every(f => m.files[f]) &&
+		START_FILES.every(f => isHash(m.files[f])) &&
 		Object.entries(m.files).every(([f, hash]) => {
 			const key = pathKey(f);
 			if (names.has(key) || !validPath(f) || isLocalOnly(f)) return false;
 			names.add(key);
-			return typeof hash === "string" && /^[a-f0-9]{40}$/.test(hash);
+			return isHash(hash);
 		});
 }
 
@@ -303,28 +310,80 @@ async function replaceFile(row, source, hash) {
 		const name = row.path.slice(dir.length + 1);
 		const parent = await mobileEntry(root, dir);
 		const temp = await mobileEntry(root, source);
-		// 只在新文件和原文件备份都已校验后移走旧目标。新建文件不需要删除。
-		if (await localFile(row.path) !== null) await removeFile(row.path);
-		if (source === row.temp) {
-			try {
-				await new Promise((ok, fail) => temp.moveTo(parent, name, ok, fail));
-				row.temp = null;
-			} catch (error) {
-				if (await localFile(source) === null) throw error;
-				// 部分 WebView 不支持 moveTo，直接写到刚腾出的路径。
+		// 同一存储区内直接移入。绝不先删入口，拒绝覆盖的设备也不能把入口截断重写。
+		try {
+			await new Promise((ok, fail) => temp.moveTo(parent, name, ok, fail));
+		} catch (error) {
+			const data = await localFile(source);
+			if (data !== null) {
+				if (row.file === "extension.js" && await localFile(row.path) !== null) {
+					throw new Error("手机不支持安全替换 extension.js，已保留原入口，请用完整包更新");
+				}
+				return writeVerified(row.path, data, hash, row.file);
 			}
-			if (!row.temp) {
-				try { return await verify(row.path, hash); }
-				catch (error) { throw new Error(row.file + "：" + (error.message || error.code || error)); }
-			}
+			// 原生移动成功后回调也可能报错，以下面的目标校验为准。
+		}
+	} else if (lib.node?.fs?.promises?.rename && lib.node.path?.join && window.__dirname) {
+		const path = lib.node.path;
+		await lib.node.fs.promises.rename(path.join(window.__dirname, source), path.join(window.__dirname, row.path));
+	} else {
+		return writeVerified(row.path, await game.promises.readFile(source), hash, row.file);
+	}
+	if (source === row.temp) row.temp = null;
+	try { await verify(row.path, hash); }
+	catch (error) { throw new Error(row.file + "：" + (error.message || error.code || error)); }
+}
+
+async function removeJournal() {
+	await removeFile(INSTALLING);
+	if (await localFile(INSTALLING) !== null) throw new Error("安装标记未能清除");
+	await forget(JOURNAL);
+}
+
+async function readBackup(row) {
+	const before = await localFile(row.backup);
+	if (before === null || await contentHash(before) !== row.oldHash) throw new Error("备份校验失败：" + row.file);
+	return before;
+}
+
+async function restoreRow(row, current) {
+	const hash = current === null ? null : await contentHash(current);
+	if (hash === row.oldHash) return;
+	if (!row.backup) {
+		await removeFile(row.path);
+		if (await localFile(row.path) !== null) throw new Error("未能移除新增文件 " + row.file);
+		return;
+	}
+	const before = await readBackup(row);
+	// 回退也可能被打断。始终保留原始备份，移动的是另一份经过校验的副本。
+	const copy = row.backup + ".restore";
+	try {
+		await writeVerified(copy, before, row.oldHash, "准备恢复 " + row.file);
+		await replaceFile(row, copy, row.oldHash);
+	} finally {
+		if (await localFile(copy) !== null) await forget(copy);
+	}
+}
+
+async function rollbackFiles(rows) {
+	const failed = [];
+	for (const row of rows.slice().reverse()) {
+		try {
+			await restoreRow(row, await localFile(row.path));
+		} catch (error) {
+			failed.push(row.file);
+			console.warn("朔夜回退失败", row.file, row.backup, error);
 		}
 	}
-	await writeVerified(row.path, await game.promises.readFile(source), hash, row.file);
+	if (failed.length) throw new Error("这些文件未能恢复，已保留安装记录和备份：" + failed.join("、"));
+	await removeJournal();
 }
 async function installFiles(rows, progress, job) {
 	const changed = [];
 	const id = "sy-backup-" + Date.now() + "-" + Math.random().toString(36).slice(2);
 	const dirs = new Set();
+	let recorded = false;
+	if (await localFile(INSTALLING) !== null) throw new Error("上次安装尚未恢复，请重启游戏");
 	try {
 		// 联机下载和安装可能跨越多次启动。先确认原文件没变、所有备份都写好，再开始替换。
 		for (const [i, row] of rows.entries()) {
@@ -343,6 +402,21 @@ async function installFiles(rows, progress, job) {
 				await writeVerified(row.backup, before, row.oldHash, "备份 " + row.file);
 			}
 		}
+		// 记录落盘并读回成功之前，不触碰任何正式文件。只有清除记录后才能清理旧文件和备份。
+		const data = new TextEncoder().encode(JSON.stringify({
+			format: 1, id, rows: rows.map(({ file, oldHash, hash }) => ({ file, oldHash, hash })),
+		})).buffer;
+		try {
+			await writeVerified(JOURNAL, data, await contentHash(data), "保存安装记录");
+			// 即使系统在写 JSON 的半途结束游戏，未标记的残片也不会触发恢复或阻塞下次更新。
+			const ready = new Uint8Array([1]).buffer;
+			await writeVerified(INSTALLING, ready, await contentHash(ready), "保存安装标记");
+			recorded = true;
+		} catch (error) {
+			if (await localFile(INSTALLING) !== null) await removeJournal();
+			else await forget(JOURNAL);
+			throw error;
+		}
 		for (const [i, row] of rows.entries()) {
 			if (!canInstall(job)) throw new Error("已进入对局，暂停安装");
 			updateStatus = `正在安装 ${i + 1}/${rows.length}`;
@@ -351,21 +425,15 @@ async function installFiles(rows, progress, job) {
 			await replaceFile(row, row.temp, row.hash);
 			progress?.setProgressValue(i + 1);
 		}
+		await removeJournal();
 	} catch (error) {
-		const failed = [];
-		for (const row of changed.reverse()) {
-			try {
-				const current = await localFile(row.path);
-				if (row.backup) {
-					if (current === null || await contentHash(current) !== row.oldHash) await replaceFile(row, row.backup, row.oldHash);
-				} else if (current !== null) await removeFile(row.path);
-			} catch (restoreError) {
-				failed.push(row.file);
-				console.warn("朔夜回退失败", row.file, row.backup, restoreError);
-				row.keepBackup = true;
-			}
+		if (!recorded) throw error;
+		try {
+			await rollbackFiles(changed);
+		} catch (restoreError) {
+			job.keepRecovery = true;
+			throw restoreError;
 		}
-		if (failed.length) throw new Error("这些文件未能恢复，已保留可用备份：" + failed.join("、"));
 		throw new Error("写入失败，已回退本次更新。" + (error.message || error.code || error));
 	}
 }
@@ -395,7 +463,7 @@ function readPlan(localVersion) {
 			(!plan.changes.length && (plan.manifestOnly !== true || !plan.hash || checkVersion(localVersion, plan.manifest.version) !== 0)) ||
 			new Set(plan.changes.map(item => item.file)).size !== plan.changes.length ||
 			!plan.changes.every(({ file, oldHash }) => typeof file === "string" &&
-				(oldHash === null || typeof oldHash === "string" && /^[a-f0-9]{40}$/.test(oldHash)) &&
+				(oldHash === null || isHash(oldHash)) &&
 				Object.prototype.hasOwnProperty.call(plan.manifest.files, file) && (!plan.onlyCode || isCode(file)))) return;
 		return plan;
 	} catch { /* 存储不可用时仍允许正常联网检查 */ }
@@ -413,6 +481,7 @@ function planMessage(plan) {
 }
 
 async function readPrevious() {
+	if (await localFile(INSTALLING) !== null) throw new Error("上次安装尚未恢复，请重启游戏");
 	const data = await localFile(ROOT + "/manifest.json");
 	if (data === null) return { hash: null };
 	const hash = await contentHash(data);
@@ -472,8 +541,9 @@ async function scanRelease(job, manifest, previous, onlyCode, manual) {
 		}));
 		changes.push(...results.filter(Boolean));
 	}
-	// 版本模块倒数第二个生效，清单始终最后写。
-	changes.sort((a, b) => Number(a.file === "version.js") - Number(b.file === "version.js"));
+	// 先尝试替换入口，不支持覆盖的手机可以在改动其他文件前停止。版本号和清单最后生效。
+	const order = file => file === "extension.js" ? -1 : file === "version.js" ? 1 : 0;
+	changes.sort((a, b) => order(a.file) - order(b.file));
 	return { changes, conflicts };
 }
 
@@ -514,13 +584,46 @@ async function planRelease(job, localVersion, release, previous, hash, onlyCode)
 	return { base: localVersion, manifest, changes, hash, onlyCode, manifestOnly, approved: manual };
 }
 
+// 只在安装时检查将要加载的脚本。按更新后的相对路径解析静态导入、再导出和字面量动态导入，
+// 不执行下载的代码。未改动的模块也要检查，防止清单漏掉它们仍在使用的依赖。
+async function checkStartupFiles(manifest, rows, previous) {
+	const staged = new Map(rows.map(row => [row.file, row.temp]));
+	const queue = new Set(START_FILES);
+	const base = "https://localhost/extension/";
+	const decoder = new TextDecoder("utf-8", { fatal: true });
+	for (const file of queue) {
+		const temp = staged.get(file);
+		const bytes = await localFile(temp || ROOT + "/" + file);
+		if (!bytes?.byteLength) throw new Error("启动脚本缺失或为空：" + file);
+		const expected = manifest.files[file];
+		// 不能用漏项的待安装记录把旧脚本登记为新版。仓库未改动的本地编辑仍保留。
+		if ((temp || previous?.files[file] !== expected) && await contentHash(bytes) !== expected &&
+			(temp || await contentHash(normalizeCode(bytes)) !== expected)) {
+			throw new Error("启动脚本与清单不符：" + file);
+		}
+		const code = decoder.decode(bytes);
+		if (!code.trim() || /^\s*<(?:!doctype|html)\b/i.test(code)) throw new Error("启动脚本无效：" + file);
+		const imports = /(?:^\s*(?:import|export)\s*(?:[^;'"()]*?\bfrom\s*)?|\bimport\s*\(\s*)["'](\.{1,2}\/[^"'\s]+?\.js)(?:[?#][^"']*)?["']/gm;
+		for (const [, specifier] of code.matchAll(imports)) {
+			const url = new URL(specifier, base + file);
+			if (!url.href.startsWith(base)) continue; // 本体模块由游戏提供。
+			const dep = decodeURIComponent(url.href.slice(base.length));
+			if (!isHash(manifest.files[dep])) throw new Error("更新清单缺少启动依赖：" + file + " → " + dep);
+			queue.add(dep);
+		}
+	}
+}
+
 // 以文件名和内容的摘要定位暂存文件，跨启动续下。重名、同内容文件也各有独立路径。
+async function cachePath(file, hash) {
+	const key = await contentHash(new TextEncoder().encode(file));
+	return CACHE + "/sy-" + hash + "-" + key + ".part";
+}
 async function buildRows(plan) {
 	const rows = [];
 	for (const { file, oldHash } of plan.changes) {
 		const hash = plan.manifest.files[file];
-		const key = await contentHash(new TextEncoder().encode(file));
-		rows.push({ file, path: ROOT + "/" + file, oldHash, hash, temp: CACHE + "/sy-" + hash + "-" + key + ".part" });
+		rows.push({ file, path: ROOT + "/" + file, oldHash, hash, temp: await cachePath(file, hash) });
 	}
 	return rows;
 }
@@ -590,11 +693,11 @@ function installedManifest(plan, previous) {
 async function applyPlan(plan, rows, previous, job, progress) {
 	const manifest = installedManifest(plan, previous);
 	const data = new TextEncoder().encode(JSON.stringify(manifest, null, 2)).buffer;
-	const temp = CACHE + "/sy-manifest-" + Date.now() + ".json";
 	const canDeferReload = typeof lib.status?.reload === "number" && typeof game.reload2 === "function";
 	let locked = false;
 	try {
 		const hash = await contentHash(data);
+		const temp = await cachePath("manifest.json", hash);
 		rows.push({ file: "manifest.json", path: ROOT + "/manifest.json", oldHash: plan.hash, temp, hash });
 		await writeVerified(temp, data, hash, "暂存 manifest.json");
 		for (let i = 0; !job.startup && game.importedPack && i < 50; i++) {
@@ -606,6 +709,7 @@ async function applyPlan(plan, rows, previous, job, progress) {
 		if (game.importedPack) throw new Error("其他扩展正在安装，请稍后重试");
 		job.installing = locked = game.importedPack = true;
 		if (canDeferReload) lib.status.reload++;
+		await checkStartupFiles(manifest, rows, previous);
 		progress?.setProgressMax?.(rows.length);
 		progress?.setProgressValue(0);
 		await installFiles(rows, progress, job);
@@ -621,14 +725,89 @@ async function applyPlan(plan, rows, previous, job, progress) {
 		}
 		return true;
 	} finally {
-		for (const row of rows) {
-			if (row.temp && (locked || row.file === "manifest.json")) await forget(row.temp);
-			if (row.backup && !row.keepBackup) await forget(row.backup);
+		if (!job.keepRecovery) {
+			for (const row of rows) {
+				if (row.temp && (locked || row.file === "manifest.json")) await forget(row.temp);
+				if (row.backup) await forget(row.backup);
+			}
 		}
 		if (locked) {
 			if (game.importedPack === true) game.importedPack = false;
 			if (canDeferReload) game.reload2();
 		}
+	}
+}
+
+// 只接受安装器生成的相对文件名。目标、缓存和备份路径均重新构造，不能由记录指定。
+async function readJournal(data) {
+	const { format, id, rows } = JSON.parse(new TextDecoder().decode(data));
+	const invalid = () => { throw new Error("朔夜安装记录损坏，已保留备份"); };
+	if (format !== 1 || typeof id !== "string" || !/^sy-backup-\d{10,16}-[a-z0-9]{1,16}$/.test(id) ||
+		!Array.isArray(rows) || rows[rows.length - 1]?.file !== "manifest.json") invalid();
+	const result = [], seen = new Set();
+	for (const [i, { file, oldHash, hash }] of rows.entries()) {
+		if (typeof file !== "string" || !validPath(file) || isLocalOnly(file) || seen.has(pathKey(file)) ||
+			!isHash(hash) || oldHash !== null && !isHash(oldHash)) invalid();
+		seen.add(pathKey(file));
+		const backup = oldHash === null ? null : CACHE + "/" + id + "-" + i + ".bak";
+		result.push({ file, path: ROOT + "/" + file, backup, oldHash, hash, temp: await cachePath(file, hash) });
+	}
+	return result;
+}
+
+// 仅将能证明是本次写入中途留下的短文件视作残片。退出后用户手工换过的文件不能静默覆盖。
+async function isPartialWrite(row, data) {
+	if (!data.byteLength) return true;
+	const bytes = new Uint8Array(data);
+	for (const [path, expected] of [[row.temp, row.hash], [row.backup, row.oldHash]]) {
+		if (!path) continue;
+		const full = await localFile(path);
+		if (!full || full.byteLength <= bytes.length || await contentHash(full) !== expected) continue;
+		const source = new Uint8Array(full);
+		if (bytes.every((value, i) => value === source[i])) return true;
+	}
+	return false;
+}
+
+// 入口在加载 version.js 和所有业务脚本前调用。恢复不依赖网络、待下载计划或自动更新开关。
+export async function recoverInterruptedUpdate() {
+	if (await localFile(INSTALLING) === null) return;
+	const data = await localFile(JOURNAL);
+	if (data === null) throw new Error("安装记录丢失，已保留备份");
+	if (_status.gameStarted || game.online || game.importedPack || inFlight) throw new Error("当前不能恢复上次安装");
+	game.importedPack = true;
+	const defer = typeof lib.status?.reload === "number" && typeof game.reload2 === "function";
+	if (defer) lib.status.reload++;
+	try {
+		const rows = await readJournal(data);
+		const changed = [];
+		let complete = true;
+		for (const row of rows) {
+			const current = await localFile(row.path);
+			const hash = current === null ? null : await contentHash(current);
+			if (hash !== row.hash) complete = false;
+			if (hash === row.oldHash) continue;
+			if (current !== null && hash !== row.hash && !await isPartialWrite(row, current)) {
+				throw new Error(row.file + " 在安装中断后有其他改动，已保留文件和备份");
+			}
+			changed.push(row);
+		}
+		// 清单也已写完且每个目标都校验通过，直接收尾。否则恢复到安装前的一整套文件。
+		if (complete) await removeJournal();
+		else {
+			// 跨启动时备份可能已被清理。先逐个确认仍可用，避免只恢复一半。
+			for (const row of changed) if (row.backup) await readBackup(row);
+			await rollbackFiles(changed);
+		}
+		clearPlan();
+		for (const row of rows) {
+			if (row.backup) await forget(row.backup);
+			if (await localFile(row.temp) !== null) await forget(row.temp);
+		}
+		if (!complete && changed.some(row => row.file === "extension.js")) return "restored-" + Date.now();
+	} finally {
+		if (game.importedPack === true) game.importedPack = false;
+		if (defer) game.reload2();
 	}
 }
 

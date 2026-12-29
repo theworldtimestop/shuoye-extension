@@ -1,4 +1,5 @@
 import { lib, game, ui, get, ai, _status } from "noname";
+import { refreshSkillDisplay, wanwoAccess, wanwoXujie } from "./wanwo.js";
 
 // ===== 【维吉尔】公共入口 =====
 // 本文件里的函数会经 game.broadcastAll / 技能 content 下发到客机执行，
@@ -176,6 +177,8 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
         // 不调 isXujie（它内部会扫技能表），仅供“不可被失去”的兜底修复使用。
         xujieSkillsOf(player) {
             if (!player) return [];
+            const protectedSkills = wanwoXujie(player);
+            if (protectedSkills) return protectedSkills;
             const cache = this._xujieCardCache || (this._xujieCardCache = Object.create(null));
             const key = (player.name1 || "") + "|" + (player.name2 || "");
             const cached = cache[key];
@@ -189,7 +192,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                     if (!Array.isArray(arr)) continue;
                     for (const s of arr) {
                         const info = lib.skill[s];
-                        if (info && info.shuoyeXujie && !list.includes(s)) list.push(s);
+                        if (s !== "shuoye_wanwo" && info && info.shuoyeXujie && !list.includes(s)) list.push(s);
                     }
                 }
             } catch (e) {}
@@ -213,7 +216,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 Array.isArray(list) &&
                 list.some((skill) => {
                     const info = lib.skill[skill];
-                    return !!(info && info.shuoyeXujie && !info.equipSkill);
+                    return !!(info && info.shuoyeXujie && !info.equipSkill && wanwoAccess(player, skill) !== false);
                 });
             // 只认“真的注册在身上的技能”：自己的 skills 数组，或自己武将牌上的技能表。
             // 以前还会扫 getSkills()（包含 tempSkills）、additionalSkills、hidden/invisibleSkills，
@@ -1312,10 +1315,17 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             if (proto && typeof proto.addSkill == "function" && !proto.addSkill._shuoyeWjPatched) {
                 const baseAddSkill = proto.addSkill;
                 const patchedAddSkill = function (skill, checkConflict, nobroadcast, addToSkills) {
+                    // 万我只在主机的单次同步调用中传入第五参。绝不按技能名、事件名或玩家名字放行。
+                    const access = typeof skill === "string" ? wanwoAccess(this, skill, arguments[4]) : undefined;
+                    if (access === false) {
+                        refreshSkillDisplay(this);
+                        wjLogOnce(this, "no-skill:" + skill, [this, "无法获得技能", "#y【" + get.translation(skill) + "】"]);
+                        return;
+                    }
                     try {
                         // 虚界技“不可被复制 / 夺取”：不是自己武将牌上的虚界技就不让获得
                         // （isOriginalSkill 对 shuoyeXujie 恒为 true，所以这里必须直接查武将牌技能表）
-                        if (typeof skill == "string" && lib.skill[skill] && lib.skill[skill].shuoyeXujie) {
+                        if (access !== true && typeof skill == "string" && lib.skill[skill] && lib.skill[skill].shuoyeXujie) {
                             // lib.character[id] 存的是 Character 实例（get.convertedCharacter → new Character），
                             // 技能表在实例的 .skills 上（character.js:195）；旧代码读 [3] 恒为 undefined，
                             // 会把武将自己的虚界技也当成“别人的技能”拒掉——V 召唤时就会少一身技能。
@@ -1329,16 +1339,18 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                             const own2 = ownSkillsOf(this.name2);
                             const seal = skill === "shuoye_pn_shengjie" && addToSkills === true && lib.shuoyePuni?.holy(this);
                             if (!seal && !own1.includes(skill) && !own2.includes(skill)) {
+                                refreshSkillDisplay(this);
                                 wjLogOnce(this, "no-xujie:" + skill, [this, "无法获得虚界技", "#y【" + (get.translation(skill) || skill) + "】"]);
                                 return;
                             }
                         }
-                        if (typeof skill == "string" && lib.shuoyeWj.isXujie(this) && !lib.shuoyeWj.isOriginalSkill(this, skill) && !this.hasSkill(skill)) {
+                        if (access !== true && typeof skill == "string" && lib.shuoyeWj.isXujie(this) && !lib.shuoyeWj.isOriginalSkill(this, skill) && !this.hasSkill(skill)) {
+                            refreshSkillDisplay(this);
                             wjLogOnce(this, "no-skill:" + skill, [this, "无法获得技能", "#y【" + (get.translation(skill) || skill) + "】"]);
                             return;
                         }
                     } catch (e) {}
-                    const result = baseAddSkill.apply(this, arguments);
+                    const result = baseAddSkill.call(this, skill, checkConflict, nobroadcast, addToSkills);
                     try {
                         if (typeof skill == "string") {
                             const info = lib.skill[skill];
@@ -1353,6 +1365,33 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 patchedAddSkill._shuoyeWjPatched = true;
                 proto.addSkill = patchedAddSkill;
             }
+            // 附加、隐藏和临时技能在 addSkill 之前或之外记账，事后拒绝仍会被 getSkills 读到。
+            const canAttach = (player, id, source) => {
+                const access = wanwoAccess(player, id);
+                if (access !== undefined) return access;
+                if (!lib.skill[id]?.shuoyeXujie) return true;
+                // 真身会先写入封印顺序，再挂附加技，holy() 在实际 addSkill 时才可用。
+                if (id === "shuoye_pn_shengjie" && source === "shuoye_pn_zhenshen") {
+                    return player.storage.shuoye_pn_zhenshen?.order?.[player.hp - 1] === 6 &&
+                        [player.name1, player.name2].includes("shuoye_puni");
+                }
+                return W.xujieSkillsOf(player).includes(id);
+            };
+            for (const [method, index] of [["addAdditionalSkill", 1], ["addInvisibleSkill", 0]]) {
+                const base = proto?.[method];
+                if (!base || base._shuoyeWanwoGuard) continue;
+                proto[method] = function (...args) {
+                    const value = args[index];
+                    const source = index === 1 ? args[0] : undefined;
+                    if (Array.isArray(value)) {
+                        const allowed = value.filter(id => canAttach(this, id, source));
+                        if (value.length && !allowed.length) return this;
+                        if (allowed.length !== value.length) args[index] = allowed;
+                    } else if (!canAttach(this, value, source)) return this;
+                    return base.apply(this, args);
+                };
+                proto[method]._shuoyeWanwoGuard = true;
+            }
             // 4.7）临时技“记账残留”清理（葛叶【幻化】那类）：
             // addTempSkill 在 addSkill 返回后**无条件**写 this.tempSkills[skill]（player.js:11592-11598），
             // 即使 addSkill 已被上面的守卫拒了一样。而 getSkills() / hasSkill() /
@@ -1365,6 +1404,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             if (proto && typeof proto.addTempSkill == "function" && !proto.addTempSkill._shuoyeWjPatched) {
                 const baseAddTempSkill = proto.addTempSkill;
                 const patchedAddTempSkill = function (skill, expire, checkConflict) {
+                    if (typeof skill === "string" && !canAttach(this, skill)) return;
                     const result = baseAddTempSkill.apply(this, arguments);
                     try {
                         if (typeof skill == "string" && lib.skill[skill] && lib.skill[skill].shuoyeXujie && (!Array.isArray(this.skills) || !this.skills.includes(skill))) {
@@ -1486,9 +1526,14 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                                 return Array.isArray(ch[3]) ? ch[3] : [];
                             };
                             const ownList = own(this.name1).concat(own(this.name2));
-                            const blocked = add.filter((s) => typeof s == "string" && lib.skill[s] && lib.skill[s].shuoyeXujie && !ownList.includes(s));
+                            const blocked = add.filter((s) => {
+                                if (typeof s !== "string") return false;
+                                const access = wanwoAccess(this, s);
+                                if (access !== undefined) return !access;
+                                return lib.skill[s]?.shuoyeXujie && !ownList.includes(s);
+                            });
                             if (blocked.length) {
-                                for (const s of blocked) wjLogOnce(this, "no-xujie:" + s, [this, "无法获得虚界技", "#y【" + (get.translation(s) || s) + "】"]);
+                                for (const s of blocked) wjLogOnce(this, "no-skill:" + s, [this, lib.skill[s]?.shuoyeXujie ? "无法获得虚界技" : "无法获得技能", "#y【" + (get.translation(s) || s) + "】"]);
                                 add = add.filter((s) => !blocked.includes(s));
                             }
                         }
@@ -1508,11 +1553,13 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                         if (Array.isArray(list)) {
                             const blocked = list.filter((s) => shuoyeXujieOwned(this, s));
                             if (blocked.length) {
+                                refreshSkillDisplay(this);
                                 for (const s of blocked) game.log(this, "的虚界技", "#y【" + (get.translation(s) || s) + "】", "不可被失去");
                                 list = list.filter((s) => !blocked.includes(s));
                                 if (!list.length) return this;
                             }
                         } else if (shuoyeXujieOwned(this, list)) {
+                            refreshSkillDisplay(this);
                             game.log(this, "的虚界技", "#y【" + (get.translation(list) || list) + "】", "不可被失去");
                             return this;
                         }

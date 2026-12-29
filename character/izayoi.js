@@ -950,8 +950,8 @@ const skills = {
 		nobracket: true,
 		// 瞬发技：由 main/lixinfx.js 的按钮框架接管（与李信【希望】同一套按钮）
 		shjShunfa: true,
-		// AI 自动发动（藏在 charlotte 里，不进技能栏）
-		group: ["shuoye_shijiancaokong_ai"],
+		// 单独习得时间操控也要能结算选项②，不能依赖十六夜武将牌上的常驻辅助技。
+		group: ["shuoye_shijiancaokong_ai", "shuoye_izayoi_dmgbuff"],
 		init(player) {
 			try {
 				window.lsxFx && window.lsxFx.syncButtons && window.lsxFx.syncButtons();

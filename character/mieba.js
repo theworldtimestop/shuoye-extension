@@ -1,7 +1,7 @@
 import { lib, game, ui, get, _status } from "noname";
 import { protectPhase } from "./weijier_lib.js";
 import { bindBossGear, bossGloveOf, bound, guardGearMethods, protectLoss, returnGear, setBossProgress } from "./miebaEquip.js";
-import { playTitan, landStone } from "./miebaFx.js";
+import { playTitan, landStone, landBlade } from "./miebaFx.js";
 import { showTitanPortrait, stopPortraits } from "./miebaPortrait.js";
 import { stoneSound } from "./miebaStoneSound.js";
 import { applyScene, sceneSkill } from "./miebaScene.js";
@@ -54,14 +54,14 @@ const details = ["造成伤害时令其+1，受到伤害时令其-1，对一名�
 const snap = "限定技，出牌阶段，你可选择场上至多一半（向上取整）角色死亡，然后失去体力上限一半的体力。";
 // 只限制普通手套。挑战模式中普通灭霸与 BOSS 可以同时在场。
 const yangLimited = id => id === ids[2] && !!lib.shuoyeIf?.qumoshi?.();
-const unlockOrder = unlockNames.map(colored).join("");
+const unlockOrder = unlockNames.slice(0, gems.length).map(colored).join("");
 const effectLine = (effect, i) => "<br>" + colored(unlockNames[i] + "：" + effect, i);
 const gemLines = details.map(effectLine);
 const snapLine = effectLine(snap, gems.length);
 const fullPreview = { mbStones: gems.length, mbSnapUnlocked: true };
 // 卡牌、武将和天力链接默认展示全部彩色说明，局内手套传入自身的收集进度。
 function description(id, { mbStones = 0, mbSnapUnlocked = false } = fullPreview) {
-  return "每轮游戏开始时，此装备依次获得" + unlockOrder + "。" +
+  return "每轮开始时，此装备依次获得" + unlockOrder + "。获得灵魂宝石时同时解锁" + colored("【响指】", 6) + "。" +
     (yangLimited(id) ? "每轮每个宝石限一次，" : "") + "当你需要时，可弃置至多宝石数张牌发动等量效果。" +
     gemLines.slice(0, mbStones).join("") + (mbSnapUnlocked ? snapLine : "");
 }
@@ -158,6 +158,7 @@ lib.shuoyeMB = {
     applyScene(cue);
   },
   landStone,
+  landBlade,
   beginSnap,
   fadeTitanDead,
   dialogue,
@@ -345,7 +346,7 @@ function useLimited(p, name) {
 const count = p => glove(p)?.storage?.mbStones || 0;
 // 普通天力只计自己的普通手套，双将时不重复计算首领手套。
 const normalStones = p => p.getEquip(ids[2])?.storage?.mbStones || 0;
-// 「响指」是原稿列出的第七项，单独解锁，不影响付费上限和首领的三项加成。
+// 第六颗宝石与响指同时解锁。存档、重连、立绘仍使用 7 表示六石齐备且响指可用。
 const snapReady = p => !!glove(p)?.storage?.mbSnapUnlocked;
 // 只在实际持有手套、存活且在场时生效。不能在 isOut 的兜底里递归询问 isIn。
 function stoneActive(p, n) {
@@ -1499,7 +1500,28 @@ async function react(p, e, n) {
 }
 // 有些无效技能会把 targets 清空。只在主机保存原目标，不向牌和客机挂事件对象。
 const bladeTargets = new WeakMap(),
+  bladeCues = new WeakMap(),
   pierced = new WeakSet();
+// 只认这次破防恢复的牌或补结算的伤害。护甲已经抵扣，血条将在本次 update 刷新。
+if (lib.hooks?.checkUpdate && !lib.hooks.checkUpdate.some(fn => fn.name === "shuoyeBladeImpact")) {
+  lib.hooks.checkUpdate.push(function shuoyeBladeImpact(target) {
+    const change = _status.event;
+    if (change?.name !== "changeHp" || change.player !== target || game.online || _status.video) return;
+    const damage = change.parent;
+    if (damage?.name !== "damage" || damage.player !== target || damage.unreal || !(change.num < 0 || change.hujia > 0)) return;
+    const scope = bladeCues.has(damage) ? damage : damage.parent;
+    const hit = bladeCues.get(scope);
+    if (!hit || hit.target !== target || hit.source !== damage.source || hit.card !== damage.card) return;
+    bladeCues.delete(scope);
+    game.broadcastAll(function (p, t, cue) {
+      try {
+        lib.shuoyeMB?.landBlade?.(p, t, cue, !!lib.config.low_performance);
+      } catch (e) {
+        console.warn("朔夜·双刃刀命中", e);
+      }
+    }, hit.source, target, hit.cue);
+  });
+}
 function redirect(use, list) {
   use.targets.splice(0, use.targets.length, ...list);
   // 改选之后若又被整张无效，双刃刀应对最后指定的目标结算。
@@ -1510,7 +1532,7 @@ function voidTargets(use) {
   // cancel() 可能直接跳过 useCardToEnd/Omitted，仅留下具体牌事件的 _cancelled。
   return (use.childEvents || []).filter(e => e.type === "card" && e._cancelled && !pierced.has(e)).map(e => e.target);
 }
-async function forceDamage(p, t, e) {
+async function forceDamage(p, t, e, hit) {
   const num = Math.max(1, e.num || e.original_num || 1);
   const damage = t.damage({
     source: p,
@@ -1529,9 +1551,10 @@ async function forceDamage(p, t, e) {
       return trigger.call(this, name);
     }
   });
+  bladeCues.set(damage, hit);
   await damage;
 }
-async function forceCard(p, t, e) {
+async function forceCard(p, t, e, hit) {
   const use = e.name === "useCard" ? e : e.getParent("useCard");
   const info = get.info(e.card, false);
   if (!info?.content) return;
@@ -1549,6 +1572,7 @@ async function forceCard(p, t, e) {
     mbPierced: true
   });
   next.setContent(info.content);
+  bladeCues.set(next, hit);
   await next;
 }
 export const skills = {
@@ -1665,17 +1689,26 @@ export const skills = {
       pierced.add(trigger);
       const live = Array.from(new Set(targets)).filter(t => t?.isIn());
       if (!live.length) return;
-      fx(player, 8, live);
+      const cue = ++nextCue;
+      fx(player, 8, live, 0, 0, 0, cue);
       for (const t of live) {
+        const hit = { cue, source: player, target: t, card: trigger.card };
         t.addTempSkill("baiban", {
           global: "phaseAfter"
         });
+        if (n === "shaMiss" || n === "eventNeutralized") bladeCues.set(trigger, hit);
         if (n === "shaMiss") {
           trigger.untrigger();
           trigger.trigger("shaHit");
           trigger._result.bool = false;
           trigger._result.result = null;
-        } else if (n === "eventNeutralized") trigger.unneutralize();else if (n.startsWith("damage")) await forceDamage(player, t, trigger);else await forceCard(player, t, trigger);
+        } else if (n === "eventNeutralized") {
+          trigger.unneutralize();
+        } else if (n.startsWith("damage")) {
+          await forceDamage(player, t, trigger, hit);
+        } else {
+          await forceCard(player, t, trigger, hit);
+        }
       }
     }
   },
@@ -1757,16 +1790,21 @@ export const skills = {
       return glove(p) && !snapReady(p);
     },
     async content(event, trigger, player) {
-      const n = count(player) + 1;
-      syncStones(player, n);
+      const previous = count(player);
+      const n = Math.min(previous + 1, gems.length);
+      const complete = n === gems.length;
+      syncStones(player, complete ? 7 : n);
       player.markSkill(gloveSkill(player));
-      if (n === 7) {
+      if (previous < n) {
+        game.log(player, "收集了", gems[n - 1] + "宝石");
+        fx(player, n - 1, [], n);
+      }
+      if (complete) {
+        // 分两段广播，避免解锁画布抢掉灵魂镶嵌。旧局六石进度只补解锁，不再收集。
+        if (previous < n) await new Promise(resolve => setTimeout(resolve, 2050));
         game.log(player, "解锁了", "【响指】");
         fx(player, 4, [], 7, 63);
-        return;
       }
-      game.log(player, "收集了", gems[n - 1] + "宝石");
-      fx(player, n - 1, [], n);
     }
   },
   shuoye_mb_react: {

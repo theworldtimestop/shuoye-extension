@@ -10,6 +10,14 @@ const rise=(t,a,b)=>smooth(part(t,a,b));
 const gate=(t,a,b,c,d)=>rise(t,a,b)*(1-rise(t,c,d));
 const mix=(x,y,t)=>x+(y-x)*t;
 const seed=i=>{const v=sin(73.71*i+29.321)*24781.7;return v-Math.floor(v)};
+// 每束飞屑共用同一组确定性初值。只缓存粒子的参数，不缓存某一帧或某位玩家。
+const particles=[];
+function particle(i){
+    return particles[i]??={
+        start:seed(i+2)*.13,end:.62+.38*seed(i*8),
+        angle:seed(i*3+4)-.5,reach:.23+seed(i+78)*.77,width:.65+seed(i+.81)*1.35,
+    };
+}
 const pearl='#fffce9',ice='#ccffff',gold='#ffd376',ink='#090c28',white='#ffffff';
 const contours=new Map(),glows=new Map(),registry=new Map();
 // 这批矢量画面在部分 Chromium 环境合成时会同时丢失上下文。
@@ -21,14 +29,15 @@ function register(times,draw,glowCache=glows){
     for(const [key,duration] of Object.entries(times))
         registry.set(key,{duration,draw,glowCache:localRaster(key)?rasterGlows:glowCache});
 }
-// 可选的技能图案和原有演出共用画笔、贴图缓存与帧调度。
+// 技能与原有演出共用画笔、贴图缓存与帧调度。
 export function registerSkillArt({durations,drawSkill}){
     register(durations,drawSkill);
 }
 function curvePath(d){
     if(typeof d!=='string')return d;
     if(!contours.has(d)){
-        if(contours.size>=480)return new Path2D(d);
+        // 画到较晚出场的角色也能复用路径。只淘汰最早进入缓存的轮廓。
+        if(contours.size>=640)contours.delete(contours.keys().next().value);
         contours.set(d,new Path2D(d));
     }
     return contours.get(d);
@@ -48,6 +57,8 @@ function glowSprite(color,cache){
     }
     return cache.get(color);
 }
+// 两侧轮廓连续提交，反向一侧只需一份临时坐标。单次绘制全程同步。
+let ribbonBack=new Float64Array(128);
 class Brush {
     constructor(c,light,glowCache=glows){this.c=c;this.light=light;this.glowCache=glowCache}
     at(x,y,a,sx,sy,fn){
@@ -96,13 +107,18 @@ class Brush {
     // 弦长取样，沿法线收尖。弯曲的光迹和实体弧刃共用一条中线。
     ribbon(fn,width,col,n=26){
         if(this.light)n=max(7,n>>1);
-        const points=[],back=[];let [x,y]=fn(0);
+        if(ribbonBack.length<2*(n+1))ribbonBack=new Float64Array(2*(n+1));
+        const c=this.c,back=ribbonBack;
+        let [x,y]=fn(0);
+        c.beginPath();
         for(let j=0;j<=n;j++){
             const u=j/n,[xx,yy]=fn((j+1)/n);
             const d=hypot(xx-x,yy-y)||1,b=width(u)/d,dx=(yy-y)*b,dy=(x-xx)*b;
-            points.push(x+dx,y+dy);back.push(y-dy,x-dx);x=xx;y=yy;
+            if(j)c.lineTo(x+dx,y+dy);else c.moveTo(x+dx,y+dy);
+            back[2*j]=x-dx;back[2*j+1]=y-dy;x=xx;y=yy;
         }
-        this.line(points.concat(back.reverse()),null,0,col);
+        for(let j=n;j>=0;j--)c.lineTo(back[2*j],back[2*j+1]);
+        c.closePath();c.fillStyle=col;c.fill();
     }
     arc(x,y,rx,ry,a,b,w,col,rotation=0){
         const dx=cos(rotation),dy=sin(rotation);
@@ -114,16 +130,20 @@ class Brush {
     // 可重复的飞屑。速度沿入射角分布，离开爆心后减速并受重力影响。
     sparks(t,x,y,col,count=20,span=100,angle=0,spread=tau,gravity=18){
         if(t<=0||t>=1)return;
+        const c=this.c,opacity=c.globalAlpha;
         for(let i=0;i<count;i+=this.light?2:1){
-            const u=part(t,seed(i+2)*.13,.62+.38*seed(i*8));if(!u||u>=1)continue;
-            const a=angle+(seed(i*3+4)-.5)*spread,v=out(u),r=(.23+seed(i+78)*.77)*span;
-            const xx=x+r*cos(a)*v,yy=y+r*sin(a)*v+gravity*u*u;
+            const initial=particle(i),u=part(t,initial.start,initial.end);if(!u||1-u*u<.006)continue;
+            const a=angle+initial.angle*spread,v=out(u),r=initial.reach*span;
+            const dx=cos(a),dy=sin(a),xx=x+r*dx*v,yy=y+r*dy*v+gravity*u*u;
             const l=(1-u)**2*r*.24+1;
-            this.alpha(1-u*u,()=>{
-                if(i%6===0&&!this.light)this.star(xx,yy,(1-u)*6,col,1.45,.32);
-                else this.line([xx-l*cos(a),yy-l*sin(a)-u*gravity*.08,xx,yy],i%3?col:pearl,.65+seed(i+.81)*1.35);
-            });
+            c.globalAlpha=opacity*(1-u*u);
+            if(i%6===0&&!this.light)this.star(xx,yy,(1-u)*6,col,1.45,.32);
+            else {
+                c.beginPath();c.moveTo(xx-l*dx,yy-l*dy-u*gravity*.08);c.lineTo(xx,yy);
+                c.strokeStyle=i%3?col:pearl;c.lineWidth=initial.width;c.stroke();
+            }
         }
+        c.globalAlpha=opacity;
     }
     flare(t,x,y,col,size=1,tilt=0){
         if(t<=0||t>=1)return;
@@ -145,11 +165,15 @@ export function paint(c,key,t,opt={}){
     const size=c.canvas.width,span=320*(opt.extent||1);
     c.save();
     try{
-        c.setTransform(size/span,0,0,c.canvas.height/span,size/2,c.canvas.height/2);
-        c.clearRect(-span/2,-span/2,span,span);
+        // 万我在领牌画布内嵌入原有技能图案，沿用外层的位移、缩放和淡出。
+        if(!opt.inline){
+            c.setTransform(size/span,0,0,c.canvas.height/span,size/2,c.canvas.height/2);
+            c.clearRect(-span/2,-span/2,span,span);
+        }
         if(t<=0||t>=1)return true;
         c.lineCap='round';c.lineJoin='round';c.shadowBlur=0;
         const b=new Brush(c,!!opt.light,item.glowCache);
+        b.lean=!!opt.lean;
         if(opt.stageMs){
             const ms=t*opt.stageMs;
             if(key==='daybreak')stormHalo(b,ms,opt);
@@ -159,7 +183,7 @@ export function paint(c,key,t,opt={}){
             t=ms/item.duration;
             if(t>=1)return true;
         }
-        c.globalAlpha=gate(t,0,.064,.73,1);
+        c.globalAlpha=(opt.inline?c.globalAlpha:1)*gate(t,0,.064,.73,1);
         item.draw(b,key,t,opt);
         return true;
     }finally{c.restore()}
@@ -167,46 +191,59 @@ export function paint(c,key,t,opt={}){
 // 全部卡面演出共用一个本机帧循环。只轮换绘制顺序，绝不排队等待游戏事件。
 // 以真实经过时间取样。拥挤或刚掉帧时错开各张牌的绘制，避免在下一帧补画积压的帧。
 const drawings=new Set();
-let frameId=0,lastFrame=0,backoffUntil=0,skillBackoff=0;
+let frameId=0,lastFrame=0,backoffUntil=0,skillBackoff=0,lateFrames=0,overBudget=0;
 function drawFrame(now){
     frameId=0;
     const count=drawings.size;
     if(!count)return;
-    if(lastFrame && now-lastFrame>24)backoffUntil=now+340;
-    if(count>=5 && lastFrame && now-lastFrame>24)skillBackoff=now+1000;
+    // 和手套演出相同，连续慢帧才降分辨率。短暂掉帧先降低频率，切回前台不补帧。
+    const gap=now-lastFrame;
+    lateFrames=lastFrame && gap>25 && gap<220 ? lateFrames+1 : 0;
+    if(lateFrames)backoffUntil=now+340;
+    if(lateFrames>=2)skillBackoff=now+3200;
     lastFrame=now;
-    const busy=count>8||now<backoffUntil;
+    const busy=count>8||now<backoffUntil,hidden=document.hidden,slow=now<skillBackoff;
     const step=1000/(count>16?30:busy?40:60);
     const begin=performance.now();
-    let painted=0, sigils=0;
+    // 多人时每张牌最多 30 帧。平时分两批，刚掉帧时分三批。
+    // 若本帧开始就已过去 6ms，临时再让出时间给出牌和界面绘制，下帧重新测量。
+    const late=begin-now>6;
+    const slots=count>=6?Math.ceil(count/(late?4:now<backoffUntil?3:2)):count;
+    const skillBudget=late?1.6:slow?2.8:3.2;
+    let painted=0,skills=0;
     for(const job of [...drawings]){
-        if(!drawings.has(job)||(!document.hidden&&now+.95<job.next))continue;
-        if(!document.hidden && painted>=2 && (painted>=10||performance.now()-begin>5))break;
-        // 多人连发时轮换绘制新技能。低性能模式留出更多时间给交互和牌局结算。
-        if(job.skill && count>=5 && !document.hidden && sigils>=(job.skill===2||now<skillBackoff?2:7))continue;
-        if(job.skill)sigils++;
+        if(!drawings.has(job)||(!hidden&&now+.95<job.next))continue;
+        if(!hidden && painted>=2){
+            const elapsed=performance.now()-begin;
+            if(painted>=10||elapsed>5)break;
+            if(job.skill&&(skills>=slots||elapsed>skillBudget))continue;
+        }
         // 已绘制的放到最后。即使某一张特别耗时，下一帧也先轮到其余的牌。
         drawings.delete(job);drawings.add(job);
         // 等到首帧才确定同一批的规模，避免最先登记的几张卡吃掉整批的绘制时间。
-        if(!job.next && count>=6)job.light=true;
+        if((count>=6&&(!job.next||job.skill)) || (job.skill&&slow))job.light=true;
         const interval=job.light?1000/30:step;
         job.next=(now-job.next<interval*.6?job.next:now)+interval;
-        try{job.draw(now,busy,job.light,now<skillBackoff)}catch(err){
+        try{job.draw(now,busy,job.light,slow)}catch(err){
             job.stop();drawings.delete(job);
             console.warn('[朔夜] 单层绘制中断',err);
         }
         painted++;
+        if(job.skill)skills++;
     }
+    overBudget=skills && !hidden && performance.now()-begin>3.2 ? overBudget+1 : 0;
+    if(overBudget>=2)skillBackoff=now+3200;
     if(drawings.size&&!frameId)frameId=requestAnimationFrame(drawFrame);
 }
-export function schedule(draw,stop,light,skill=0){
+export function schedule(draw,stop,light,skill=false){
     const job={draw,stop,light,skill,next:0};
     drawings.add(job);
     if(!frameId)frameId=requestAnimationFrame(drawFrame);
     return ()=>{
         if(!drawings.delete(job)||drawings.size)return;
         cancelAnimationFrame(frameId);
-        frameId=lastFrame=backoffUntil=skillBackoff=0;
+        // 同一轮相邻的连击继续沿用降载档，过期后自动恢复。
+        frameId=lastFrame=backoffUntil=lateFrames=overBudget=0;
     };
 }
 export function lightSkills(){return performance.now()<skillBackoff}

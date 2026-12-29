@@ -616,6 +616,10 @@ function score(e,field,fn) {
         }
         return original();
     };
+    // 联机选牌会序列化父事件。托管评分只在房主本地使用，保留事件上的直接读取。
+    if (_status.connectMode && Object.getOwnPropertyDescriptor(e,field)?.configurable) {
+        Object.defineProperty(e,field,{enumerable:false});
+    }
 }
 function phase(e,plan,skills) {
     const p=e.player;
@@ -635,6 +639,10 @@ function phase(e,plan,skills) {
         }
         if (t) return attackScore(p,plan,t,get.card(),original());
     });
+}
+// 本体的无懈询问会连同 onChooseToUse 一起发送。事件上只留不捕获变量的入口。
+function localDecision(e,option) {
+    if (!game.online) game.globalEventHandlers.shuoyeDecisionAI?.(e,option);
 }
 export function installDecisionAI(pack) {
     const bus=game.globalEventHandlers;
@@ -681,8 +689,9 @@ export function installDecisionAI(pack) {
             }
         }
     }
+    Object.defineProperty(bus,"shuoyeDecisionAI",{value:begin,configurable:true});
     for (const name of ["chooseToUse",...allowed.keys()]) {
-        bus.pushHandler(name,begin);
+        bus.pushHandler(name,localDecision);
     }
     installed.add(bus);
 }

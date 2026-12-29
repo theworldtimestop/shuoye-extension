@@ -1,4 +1,27 @@
 import { lib, game, ui, get, ai, _status } from "noname";
+import { backwater, prepareXushi, watchFire } from "./jiushe/impact.js";
+import { techniqueFx } from "./jiushe/effects.js";
+
+// 衍生技的发放点留在原结算分支内。只有本文件能签发，外部只能核销一次。
+// 凭据不挂在玩家、事件、lib 或网络包上，其他角色仍使用原有 addSkill。
+const branchReceipts = new WeakMap();
+function addShuoyeDerived(player, id) {
+    if (!player.skills.includes("shuoye_wanwo")) return player.addSkill(id);
+    const receipt = {};
+    branchReceipts.set(receipt, { player, id, event: _status.event });
+    try {
+        return player.addSkill(id, true, false, false, receipt);
+    } finally {
+        branchReceipts.delete(receipt);
+    }
+}
+export function consumeShuoyeBranch(receipt, player, id) {
+    const row = branchReceipts.get(receipt);
+    if (!row || row.player !== player || row.id !== id || row.event !== _status.event) return false;
+    branchReceipts.delete(receipt);
+    return true;
+}
+
 function clearShuoyeStorage(player, skill) {
     if (_status.postReconnect?.shuoyeSeat) lib.shuoyeRememberSeat(player, skill, null);
     if (!player.hasStorage(skill)) return;
@@ -36,14 +59,14 @@ lib.shuoyeEquipSync = {
             const slot = seat.node?.equips;
             for (const card of slot?.children || []) {
                 if (!card.isViewAsCard && card.destiny === slot &&
-                    (card.name?.startsWith("shuoye_mb_") || lib.shuoyeWj?.equipOrder?.includes(card.name))) card.fix();
+                    (card.name === "syjs_jingubang" || card.name?.startsWith("shuoye_mb_") || lib.shuoyeWj?.equipOrder?.includes(card.name))) card.fix();
             }
             const equips = seat.getVCards("e");
             // 革命可与原装备同栏。两者中任意一件先离场，都要按原引用收回它的技能。
             const shared = new Set(equips.filter(e => e.storage?.shuoye_geming).flatMap(e => get.subtypes(e, false)));
             for (const equip of equips) {
                 if (!equip.vcardID || !lib.vcardOL) continue;
-                if (equip.name?.startsWith("shuoye_") || (shared.size && get.subtypes(equip, false).some(s => shared.has(s)))) {
+                if (equip.name === "syjs_jingubang" || equip.name?.startsWith("shuoye_") || (shared.size && get.subtypes(equip, false).some(s => shared.has(s)))) {
                     // reinit 有时把 VCard 连同方法复制成普通对象。后续按 ID 同步会先删掉
                     // 全部自有属性，换人装备时就没有 initID。原位补回原型以保留装备栏引用。
                     const proto = lib.element.VCard.prototype;
@@ -2669,7 +2692,8 @@ if (!lib.shuoyeLei) {
                 lib.shuoyeLei.setDragon(player, lib.shuoyeLei.dragonHp(player) + 1, max);
                 game.log(player, "的副将", "#y俱利伽罗", "体力上限+1并回复1点体力");
             } else {
-                await player.addSkill("shuoye_julijialuo");
+                addShuoyeDerived(player, "shuoye_julijialuo");
+                if (!player.hasSkill("shuoye_julijialuo")) return;
                 lib.shuoyeLei.setDragon(player, 1, 1);
                 lib.shuoyeLei.summonDragon(player);
                 game.log(player, "获得了副将", "#y俱利伽罗");
@@ -6180,7 +6204,8 @@ if (!lib.shuoyeChan) {
         // 获得衍生技（激昂调用）
         gainDerived(player, key) {
             const skill = lib.shuoyeChan.skillId(key);
-            if (!player.hasSkill(skill, null, null, false)) player.addSkill(skill);
+            if (!player.hasSkill(skill, null, null, false)) addShuoyeDerived(player, skill);
+            if (!player.hasSkill(skill, null, null, false)) return;
             game.log(player, "获得了技能", "#g【" + get.translation(skill) + "】");
             // 五个衍生技齐了：全局改写【激昂】的描述（各端 UI 都按改后显示）
             if (!lib.shuoyeChan.leftSkills(player).length) lib.shuoyeChan.applyJiangRewrite();
@@ -9624,20 +9649,19 @@ const skills = {
                 .set("target", target)
                 .forResult();
             const control = result.control;
-            lib.shuoyeHeroFx?.(target, "sy:shuoyeshushi", 0, player);
             if (control == "你摸两张牌" || control == "背水！") {
-                await player.draw(2);
+                const drawn = await player.draw(2).forResult();
+                if (drawn?.cards?.length) techniqueFx("blue", player, player);
             }
-            if (control == "弃置其一张牌" || control == "背水！") {
+            if ((control == "弃置其一张牌" || control == "背水！") && target.countDiscardableCards(player, "he")) {
                 await player.discardPlayerCard(target, "he", true);
             }
-            if (control == "背水！") {
-                await player.loseHp();
-                await target.loseHp();
-            }
+            if (control == "背水！") await backwater(event, player, target);
             const card = new lib.element.VCard({ name: "huogong" });
-            if (player.canUse(card, target)) {
-                await player.useCard(card, target);
+            if (player.isIn() && target.isIn() && player.canUse(card, target)) {
+                const fire = player.useCard(card, target);
+                watchFire(fire);
+                await fire;
             }
         },
         ai: {
@@ -18595,7 +18619,12 @@ shuoye_diedai: {
                 async content(event, trigger, player) {
                     lib.shuoyeHeroFx?.(player, "sy:shuoye_zhongzhan");
                     if (player.storage.shuoye_zhongzhan_effect) delete player.storage.shuoye_zhongzhan_effect;
-                    await player.addAdditionalSkills("shuoye_zhongzhan_effect", "wushuang");
+                    if (player.skills.includes("shuoye_wanwo")) {
+                        // 万我只给当前重战发放一次无双。状态移除时只收回本次取得的技能。
+                        if (!player.hasSkill("wushuang", null, null, false)) addShuoyeDerived(player, "wushuang");
+                    } else {
+                        await player.addAdditionalSkills("shuoye_zhongzhan_effect", "wushuang");
+                    }
                     player.addSkill("shuoye_zhongzhan_effect");
                 },
                 ai: {
@@ -24813,17 +24842,17 @@ shuoye_diedai: {
                                     return get.player().isDamaged() ? "shuoye_lx_guang" : "shuoye_lx_an";
                                 })
                                 .forResult();
-                            if (result && result.control) {
+                            if ([lib.lsxFx.FORM_GUANG, lib.lsxFx.FORM_AN].includes(result?.control)) {
                                 control = result.control;
                             }
                         } catch (e) {}
                         await lib.lsxFx.changeForm(player, control);
                         if (player.isAlive() && !player.hasSkill("shuoye_lx_shenmo")) {
-                            player.addSkill("shuoye_lx_shenmo");
-                            game.log(player, "获得了技能", "#g【神魔】");
-                            try {
+                            addShuoyeDerived(player, "shuoye_lx_shenmo");
+                            if (player.hasSkill("shuoye_lx_shenmo")) {
+                                game.log(player, "获得了技能", "#g【神魔】");
                                 player.popup("神魔");
-                            } catch (e) {}
+                            }
                         }
                     } else if (yangFull) {
                         // 阳：调整体力与手牌数至上限，然后变身光明神
@@ -28630,10 +28659,6 @@ shuoye_if_xushi: {
                 player.line(targets, "thunder");
             }
             lib.shuoyeNilu.voice("shuoye_if_xushi1.mp3", 0, 2, player);
-            lib.shuoyeHeroFx(targets, "purple");
-            try {
-                player.$fullscreenpop("虚式·茈", "thunder");
-            } catch (e) {}
             const added = [];
             try {
                 for (const t of targets) {
@@ -28647,7 +28672,9 @@ shuoye_if_xushi: {
                 useEvent.card.number = null;
                 useEvent.directHit = targets.slice();
                 useEvent.baseDamage = num;
+                const showIfSkipped = prepareXushi(useEvent, targets, num);
                 await useEvent;
+                await showIfSkipped();
             } finally {
                 for (const t of added) t.removeSkill("shuoye_if_xushi_armor");
             }
@@ -31677,7 +31704,7 @@ shuoye_weiyan_enter: {
                     lib.shuoyeScene(player, "victory");
                     game.log(player, "#g成功完成使命");
                     lib.skill.shuoye_zhengfu.cleanup(player);
-                    player.addSkill("shuoye_weitelumu_chongji");
+                    addShuoyeDerived(player, "shuoye_weitelumu_chongji");
                 },
             },
             fail: {
@@ -31706,7 +31733,9 @@ shuoye_weiyan_enter: {
                     lib.shuoyeScene(player, "fracture");
                     game.log(player, "#g使命失败");
                     lib.skill.shuoye_zhengfu.cleanup(player);
-                    player.addSkill(["shuoye_weitelumu_zitai", "shuoye_weitelumu_zhouji", "shuoye_weitelumu_baoQuan"]);
+                    for (const id of ["shuoye_weitelumu_zitai", "shuoye_weitelumu_zhouji", "shuoye_weitelumu_baoQuan"]) {
+                        addShuoyeDerived(player, id);
+                    }
                 },
             },
         },
@@ -35708,8 +35737,9 @@ shuoye_shanxian: {
                     let count = 0;
                     for (const current of targets) {
                         if (!current.hasSkill("shuoye_chanliuzi_buqu", null, null, false)) {
-                            current.addSkill("shuoye_chanliuzi_buqu");
-                            count++;
+                            if (current === player) addShuoyeDerived(player, "shuoye_chanliuzi_buqu");
+                            else current.addSkill("shuoye_chanliuzi_buqu");
+                            if (current.hasSkill("shuoye_chanliuzi_buqu", null, null, false)) count++;
                         }
                     }
                     if (count) game.log("所有角色获得了技能", "#g【不屈】");

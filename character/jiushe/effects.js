@@ -1,0 +1,242 @@
+import { lib, game, _status } from "noname";
+import { track } from "./state.js";
+import { render, duration } from "./art.js";
+import { purpleStamp, purpleImpact } from "./arcana.js";
+
+// 只广播角色和可序列化的数值，由每台机器根据自己的座次和缩放定位。
+let layer, surface, raf, frameTime=0;
+const shots=[];
+let primed=false, queued=false, lightUntil=0, lateFrames=0, thin=false;
+// 参照无限手套的做法，在打出苍后的空闲时间准备茈。没有苍的对局不占这份缓存。
+function primePurple(wave){
+    if(primed||queued)return;
+    queued=true;
+    const work=()=>{
+        queued=false;
+        if(!active(wave))return;
+        primed=!!purpleStamp();
+    };
+    if(typeof requestIdleCallback==="function")requestIdleCallback(work,{timeout:200});
+    else setTimeout(work,32);
+}
+let reducedMotion;
+const reduced=()=>(reducedMotion??=globalThis.matchMedia?.("(prefers-reduced-motion: reduce)"))?.matches;
+// 现版五条悟与 iF 沿用本体动画开关。玩家可单独关闭旧设演出。
+const active=wave=>!document.hidden&&(wave?.modern ? lib.config.animation!==false&&!reduced() : lib.config.extension_朔夜_jiushe_fx!==false);
+const slow=()=>lib.config.low_performance || reduced();
+// 空闲时分别预绘。万我只画一次通用牌框和中文牌名，不逐张加载整个牌池。
+const readyCards=new Set(),queuedCards=new Set();
+function primeCard(key,wave){
+    if(readyCards.has(key)||queuedCards.has(key)||!active(wave))return;
+    queuedCards.add(key);
+    if(key==="staffGain"){
+        const icon=new Image();
+        icon.decoding="async";
+        icon.src=lib.assetURL+"extension/朔夜/image/card/syjs_jingubang.png";
+        icon.decode?.().catch(()=>{});
+    }
+    const warm=()=>{
+        queuedCards.delete(key);
+        if(readyCards.has(key)||!active(wave))return;
+        const sheet=document.createElement("canvas"),thumb=document.createElement("canvas");
+        sheet.width=sheet.height=160;thumb.width=thumb.height=36;
+        const pen=sheet.getContext("2d");
+        if(!pen)return;
+        pen.setTransform(.4,0,0,.4,-112,-32);
+        const style=key==="wanwoCard"?"shuoye_mb_blade":"syjs_jingubang";
+        render(pen,{w:960,h:560,key,style,a:[648,329],b:[648,329],t:.46,low:true});
+        thumb.getContext("2d")?.drawImage(sheet,0,0,36,36);
+        readyCards.add(key);
+    };
+    if(typeof requestIdleCallback==="function")requestIdleCallback(warm,{timeout:320});
+    else setTimeout(warm,key==="staffGain"?50:25);
+}
+export function primeStaff(modern=false){
+    const wave=modern?{modern:true}:0;
+    if(modern)primeCard("wanwoCard",wave);
+    primeCard("staffGain",wave);
+}
+const position=t=>t?.dataset?.position;
+const seen=(el)=>el?.isConnected&&el.clientWidth>1;
+function anchor(p,box){
+    const avatar=p?.node?.avatar;
+    const el=seen(avatar)?avatar:p;
+    if(!seen(el))return [box.width*.5,box.height*.45];
+    const rect=el.getBoundingClientRect();
+    return [rect.left+rect.width*.5-box.left,rect.top+rect.height*.48-box.top];
+}
+// 装备、回手、领牌只在头像附近绘制。按头像宽度取景，牌向桌内展开，给万我的徽记留出位置。
+function staffBox(s){
+    const node=seen(s.p.node?.avatar)?s.p.node.avatar:s.p;
+    if(!seen(node))return;
+    const r=node.getBoundingClientRect(),x=r.left+r.width*.5,y=r.top+r.height*.48;
+    const size=Math.min(1.2,Math.max(.48,r.width/160));
+    const side=s.key==="staffEquip"?0:x<innerWidth/2?90:-90;
+    const a=[480-side,280+(y<innerHeight/2?-1:1)];
+    const width=side?580:416,height=side?540:416;
+    const left=Math.round(x-(width/2-side)*size),top=Math.round(y-(height/2+a[1]-280)*size);
+    layer.style.width=width*size+"px";layer.style.height=height*size+"px";
+    layer.style.transform="translate("+left+"px,"+top+"px)";
+    return {a,size,width,height};
+}
+export function stop(archiveOnly=false){
+    if(archiveOnly){
+        for(let i=shots.length-1;i>=0;i--)if(!shots[i].wave?.modern)shots.splice(i,1);
+        if(shots.length)return;
+    }
+    if(raf)cancelAnimationFrame(raf);
+    raf=0;shots.length=0;frameTime=0;lateFrames=0;thin=false;
+    layer?.remove();
+    layer=surface=null;
+}
+function tick(now){
+    raf=0;
+    if(!shots.length || document.hidden || !layer?.isConnected){stop();return;}
+    const low=slow(),purple=shots.some(s=>s.key==="burst"),gap=now-frameTime;
+    if(frameTime&&gap<(low?(purple?31:40):15)){raf=requestAnimationFrame(tick);return;}
+    // 连续两帧超出预算才降档。短暂连击不反复缩放画布，也不拉长演出或等待结算。
+    if(purple&&!low&&!thin){
+        lateFrames=frameTime&&gap>27&&gap<220?lateFrames+1:0;
+        if(lateFrames>=2)lightUntil=now+6000;
+        if(shots.length>1||now<lightUntil)thin=true;
+    }
+    frameTime=now;
+    const local=shots.length===1&&shots[0].local&&staffBox(shots[0]);
+    if(!local&&layer.style.transform){
+        layer.style.width="100vw";layer.style.height="100vh";layer.style.transform="";
+    }
+    const box=local?null:layer.getBoundingClientRect(),w=local?960:box.width,h=local?560:box.height;
+    if(!w||!h){stop();return;}
+    // 限制高分辨率机器的总像素。连触发只复用一个画布和一条 RAF。
+    const limit=purple||thin?(low||thin?620000:1080000):(low?940000:2750000);
+    const d=local?local.size*Math.min(window.devicePixelRatio||1,low?1:1.25):
+        Math.min(window.devicePixelRatio||1,low||thin?1:1.5,Math.sqrt(limit/(w*h)));
+    const wi=Math.round((local?local.width:w)*d),hi=Math.round((local?local.height:h)*d);
+    if(layer.width!==wi||layer.height!==hi){layer.width=wi;layer.height=hi;}
+    surface.setTransform(d,0,0,d,local?(wi-w*d)/2:0,local?(hi-h*d)/2:0);
+    surface.clearRect(0,0,w,h);
+    // 自身引爆时，上下家可能也是下一处引爆点。每帧对同一座位只读取一次布局。
+    const points=new Map();
+    const point=p=>{
+        if(local)return local.a;
+        if(!points.has(p))points.set(p,anchor(p,box));
+        return points.get(p);
+    };
+    for(let i=0;i<shots.length;){
+        const s=shots[i],t=(now-s.start)/s.ms;
+        if(t>=1||!active(s.wave)){shots.splice(i,1);continue;}
+        if(t>=0){
+            const a=point(s.p),targets=s.ts.map(point);
+            surface.save();
+            try{
+                const shot={w,h,a,b:targets[0]||a,targets,key:s.key,n:s.n,pulses:s.pulses,style:s.wave?.style,t,low:low||thin&&s.key==="burst"||shots.length>=3,seed:s.seed};
+                if(s.key==="wanwoCard")shot.paint=lib.shuoyeArt?.paint;
+                render(surface,shot);
+            }catch(error){
+                console.error("[朔夜] 旧设演出 "+s.key,error);
+                shots.splice(i,1);continue;
+            }finally{surface.restore();}
+        }
+        i++;
+    }
+    if(shots.length)raf=requestAnimationFrame(tick);
+    else stop();
+}
+// 一次广播给出所有座位。每项是 [自身的原始引爆值, 来自五条悟的余波]。
+// 蓄力只等一次，计时与绘制帧、设备性能及客机回执无关。关闭特效的单机不额外等待。
+async function charge(key,p,targets,amount,options,ms,point){
+    const speed=lib.config.game_speed==="vvfast" ? .5 : (!_status.connectMode&&reduced() ? .55 : 1);
+    const wave={...options,ms:ms*speed},at=performance.now()+wave.ms*point;
+    emit(key,p,targets,amount,wave);
+    if(!_status.connectMode&&!active(wave))return;
+    const wait=at-performance.now();
+    if(wait>0)await new Promise(resolve=>setTimeout(resolve,wait));
+}
+export function showPurple(p,seats,modern=false){
+    const powers=Array.from(seats.values());
+    const wave=modern?{modern:true,style:"wide",powers}:{powers};
+    return charge("burst",p,Array.from(seats.keys()),Math.max(...powers.map(([v])=>v)),wave,duration("burst"),purpleImpact);
+}
+export function smallPurple(p,target,n,paired=false){
+    const style=paired?"paired":"bolt";
+    return charge("violet",p,[target],n,{modern:true,style},paired?1080:1260,paired ? .5 : .525);
+}
+export function techniqueFx(key,p,t){
+    emit(key,p,t,1,{modern:true,style:"technique",ms:key==="blue"?870:950});
+}
+function pulseList(targets,n,wave){
+    return targets.map((_,i)=>{
+        const [main,splash]=wave?.powers?.[i]||(i&&wave ? [0,n] : [n,0]);
+        return {strength:main||splash,echo:!main,overlap:!!(main&&splash)};
+    });
+}
+export function play(key,p,ts=[],n=1,wave=0){
+    // 第一轮可能早于技能画笔注册。只让该段演出等本端画笔，发牌不等待。
+    if(key==="wanwoCard"&&lib.shuoyeSkillArtReady){
+        lib.shuoyeSkillArtReady.then(()=>queueShot(key,p,ts,n,wave));
+        return;
+    }
+    queueShot(key,p,ts,n,wave);
+}
+function queueShot(key,p,ts,n,wave){
+    if(!active(wave)||!p||!document.body)return;
+    const warmKey=key.startsWith("staff")?"staffGain":key==="wanwoCard"?key:null;
+    const coldCard=warmKey&&!readyCards.has(warmKey);
+    if(coldCard)readyCards.add(warmKey);
+    if(key==="burst"||key==="blue"&&!wave?.modern)primePurple(wave);
+    if(!layer?.isConnected){
+        layer=document.createElement("canvas");
+        layer.className="syjs-film";
+        layer.setAttribute("aria-hidden","true");
+        layer.style.cssText="position:fixed;inset:0;width:100vw;height:100vh;z-index:11000;pointer-events:none;background:transparent;contain:strict";
+        // 本体可给 body 单独缩放。以视口为根，与武将的 getBoundingClientRect 坐标一致。
+        document.documentElement.appendChild(layer);
+        surface=layer.getContext("2d",{alpha:true});
+        if(!surface){stop();return;}
+    }
+    const now=performance.now(), targets=ts.filter(Boolean);
+    const purple=key==="burst";
+    const dupe=shots.find(s=>s.key===key && p===s.p && (purple
+        ? typeof wave==="number" && wave>0 && s.wave===wave && now-s.start<s.ms*.74
+        : s.wave?.style===wave?.style && now-s.start<170));
+    if(dupe && purple){
+        // 兼容早期录像里同一波分多条记录的格式。
+        dupe.pulses.push(...pulseList(targets,n,wave));
+        dupe.ts.push(...targets);
+        return;
+    }
+    if(dupe){
+        dupe.ts=[...new Set([...dupe.ts,...targets])];dupe.n=n;
+        return;
+    }
+    const seed=[...key].reduce((a,c)=>(a*31+c.charCodeAt(0))&65535,71);
+    const pulses=purple?pulseList(targets,n,wave):undefined;
+    const ms=wave?.ms||duration(key)*(reduced() ? .55 : 1);
+    const local=key==="staffEquip"||key==="staffReturn"||key==="staffGain"||key==="wanwoCard";
+    shots.push({key,p,ts:targets,n,wave,ms,pulses,seed,start:now,local});
+    if(shots.length>(slow()?2:4))shots.shift();
+    // 来不及预绘时，只把首次画布分配让给空闲帧。沿用原起始时间，发牌与结算继续进行。
+    if(!raf&&coldCard){
+        const launch=()=>{if(shots.length&&!raf)raf=requestAnimationFrame(tick);};
+        if(typeof requestIdleCallback==="function")requestIdleCallback(launch,{timeout:48});
+        else setTimeout(launch,20);
+    }else if(!raf)raf=requestAnimationFrame(tick);
+}
+export function emit(key,source,target,n=1,wave=0){
+    if(!source||_status.video)return;
+    if(!wave?.modern)track();
+    const ts=[...new Set((Array.isArray(target)?target:[target]).filter(Boolean))];
+    const amount=Number(n)||1;
+    game.broadcastAll(function(key,src,ts,amount,wave){
+        lib.syjs?.play?.(key,src,ts,amount,wave);
+    },key,source,ts,amount,wave);
+    const data=[key,ts.map(position),amount];
+    if(wave)data.push(wave);
+    game.addVideo("syjsFilm",source,data);
+}
+export function replay(p,data){
+    if(!data)return;
+    const [key,seats,n,wave]=data;
+    const ps=[...game.players,...game.dead];
+    play(key,p,seats.map(i=>ps.find(t=>position(t)===i)),n,wave);
+}

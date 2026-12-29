@@ -301,7 +301,7 @@ const translates = {
 //#noname-kit-end translate:shuoyexiaxian
 //#noname-kit-begin translate:shuoyeshushi
     shuoyeshushi: "术式",
-    shuoyeshushi_info: "出牌阶段限一次，你可选择一名角色①你摸两张牌②弃置其一张牌[背水：双方各失去一点体力]。然后视为对其使用火攻。",
+    shuoyeshushi_info: "出牌阶段限一次，你可选择一名角色并选择一项：①摸两张牌；②弃置其一张牌。背水：依次执行两项，然后你与其同时各失去1点体力。最后视为对其使用一张【火攻】。",
 //#noname-kit-end translate:shuoyeshushi
 //#noname-kit-begin translate:shuoyewuliang
     shuoyewuliang: "无量",
@@ -339,7 +339,7 @@ const translates = {
 //#noname-kit-end translate:shuoye_if_wuxian
 //#noname-kit-begin translate:shuoye_if_xushi
     shuoye_if_xushi: `<span class="shs-gold" style="color:#4B1E63;-webkit-text-stroke:0.25px #F0C9FF;text-shadow:0 0 3px rgba(220,130,255,.85),0 0 9px rgba(120,30,160,.55);font-weight:700;">虚式茈</span>`,
-    shuoye_if_xushi_info: "出牌阶段，你可选择一名有明置牌的角色，若其与你手牌花色数相等，你可令你或其将你与其不同花色手牌各一张，当做【杀】对一名角色/所有角色使用，无视防具不可响应，伤害基数为底牌花色数之和。",
+    shuoye_if_xushi_info: "出牌阶段，你可选择一名有明置牌且与你手牌花色数相等的其他角色，令你或其将你与其手牌中每种花色各一张牌当【杀】对任意名角色使用（可包括使用者）。此【杀】无视防具且不可响应，伤害基数为底牌的花色数，命中的目标同时受到伤害。",
 //#noname-kit-end translate:shuoye_if_xushi
     // 【领域展开】词条：照一中杀的同款做法，用原生 poptip 链接；静态翻译即可，不依赖 lib.poptip.add
 //#noname-kit-begin translate:shuoye_if_domain_rule

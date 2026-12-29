@@ -24,9 +24,12 @@ lib.shuoyeArtReady = import("./sceneArt.js")
     .finally(() => { waitingForArt = false; });
 
 // 只在各端本地载入画法，首个事件可先到。失败也不影响其他演出。
-let waitingForSkills = true;
+let waitingForSkills = true, directedSkills;
 lib.shuoyeSkillArtReady = Promise.all([lib.shuoyeArtReady, import("./skillArt.js")])
-    .then(([, module]) => lib.shuoyeArt?.registerSkillArt(module))
+    .then(([, module]) => {
+        lib.shuoyeArt?.registerSkillArt(module);
+        directedSkills = module.directed;
+    })
     .catch(err => console.warn("[朔夜] 技能画法未加载", err))
     .finally(() => { waitingForSkills = false; });
 
@@ -43,33 +46,20 @@ let slowSkyUntil = 0;
 const rimKeys = new Set(["ishGleam", "ishGuard", "ishRefill"]);
 const ishtarKey = key => key === "orbit" || key === "nova" || key.startsWith("ish");
 const paths = new Map();
-// 显示偏好只在本地读取。房主关闭时仍要让其他客户端收到技能事件。
-const extraFxEnabled = () => lib.config?.extension_朔夜_extra_effects === true;
-let extraFxGeneration = 0;
-lib.shuoyeStopExtraFx = function () {
-    extraFxGeneration++;
-    // 新特效只用主体层。原有演出可能在排队等待接续一个新图案。
-    for (const canvas of document.querySelectorAll("canvas[data-shuoye-fx]")) {
-        const item = active.get(canvas.parentNode);
-        if (item?.canvas !== canvas) continue;
-        if (item.kind.startsWith("sy:")) item.stop();
-        else if (item.next?.kind.startsWith("sy:")) delete item.next;
-    }
-};
+// 各端都按游戏动画设置播放。MediaQueryList 会跟随系统偏好实时变化。
+let reducedMotion;
 lib.shuoyePlayHeroFx = function (targets, kind, ticks, source) {
     if (!targets || typeof kind !== "string" || typeof document === "undefined" || document.hidden || lib.config?.animation === false ||
-        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    if (kind.startsWith("sy:")) {
-        if (!extraFxEnabled()) return;
+        (reducedMotion ??= window.matchMedia?.("(prefers-reduced-motion: reduce)"))?.matches) return;
+    const skillArt = kind.startsWith("sy:");
+    if (skillArt) {
         if (waitingForSkills) {
-            const generation = extraFxGeneration;
-            lib.shuoyeSkillArtReady.then(() => {
-                if (generation === extraFxGeneration) lib.shuoyePlayHeroFx(targets, kind, ticks, source);
-            })
+            lib.shuoyeSkillArtReady.then(() => lib.shuoyePlayHeroFx(targets, kind, ticks, source))
                 .catch(err => console.warn("[朔夜] 技能绘制失败", kind, err));
             return;
         }
         if (!lib.shuoyeArt?.duration(kind)) return;
+        if (directedSkills?.has(kind) === false) source = null;
     }
     if (waitingForArt && ishtarKey(kind)) {
         lib.shuoyeArtReady.then(() => lib.shuoyePlayHeroFx(targets, kind, ticks, source))
@@ -93,9 +83,10 @@ lib.shuoyePlayHeroFx = function (targets, kind, ticks, source) {
             console.warn("[朔夜] 特效初始化失败", kind, err);
         }
     }
-    const sharedSky = kind === "nova" && batch.length > 1 ? {} : null;
+    // 群体同相的图案按帧复用。定向攻击各有来向，不能把第一张的角度贴给其他人。
+    const shared = batch.length > 1 && (kind === "nova" || skillArt && !from) ? {} : null;
     for (const entry of batch) {
-        if (sharedSky) entry.sharedSky = sharedSky;
+        if (shared) entry.shared = shared;
         try {
             if (starKeys.has(kind)) withStarModule(m => {
                 if (entry.seat.isConnected && !document.hidden) m.playStar(entry, kind, ticks, light, lib.config, lib.shuoyeArt);
@@ -107,7 +98,7 @@ lib.shuoyePlayHeroFx = function (targets, kind, ticks, source) {
 };
 
 function play(entry, kind, ticks, light) {
-    const {seat, side, angle, sharedSky} = entry;
+    const {seat, side, angle, shared} = entry;
     const art = lib.shuoyeArt, key = refinedKey(kind);
     const refinedMs = art?.duration(key);
     const skillArt = kind.startsWith("sy:");
@@ -148,16 +139,17 @@ function play(entry, kind, ticks, light) {
     const crowded = !!art?.crowded?.();
     light ||= crowded;
     const span = side * (refinedMs ? 2 : 2.3);
-    const ratio = light ? 1 : Math.min(2, Math.max(refinedMs ? 1.35 : 1, window.devicePixelRatio || 1));
     const eco = skillArt && (lib.config?.low_performance || art?.lightSkills?.());
     if (eco) light = true;
-    const small = eco ? 184 : 280;
-    let size = Math.min(light ? small : (refinedMs ? 640 : 480), Math.ceil(span * ratio));
+    const ratio = light ? 1 : Math.min(skillArt ? 1.6 : 2, Math.max(refinedMs ? 1.35 : 1, window.devicePixelRatio || 1));
+    const small = eco ? 184 : skillArt ? 240 : 280;
+    let size = Math.min(light ? small : skillArt ? 480 : refinedMs ? 640 : 480, Math.ceil(span * ratio));
     const canvas = recycled || document.createElement("canvas");
-    if (canvas.width !== size || canvas.height !== size) canvas.width = canvas.height = size;
+    // 技能画布等首帧确定同批规模再分配，避免连发时刚建高清画布就要缩一次。
+    if (!skillArt && (canvas.width !== size || canvas.height !== size)) canvas.width = canvas.height = size;
     // 多层齐发时先让浏览器加速合成边缘光效。星空主体连续两帧耗时过长才跟进，单播和同批共用的星图照旧。
     // 已经复用的画布沿用现有上下文，避免来回切换或重新分配。
-    const localSky = cosmic && (!crowded || sharedSky || (lane === active && start >= slowSkyUntil));
+    const localSky = cosmic && (!crowded || shared || (lane === active && start >= slowSkyUntil));
     const ctx = canvas.getContext("2d", localSky || raster ? {willReadFrequently: true} : undefined);
     if (!ctx) { canvas.remove(); return; }
     if (!recycled || canvas.style.width !== span + "px") canvas.style.cssText = "position:absolute;left:50%;top:50%;width:" + span + "px;height:auto;transform:translate(-50%,-50%);pointer-events:none;z-index:" + (lane === active ? 100 : 101) + ";transition:none";
@@ -167,7 +159,7 @@ function play(entry, kind, ticks, light) {
         ["book", "rift", "stone", "kurikara"].includes(kind) ? 980 : 760);
     if (!recycled) seat.appendChild(canvas);
     const hold = start + duration * (skillArt ? .4 : kind === "nova" ? .84 : .65);
-    const item = {kind, ticks, angle, light, start, hold, stop, canvas, raster};
+    const item = {kind, ticks, angle, light, lean: !!eco, start, hold, stop, canvas, raster};
     let frame, cancel, last = -Infinity, wasSlow = false;
     function stop(reuse = false) {
         if (lane.get(seat) !== item) return;
@@ -180,34 +172,24 @@ function play(entry, kind, ticks, light) {
     lane.set(seat, item);
     const timer = setTimeout(stop, duration + 200);
     function tick(now, busy, compact, slow) {
+        if (!canvas.isConnected || canvas.parentNode !== seat || document.hidden || lib.config?.animation === false || reducedMotion?.matches) return stop();
         const limit = skillArt && slow ? 184 : small;
-        if ((compact && !item.light) || (skillArt && slow && size > limit)) {
+        if ((compact && !item.light) || (skillArt && slow && !item.lean)) {
             light = item.light = true;
-            size = Math.min(limit, Math.ceil(span));
-            if (canvas.width !== size) canvas.width = canvas.height = size;
+            size = Math.min(size, limit, Math.ceil(span));
         }
+        if (slow && skillArt) item.lean = true;
         const t = Math.max(0, (now - start) / duration);
-        if (!canvas.isConnected || canvas.parentNode !== seat || document.hidden || lib.config?.animation === false) return stop();
-        if (skillArt && !extraFxEnabled()) return stop();
-        if (item.next?.kind.startsWith("sy:") && !extraFxEnabled()) delete item.next;
-        if (item.next && now >= hold) {
-            const next = item.next;
-            delete item.next;
-            // 由 play 回收同层画布，接续时不反复拆装 DOM。
-            try { play(next.entry, next.kind, next.ticks, next.light); }
-            catch (err) { stop(); console.warn("[朔夜] 接续特效失败", next.kind, err); }
-            return;
-        }
-        if (t >= 1) return stop();
-        if (cancel || now - last >= (light ? 32 : 16)) {
+        if (t >= 1 && !item.next) return stop();
+        if (t < 1 && (cancel || now - last >= (light ? 32 : 16))) {
             last = now;
             try {
+                if (canvas.width !== size || canvas.height !== size) canvas.width = canvas.height = size;
                 if (refinedMs) {
-                    // 同批同帧同尺寸的星空只画一遍。分批、错峰、改尺寸或借给另一种特效后各自绘制。
-                    if (sharedSky && sharedSky.now === now && sharedSky.canvas.width === size &&
-                        sharedSky.canvas.dataset.shuoyeFx === kind && Math.abs(sharedSky.t - t) < .003) {
+                    if (shared && shared.now === now && shared.canvas.width === size && shared.light === item.light &&
+                        shared.canvas.dataset.shuoyeFx === kind && (!skillArt || shared.angle === item.angle && shared.ticks === item.ticks && shared.lean === item.lean) && Math.abs(shared.t - t) < .003) {
                         ctx.clearRect(0, 0, size, size);
-                        ctx.drawImage(sharedSky.canvas, 0, 0);
+                        ctx.drawImage(shared.canvas, 0, 0);
                     } else {
                         const drawStart = localSky ? performance.now() : 0;
                         art.paint(ctx, key, t, item);
@@ -216,10 +198,14 @@ function play(entry, kind, ticks, light) {
                             if (slow && wasSlow) slowSkyUntil = drawStart + 3600;
                             wasSlow = slow;
                         }
-                        if (sharedSky) {
-                            sharedSky.now = now;
-                            sharedSky.t = t;
-                            sharedSky.canvas = canvas;
+                        if (shared) {
+                            shared.now = now;
+                            shared.t = t;
+                            shared.canvas = canvas;
+                            shared.light = item.light;
+                            shared.lean = item.lean;
+                            shared.angle = item.angle;
+                            shared.ticks = item.ticks;
                         }
                     }
                 } else {
@@ -238,9 +224,17 @@ function play(entry, kind, ticks, light) {
                 return;
             }
         }
+        // 先交付当前招式的落点帧，再复用同层画布。轮换到下一招时不会空等一个绘制周期。
+        if (item.next && now >= hold) {
+            const next = item.next;
+            delete item.next;
+            try { play(next.entry, next.kind, next.ticks, next.light); }
+            catch (err) { stop(); console.warn("[朔夜] 接续特效失败", next.kind, err); }
+            return;
+        }
         if (!cancel) frame = requestAnimationFrame(tick);
     }
-    if (art?.schedule) cancel = art.schedule(tick, stop, light, skillArt ? (eco ? 2 : 1) : 0);
+    if (art?.schedule) cancel = art.schedule(tick, stop, light, skillArt);
     else frame = requestAnimationFrame(tick);
 }
 function draw(c, kind, t, ticks, angle) {

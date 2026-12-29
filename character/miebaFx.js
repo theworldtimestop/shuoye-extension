@@ -100,27 +100,578 @@ function paintStone(c, x, y, r, col) {
   }
   c.restore();
 }
+// 暴君双刃刀。两端错锋，坐标原点在握把。淬色、刻线和铆钉只在第一次锻出刀面时绘制。
+const bladeOutline = "M29 -15 L40 -25 L61 -30 L139 -12 L157 -6 L174 19 L58 24 L39 15 L29 13Z";
+const bladeSpine = "M40 -21 L61 -28 L137 -11 L157 -5 L166 9 L81 -7 L53 -6Z";
+let forgedBlade;
+function forgeBlade() {
+  if (forgedBlade) return forgedBlade;
+  const img = document.createElement("canvas");
+  img.width = 1080;
+  img.height = 228;
+  const c = img.getContext("2d");
+  if (!c) return;
+  c.setTransform(3, 0, 0, 3, 540, 114);
+  c.lineJoin = "round";
+  const ink = "#090c19", brass = "#b57533", gold = "#ffe39c";
+  const ridge = band(c, 0,-26,0,24,["#351e19","#ffa949","#fff4b3","#a76224","#572c18","#915322","#ffdb79","#5d3518"]);
+  const steel = band(c, 36,-25,171,15,["#0d1730","#8795b3","#384668","#111c35","#637594","#eafbff","#788db4","#313a53","#98aacc"]);
+  const blade = band(c, 45,13,169,-7,["#536181","#181e38","#344460","#c0d2e2","#4e627d","#253043","#0b152c","#63819f","#d4f2ff"]);
+  const bevel = band(c, 44,20,165,4,["#9baebf","#f6fafc","#8eabc3","#41506b","#8babbf","#e7ffff","#708da8","#566785","#f2ffff"]);
+  const grip = band(c, 0,-9,0,9,["#060816","#596681","#211f36","#553946","#211526","#120e18","#58321d"]);
+  emboss(c,"M-42 -8 H42 V8 H-42Z",grip,ink,1.5);
+  for (let side = 0; side < 2; side++, c.rotate(Math.PI)) {
+    for (let j=0; j<5; j++) {
+      const x = 11 + j*4.6;
+      path(c,[x-2,-8,x+2,-8,x+5,8,x+1,8],grip,ink,.85);
+      path(c,[x-1,-7,x+1,-7,x+3.5,7],j%2?"#ffc971":"#9c8667");
+    }
+    emboss(c,bladeOutline,steel,ink,2.45);
+    // 一整道外刃，分明面、暗面和刃线。刀背与切削面的倒角方向相反。
+    emboss(c,"M40 12 L60 15 L169 13 L174 19 L58 24 L39 15Z",bevel,ink,.75);
+    emboss(c,"M49 18 L59 22 L172 17 L174 19 L58 24Z","#e4fbff");
+    emboss(c,"M63 20 L122 18 L102 19.8Z M145 17 L169 15 L164 17Z","#ffffff");
+    emboss(c,bladeSpine,blade,"#121629",1.1);
+    emboss(c,"M41 -22 L61 -30 L139 -12 L157 -6 L159 -3 L61 -27Z",bevel);
+    emboss(c,"M60 -29 L82 -24 L69 -26Z M137 -12 L157 -6 L173 17 L159 -1Z","#e4efff");
+    emboss(c,"M59 -25 L133 -9 L153 0 L101 -10 L60 -17Z","#0b1227b8");
+    emboss(c,"M63 -23 L132 -8 L68 -19Z",brass);
+    emboss(c,"M75 -20 L128 -9 L115 -10Z",gold);
+    emboss(c,"M45 -14 L63 -13 L150 1 L166 11 L62 13 L51 8Z",steel,"#0a0d1d",1);
+    emboss(c,"M50 -9 L64 -10 L147 3 L159 9 L66 8 L51 3Z",ink);
+    emboss(c,"M50 -8 L67 -8 L149 5 L66 1 L49 2Z",ridge);
+    emboss(c,"M54 -6 L67 -7 L139 4 L71 -3Z","#fff2c4");
+    emboss(c,"M70 2 L143 6 L81 5Z","#364364");
+    emboss(c,"M66 8 L154 9 L89 10Z","#d8eeff");
+    emboss(c,"M55 13 L166 12 L66 16Z","#030c25");
+    // 压花和打磨痕均为固定纹样，转动时不会跳动。
+    for (let i=0;i<7;i++) {
+      const x=71+4*i,y=-19+i*.86;
+      path(c,[x,y,x+1.6,y+.36,x+4.8,y+5.4,x+3.5,y+5.1],"#aabbdb97");
+    }
+    for (let i=0;i<17;i++) {
+      const x=66+(31*i)%92, y=15+(7*i)%6-(x-68)*.029;
+      path(c,[x,y,x+1.7,y-2.8,x+.6,y+.1],i%4?"#15233e80":"#fffdeec4");
+    }
+    // 咬合式护手、两层金箍和沉头铆钉。
+    emboss(c,"M24 -11 L31 -18 L44 -24 L61 -30 L57 -16 L73 1 L59 22 L39 16 L25 10Z",ridge,"#150e12",1.6);
+    emboss(c,"M31 -15 L55 -25 L50 -15 L62 0 L52 15 L32 10Z",ink,"#ffe19a",.8);
+    emboss(c,"M33 -12 L51 -20 L47 -13 L56 0 L47 12 L34 9Z",steel);
+    emboss(c,"M30 -12 L46 0 L30 12 L24 6 L24 -6Z",ridge,ink,1.1);
+    emboss(c,"M39 -23 L60 -30 L56 -24 L44 -21Z M51 16 L73 1 L59 22Z","#ffe9a9");
+    emboss(c,"M56 -16 L73 1 L62 -5Z M57 20 L71 2 L66 13Z","#7b451d");
+    emboss(c,"M23 -11 H28 L32 -8 V8 L28 11 H23Z",ridge,ink,1);
+    emboss(c,"M28 -10 V9 M32 -8 V8",null,"#fff4cb",.9);
+    for (const sign of [-1,1]) {
+      const x=42, y=sign*9;
+      circle(c,x,y,2.65,ink);
+      circle(c,x,y,1.94,brass);
+      circle(c,x-.4,y-.7,1.1,"#fff3cc");
+    }
+    emboss(c,"M46 0 L52 -5 L58 0 L52 5Z","#100c1b",gold,.9);
+    emboss(c,"M47 0 L52 -3 L56 0 L52 3Z","#855aff");
+    emboss(c,"M48 0 L52 -2 L54 0Z","#f4e9ff");
+  }
+  const oct = "M-13 0 L-8 -10 L0 -13 L8 -10 L13 0 L8 10 L0 13 L-8 10Z";
+  emboss(c,oct,ridge,ink,1.5);
+  emboss(c,"M-10 0 L-6 -8 L0 -10 L6 -8 L10 0 L6 8 L0 10 L-6 8Z","#1b1031","#ffe9b3",.65);
+  stone(c,0,0,8.1,colors[0]);
+  forgedBlade = img;
+  return img;
+}
+
+// 刀面绕长轴翻转，整把刀在倾斜的旋转平面内回旋。刃尖、投影侧面和尾迹使用相同的基向量。
+function bladeBasis(out, spin, tilt, roll) {
+  const u=cos(spin), v=sin(spin), a=cos(tilt), b=sin(tilt), f=cos(roll), g=sin(roll);
+  out.xx=u; out.xy=v*a;
+  out.yx=-v*f; out.yy=u*f*a-g*b;
+  out.zx=v*g; out.zy=-u*g*a-f*b;
+  out.normal=f*a-u*g*b;
+  return out;
+}
+function edgeSpark(c,x,y,r,amount,color) {
+  if (amount<.015) return;
+  c.save();
+  c.globalAlpha*=amount;
+  c.translate(x,y);
+  glow(c,0,0,r*.95,color,.8);
+  c.scale(r,r);
+  path(c,[-1,0,-.12,-.044,0,-.52,.12,-.044,1,0,.12,.044,0,.52,-.12,.044],"#fff8df");
+  c.restore();
+}
+function drawBlade(c,b,time,detail) {
+  const img=forgeBlade();
+  if (!img) return;
+  const face=b.normal, dx=b.zx*4, dy=b.zy*4;
+  c.save();
+  c.globalCompositeOperation="source-over";
+  c.lineJoin="round";
+  if (Math.abs(face)<.97) {
+    // 以刀脊实体厚度挤出暗侧，翻到窄面仍有重量。
+    c.save();
+    c.transform(b.xx,b.xy,b.yx,b.yy,-dx,-dy);
+    for (let i=0;i<2;i++,c.rotate(Math.PI)) emboss(c,bladeOutline,"#0c0e1c","#15101c",2.3);
+    c.restore();
+    c.save();
+    c.transform(b.xx,b.xy,b.zx,b.zy,0,0);
+    for (let i=0;i<2;i++,c.rotate(Math.PI)) {
+      emboss(c,"M0 -7 H39 L170 -3 V3 L36 8 H0Z","#322332","#090919",1.5);
+      emboss(c,"M29 -6 L168 -3 L133 0 L28 4Z","#927654");
+    }
+    c.restore();
+  }
+  c.transform(b.xx,b.xy,b.yx,b.yy,dx,dy);
+  c.drawImage(img,-180,-38,360,76);
+  const shine=clamp(.7+face*.23);
+  c.globalCompositeOperation="lighter";
+  glow(c,0,0,32,"#8a40ff",.46);
+  for (let i=0;i<2;i++,c.rotate(Math.PI)) {
+    // 镜光的位置由翻面角度决定，沿两个反向的刃口扫过。
+    const u=.5+.5*sin(time+i*Math.PI+.68*b.yx);
+    const x=60+104*u;
+    if (detail) {
+      const gloss=band(c,x-24,-7,x+20,12,["#bddeff00","#d5f3ff17","#fcffff9e","#ffeed422","#d4e6ff00"]);
+      const opacity=c.globalAlpha;
+      c.globalAlpha=opacity*shine;
+      emboss(c,bladeOutline,gloss);
+      c.globalAlpha=opacity;
+    }
+    const y=23.5-(x-58)*.042;
+    path(c,[Math.max(57,x-32),y+1.3,x-2,y-1.6,Math.min(x+17,173),y-.67,x+3,y+.4],"#eefaff");
+    edgeSpark(c,x,y,11+7*u,.28+.45*u,"#c1f0ff");
+    edgeSpark(c,173,18,20,.12+.66*u**3,"#ffad47");
+  }
+  c.restore();
+}
+// 抵消或免伤先形成冷色护面。预切成十二片，第一刃震开接缝，回刃再沿各自的惯性击飞。
+let brokenWard;
+function forgeWard() {
+  if (brokenWard) return brokenWard;
+  const img=document.createElement("canvas");
+  img.width=img.height=368;
+  const c=img.getContext("2d");
+  if (!c) return;
+  c.setTransform(2,0,0,2,184,184);
+  c.lineJoin="round";
+  const field="M0 -78 L31 -63 L68 -55 L66 -9 Q62 43 0 80 Q-62 43 -66 -9 L-68 -55 L-31 -63Z";
+  const steel=band(c,-61,-46,68,19,["#f1faff","#627fc4","#191a39","#c6edff","#7791cf","#f2ffff","#5564a3"]);
+  const blue=band(c,-64,-10,66,18,["#293782","#5ea8df","#132453","#14214b","#415595","#1c2758","#0b1437"]);
+  const deep="#0a1029";
+  emboss(c,field,steel,deep,4.5);
+  emboss(c,field,null,"#b4eeff",1.6);
+  c.save();
+  c.scale(.9,.91);
+  emboss(c,field,blue,deep,3.1);
+  emboss(c,field,null,"#87ddff",.86);
+  c.restore();
+  for (let i=0;i<2;i++) {
+    c.save();
+    if (i) c.scale(-1,1);
+    emboss(c,"M0 -65 L29 -51 L54 -45 L20 -12 L0 0Z",i?"#0b123a95":"#cfeaff41");
+    emboss(c,"M53 -44 L51 -10 Q48 23 6 55 L21 4Z",i?"#cfeaff21":"#08134286");
+    emboss(c,"M6 -53 L37 -40 L13 -26 L30 -40Z",steel);
+    emboss(c,"M48 -26 L44 3 L29 16 L35 0Z M19 31 L31 18 L24 32 L4 52Z","#94ecff98");
+    emboss(c,"M62 -49 L36 -55 L6 -70 M59 -18 Q60 23 9 62",null,"#e3f7ff",1.15);
+    emboss(c,"M7 -2 L49 -38 L30 3 L10 28 L26 -6Z","#090e27","#b3edff",1.7);
+    emboss(c,"M13 -1 L42 -29 L30 -8 L26 -11Z",steel);
+    circle(c,51,-42,2.45,"#99eeff");
+    c.restore();
+  }
+  emboss(c,"M0 -57 L5 -37 L0 -29 L-5 -37Z M0 67 L4 43 L0 35 L-4 43Z",steel);
+  emboss(c,"M0 -32 L22 -4 L0 36 L-22 -4Z",deep,steel,3.5);
+  emboss(c,"M0 -24 L15 -3 L0 24 L-15 -3Z",blue,"#74dfff",2);
+  emboss(c,"M0 -20 L11 -4 L0 -1 L-11 -4Z M0 20 L10 -2 L0 2Z","#c4fbff");
+  glow(c,0,-3,47,"#4287ff",.56);
+  // 一条贯通的斜裂口、两组错开的支裂。断口两侧共享折线，震开后才看见内沿。
+  const seam=[-34,-88, -21,-54, -25,-47, -5,-27, -10,-19, 0,-2, 12,11, 10,26, 24,39, 19,47, 33,88];
+  // 碎片共享一张图集。格间留白，缩小时不串到相邻的断口。
+  const parts=[], sheet=document.createElement("canvas");
+  sheet.width=1024;
+  sheet.height=768;
+  const g=sheet.getContext("2d");
+  if (!g) return;
+  function split(side,edges) {
+    const ribs=edges.map(([j,...rest])=>[seam[2*j],seam[2*j+1],...rest]);
+    for (let k=0;k<ribs.length-1;k++) {
+      const i=parts.length, first=ribs[k], last=ribs[k+1], poly=first.slice();
+      for(let j=last.length-2;j>=0;j-=2) poly.push(last[j],last[j+1]);
+      for(let j=edges[k+1][0]-1;j>edges[k][0];j--) poly.push(seam[2*j],seam[2*j+1]);
+      const x=poly.filter((_,j)=>!(j%2)).reduce((a,b)=>a+b,0)*2/poly.length;
+      const y=poly.filter((_,j)=>j%2).reduce((a,b)=>a+b,0)*2/poly.length;
+      const tx=(i%4)*256, ty=Math.floor(i/4)*256;
+      g.save();
+      g.setTransform(2,0,0,2,tx+128-x*2,ty+128-y*2);
+      g.beginPath();
+      g.rect(x-63,y-63,126,126);
+      g.clip();
+      path(g,poly,null); g.clip();
+      g.drawImage(img,-92,-92,184,184);
+      g.globalCompositeOperation="source-atop";
+      path(g,poly,null,"#09234a",4.5);
+      path(g,first,null,"#95eaff",3.4,false);
+      path(g,seam,null,side>0?"#dffaff":"#72e6ff",4,false);
+      g.restore();
+      parts.push({tx,ty,x,y,side,spin:sin(i*74+2)*3.7,pace:.64+.37*sin(i*183)});
+    }
+  }
+  split(-1,[
+    [0,-82,-88], [2,-42,-43,-58,-50,-82,-45], [4,-42,-25,-53,-17,-82,-26],
+    [5,-19,-5,-27,2,-42,3,-82,-5], [6,-10,16,-21,12,-41,31,-82,35],
+    [8,-6,34,-13,43,-23,41,-82,75], [10,-82,88]
+  ]);
+  split(1,[
+    [0,82,-88], [1,9,-59,24,-51,36,-55,82,-46], [3,8,-38,20,-32,44,-33,82,-45],
+    [5,23,-19,35,-13,48,-19,82,-17], [6,29,7,39,13,61,3,82,6],
+    [7,39,28,48,23,82,30], [10,82,88]
+  ]);
+  return brokenWard={img,parts,sheet};
+}
+function bladeWard(c,t,split,light) {
+  const open=smooth((t+.21)/.17), after=t-split;
+  if (!open || after>=.31) return;
+  const ward=forgeWard();
+  if (!ward) return;
+  c.save();
+  const fade=1-smooth((after-.08)/.23);
+  c.globalAlpha*=open*fade;
+  c.scale(.38+.62*open,.83+.17*open);
+  c.globalCompositeOperation="source-over";
+  glow(c,0,0,122,"#08051d",.98);
+  c.globalCompositeOperation="lighter";
+  glow(c,0,0,111,"#1286ff",.54);
+  c.globalCompositeOperation="source-over";
+  if (t<0) {
+    c.drawImage(ward.img,-92,-92,184,184);
+    edgeSpark(c,56,-51,26,open*.93,"#5bcfff");
+  } else {
+    const u=clamp(after/.315), pop=1-(1-u)**2;
+    const crack=1-(1-clamp(t/.08))**3;
+    for (const {tx,ty,x,y,spin,pace,side} of ward.parts) {
+      const r=1+.07*crack+pop*(.78+pace*1.32), scale=1-u*u*.69;
+      c.save();
+      c.translate(x*r+side*(5*crack+pop*52*pace),y*r+64*u*u+spin*9*pop);
+      c.rotate(spin*(.018*crack+.77*pop));
+      c.scale(scale*cos(spin*pop),scale);
+      c.drawImage(ward.sheet,tx,ty,256,256,-64,-64,128,128);
+      c.restore();
+    }
+    if (!light) {
+      c.globalCompositeOperation="lighter";
+      glow(c,0,0,92,"#805bff",.54);
+      if (after<0) {
+        c.globalAlpha*=.8*crack;
+        const edge="M-23 -66 L-17 -53 -20 -45 -2 -27 -5 -19 3 -4 22 -15 35 -11 52 -18 M3 -4 L9 12 8 27 22 39 16 47 25 58 M-3 1 L-21 -4 -28 2 -46 4 -65 -1";
+        emboss(c,edge,null,"#5246f7",4);
+        emboss(c,edge,null,"#cbdcff",1.45);
+      }
+    }
+  }
+  c.restore();
+}
+
+// 破防的刃线只有亮起、掠过和熄灭三段，不改变伤害、技能失效和下一张牌的时点。
+function bladeStrike(c,t,angle,second,light) {
+  if (t<-.036 || t>.36) return;
+  const u=clamp(t/.34), heat=smooth((t+.036)/.052)*(1-smooth((t-.01)/.18));
+  const color=second?"#ff8623":"#996cff";
+  c.save();
+  c.rotate(angle);
+  c.globalCompositeOperation="lighter";
+  if (heat>0) {
+    const sweep=1-(1-clamp((t+.034)/.11))**3;
+    const length=76+142*sweep;
+    c.save();
+    c.globalAlpha*=heat;
+    c.scale(1,.12+.88*heat);
+    glow(c,0,0,second?144:103,color,.65);
+    c.save(); c.scale(1,.16);
+    glow(c,0,0,length,color,.98);
+    glow(c,0,0,length*.68,"#fff0ba",.57);
+    c.restore();
+    path(c,[-length,5,-24,-7,36,-9,length,-16,26,-2,-24,3],second?"#ffcc66":"#a7dcff");
+    path(c,[-length,5,-12,-4,length,-16,29,-5],"#ffffff");
+    edgeSpark(c,8,-5,second?74:49,.81,"#fff3ad");
+    c.restore();
+  }
+  if (t>0 && u<1) {
+    const k=1-(1-u)**2, count=light?17:42;
+    c.globalAlpha*=(1-u)**1.16;
+    for (let j=0;j<count;j++) {
+      const a=2.4*j+.36*sin(j*31), dx=cos(a), dy=sin(a);
+      const dist=(.14+k)*(132+57*sin(13*j+1)), len=(1-u)*(18+14*cos(47*j));
+      const x=dx*dist, y=dy*dist+51*u*u;
+      const col=j%3===0?"#fffdc0":second?"#ff9a26":"#9beaff";
+      const r=1.7+.89*cos(j*9);
+      path(c,[x+dx*r,y+dy*r,x+dy*r*.57,y-dx*r*.57,x-dx*len,y-dy*len,x-dy*r*.57,y+dx*r*.57],col);
+      if (!light && j%4===2) glow(c,x,y,10,col,.89);
+      if (!light && j%7===0) edgeSpark(c,x,y,7+5*sin(j),.85,col);
+    }
+  }
+  c.restore();
+}
+
+// 一把刀按结算给出的最终目标依次穿行。单目标用正反两刃，群体只保留一条往返路线。
+const gearDuration = 1250;
+function bladeFlight(p, points, w, h, reduced, captionAt, synced) {
+  const [sx,sy]=pos(p);
+  const R=Math.min(182,.216*Math.min(w,h)), single=points.length===1;
+  const stops=[], hits=[];
+  let ox=sx,oy=sy;
+  if (Math.hypot(sx-points[0][0],sy-points[0][1])<R*.6) {
+    ox+=R*(sx>w*.5?-1.68:1.68);
+    oy+=R*(sy>h*.5?-.7:.7);
+  }
+  function add(x,y,t,angle,delay) {
+    stops.push({x,y,t,angle,delay});
+  }
+  for(let j=0;j<points.length;j++) {
+    const [x,y]=points[j];
+    const [px,py]=j?points[j-1]:[ox,oy];
+    const aim=Math.atan2(y-py,x-px);
+    const t=single ? .326 :.235+.455*j/(points.length-1);
+    const phi=aim-.32;
+    let angle=phi-.085;
+    if (j===0) add(ox,oy,0,angle-Math.PI*1.84,.018);
+    else {
+      const prev=stops[j].angle;
+      angle+=Math.PI*Math.ceil((prev+Math.min(1.72,6/points.length)-angle)/Math.PI);
+    }
+    add(x-.91*R*cos(phi),y-.91*R*sin(phi),t,angle,Math.min(.031,.072/points.length));
+    hits.push({x,y,t,aim});
+    if (single) add(x-.86*R*cos(aim+.32),y-.86*R*sin(aim+.32),.56,angle+Math.PI+.64,.03);
+  }
+  add(ox,oy,.983,stops[stops.length-1].angle+Math.PI*1.89,0);
+  // 与刀尖方向相切的曲线。相邻落点的连线不一定水平，回程走另一侧。
+  for (let i=0;i<stops.length-1;i++) {
+    const a=stops[i], b=stops[i+1], dx=b.x-a.x, dy=b.y-a.y;
+    const length=Math.hypot(dx,dy)||1;
+    const bow=Math.min(length*.255,R*(i===0||i===stops.length-2 ? .88 :.44));
+    a.arcX=-dy/length*bow;
+    a.arcY=dx/length*bow;
+  }
+  function sample(t,out) {
+    let j=0;
+    while (j+2<stops.length&&t>stops[j+1].t) j++;
+    const a=stops[j], b=stops[j+1], u=clamp((t-a.t-a.delay)/(b.t-a.t-a.delay));
+    const s=smooth(u), v=.34*u+.66*s, bend=sin(Math.PI*v);
+    const open=smooth(t/.135)*(1-smooth((t-.807)/.176));
+    const end=b.t>.9;
+    const tilt=.32+bend*(end ? .42 : .46);
+    const spin=a.angle+(b.angle-a.angle)*v;
+    const roll=-.08+sin(spin*1.7)*.178+(end?-.38:.42)*bend;
+    bladeBasis(out,spin,tilt,roll);
+    out.x=a.x+(b.x-a.x)*s+a.arcX*bend;
+    out.y=a.y+(b.y-a.y)*s+a.arcY*bend;
+    out.size=R*(.4+.716*open+.067*bend)/174;
+    out.energy=open*(.65+.35*bend);
+    return out;
+  }
+  // 屏幕上的两道亮弧直接取自刀尖的历史姿态；慢帧也按原时刻采样，不让残影断成直线。
+  const sweep=Array.from({length:29},()=>({}));
+  function trail(c,t,light) {
+    const n=light?16:28, life=.112;
+    for(let j=0;j<=n;j++) sample(Math.max(0,t-life*j/n),sweep[j]);
+    const head=sweep[0];
+    if (head.energy<.045) return head;
+    c.save();
+    c.globalCompositeOperation="lighter";
+    for (const sign of [1,-1]) {
+      for (let j=0;j<=n;j++) {
+        const s=sweep[j], scale=sign*s.size;
+        s.dx=(173*s.xx+18*s.yx)*scale;
+        s.dy=(173*s.xy+18*s.yy)*scale;
+        s.tx=s.x+s.dx+s.zx*4*s.size;
+        s.ty=s.y+s.dy+s.zy*4*s.size;
+        s.taper=(1-j/n)**1.38;
+      }
+      // 沿实际曲线取中点，避免急转处出现折线。内层较宽，外沿只留一线白光。
+      function border(offset,width,reverse) {
+        let x,y;
+        for(let i=0;i<=n;i++) {
+          const s=sweep[reverse?n-i:i], r=offset-width*s.taper;
+          const X=s.tx+s.dx*r, Y=s.ty+s.dy*r;
+          if (!i) c.lineTo(X,Y);
+          else c.quadraticCurveTo(x,y,(x+X)*.5,(y+Y)*.5);
+          x=X; y=Y;
+        }
+        c.lineTo(x,y);
+      }
+      function strip(offset,width,color,alpha) {
+        c.globalAlpha=alpha*head.energy;
+        c.beginPath();
+        border(offset,width,false);
+        border(offset,0,true);
+        c.closePath();
+        c.fillStyle=color; c.fill();
+      }
+      const hot=sign===1, tail=sweep[n];
+      const fire=hot?"#ff8622":"#9651ff", edge=hot?"#fff3a2":"#ede2ff";
+      const flux=band(c,head.tx,head.ty,tail.tx,tail.ty,hot
+        ? ["#fff394","#ff9f20","#ff640cce","#ff4a0663","#ff3c0500"]
+        : ["#bfbeff","#a674ff","#7846ffce","#5310ee78","#620bff00"]);
+      if (!light) strip(.017,.66,flux,.12);
+      strip(.005,.34,flux,.28);
+      strip(.016,.144,flux,.51);
+      strip(.011,.06,flux,.76);
+      strip(.008,.017,edge,.99);
+      if(!light) {
+        strip(.06,.009,flux,.96);
+        strip(-.162,.012,flux,.99);
+        strip(-.225,.006,edge,.62);
+        for(let j=1;j<n;j+=3) {
+          const s=sweep[j];
+          c.globalAlpha=s.taper*.54*head.energy;
+          glow(c,s.tx,s.ty,R*.37,fire);
+        }
+      }
+      // 碎屑沿历史抛出点脱离，每一粒都有确定的出生时刻。
+      for(let i=0;i<(light?7:18);i++) {
+        const age=(t/life+i*.61803)%1, at=age*n, j=Math.floor(at);
+        const a=sweep[j], b=sweep[j+1];
+        const spread=(.056+.19*age)*sin(73*i+sign);
+        const x=a.tx+(b.tx-a.tx)*(at-j)+spread*a.dx;
+        const y=a.ty+(b.ty-a.ty)*(at-j)+spread*a.dy+age*age*R*.073;
+        c.globalAlpha=head.energy*(1-age)**.86;
+        const size=R*(.006+.0032*cos(i*17));
+        circle(c,x,y,size,i%3?edge:fire);
+        if(!light && i%3===0) glow(c,x,y,5.6*size,fire,.86);
+      }
+    }
+    c.restore();
+    return head;
+  }
+  // 每个结算目标单独记时，同一帧受伤也只画一把刀。无结算信号的预览仍按原轨迹播放。
+  let landed=false;
+  if (synced) paint.land=(index,now)=>{
+    const hit=hits[index];
+    hit.at=now;
+    if (landed) return;
+    landed=true;
+    return reduced ? .12 : hit.t+.012;
+  };
+  function paint(c,z,light,now) {
+    light ||= hits.length>3;
+    // 尚在询问或免伤时只接近目标。收到信号后，首帧直接取刀尖接触盾面的姿态。
+    const pending=synced&&!landed;
+    if (pending && reduced) return;
+    // 减少动态效果时只展示破盾定姿，中心留在实际的结算目标上。
+    let t=z;
+    if (pending) t=(hits[0].t-.04)*(1-(1-z)**3);
+    else if (reduced) t=single ? .596 : hits[0].t+.024;
+    c.save();
+    c.globalCompositeOperation="source-over";
+    for (const hit of hits) {
+      let age=t-hit.t;
+      if (synced && hit.at==null) age=Math.min(-.04,age);
+      else if (reduced && !single) age=.03;
+      else if (synced && !single) age=.012+(now-hit.at)/gearDuration;
+      hit.age=age;
+      if (age<-.21 || age>(single ? .56 :.32)) continue;
+      c.save(); c.translate(hit.x,hit.y); c.scale(R/124,R/124);
+      c.rotate(.11*sin(hit.aim));
+      bladeWard(c,age,single ? .234 :0,light);
+      c.restore();
+    }
+    const b=trail(c,t,light);
+    if (t<.983) {
+      c.save();
+      c.translate(b.x,b.y);
+      c.scale(b.size,b.size);
+      c.globalAlpha*=smooth(t/.064)*(1-smooth((t-.89)/.093));
+      glow(c,0,0,167,"#10081e",.59);
+      drawBlade(c,b,t*17,!light);
+      c.restore();
+    }
+    for (const hit of hits) {
+      const dt=hit.age;
+      if(dt<-.04||dt>(single ? .6 :.36)) continue;
+      c.save();
+      c.translate(hit.x,hit.y);
+      c.scale(R/127,R/127);
+      bladeStrike(c,dt,hit.aim+1.13,!single,light);
+      if(single) bladeStrike(c,dt-.234,hit.aim+1.97,true,light);
+      c.restore();
+    }
+    c.restore();
+  }
+  // 只清理路线、刀尖和碎片可达的区域。字幕仍按原来的视口中心定位。
+  let left=w, top=h, right=0, bottom=0;
+  function cover(x,y,rx,ry=rx) {
+    left=Math.min(left,x-rx); top=Math.min(top,y-ry);
+    right=Math.max(right,x+rx); bottom=Math.max(bottom,y+ry);
+  }
+  for (const hit of hits) cover(hit.x,hit.y,2.28*R);
+  for (let i=0;i<stops.length-1;i++) {
+    const a=stops[i], b=stops[i+1];
+    for(const pt of [a,b]) {
+      cover(pt.x,pt.y,R*1.53);
+      cover(pt.x+a.arcX,pt.y+a.arcY,R*1.53);
+    }
+  }
+  if(captionAt) cover(w/2,h*captionAt,246,70);
+  const x=Math.max(0,Math.min(w-1,Math.floor(left))), y=Math.max(0,Math.min(h-1,Math.floor(top)));
+  paint.bounds={x,y,width:Math.max(1,Math.min(w,Math.ceil(right))-x),height:Math.max(1,Math.min(h,Math.ceil(bottom))-y)};
+  return paint;
+}
+
+// 天力亮相与回收用同一把刀，握把朝向落位点，刃面展开时扫过一次高光。
+function showBlade(c, x, y, size, angle, t, solo, light) {
+  c.save();
+  c.translate(x,y);
+  const scale=size*(solo?1.39:1.09)/360;
+  c.scale(scale,scale);
+  const lean=1-smooth(t/.37);
+  const leave=smooth((t-.58)/.4);
+  const b=bladeBasis({},angle-.76+(solo?1.21:-.59)*lean+leave*(solo?Math.PI:0),.16+.44*lean,.54*lean-.17*sin(t*9));
+  // 入场时有两道与刀尖对应的断金弧。收回装备时，光环跟着刀身一同缩回。
+  c.globalCompositeOperation="source-over";
+  glow(c,0,0,208,"#120c27",.91);
+  c.globalCompositeOperation="lighter";
+  glow(c,0,0,170,"#5724a5",.76);
+  glow(c,0,0,131,"#f39939",.32);
+  c.save();
+  c.rotate(t*.92-.32);
+  for(let i=0;i<2;i++,c.rotate(Math.PI)) {
+    ring(c,0,0,141,"#e9b87885",1.1,.21,2.76);
+    ring(c,0,0,134,"#f8d28e73",1.4,.26,.79);
+    ring(c,0,0,148,"#cab7ff7a",1.4,1.98,.93);
+    emboss(c,"M117 0 L139 -9 L160 0 L139 9Z","#281628","#f8cb7f",1.2);
+    emboss(c,"M128 0 L139 -5 L151 0 L139 5Z","#ffdb91");
+    edgeSpark(c,139,0,22,.74,"#ffb34a");
+    if (light) continue;
+    for(let j=0;j<24;j++) {
+      const a=.17+.119*j, inner=j%4===0?127:135;
+      path(c,[inner*cos(a),inner*sin(a),139*cos(a),139*sin(a)],null,"#ffe5a8b0",1,false);
+      const v=(j*.61+2-t*1.17)%1;
+      const dist=106+67*v, px=dist*cos(a+.56*v), py=dist*sin(a+.56*v);
+      circle(c,px,py,Math.max(.1,sin(Math.PI*v)*(1+.91*cos(j*14))),j%2?"#ffe2a4":"#c2a6ff");
+    }
+  }
+  c.restore();
+  if(solo) {
+    c.save();
+    c.rotate(-.43-.26*sin(7*t));
+    c.scale(1,.32);
+    ring(c,0,0,181,"#c59bff8c",1.6,3*t,4.26);
+    ring(c,0,0,185,"#ffd99daf",1.3,3*t+Math.PI,2.96);
+    c.restore();
+  }
+  drawBlade(c,b,t*7.3-1.15,!light);
+  c.restore();
+}
+
 export function relic(c, k, owned = 0) {
+  if (k === 0) {
+    drawBlade(c, bladeBasis({}, -.74, .19, -.26), .65, true);
+    return;
+  }
   c.save();
   c.lineJoin = "round";
   const gold = metal(c, -90, -40, 85, 15),
     ink = "#21151c",
     hi = "#ffeab0";
   const plate = (p, f = gold) => path(c, p, f, ink, 2);
-  if (k === 0) {
-    c.rotate(.69);
-    for (let i = 0; i < 2; i++, c.rotate(Math.PI)) {
-      plate([-8, 1, -8, -44, 9, -44, 9, 1], metal(c, -8, 0, 9, 0));
-      for (let j = 0; j < 6; j++) plate([-10, -j * 6, -9, -j * 6 - 4, 9, -j * 6 - 6, 10, -j * 6 - 2], "#765031");
-      plate([-28, -41, -23, -72, 12, -173, 34, -182, 29, -61, 14, -31], metal(c, -28, -80, 33, -72, true));
-      plate([-26, -42, -21, -72, 13, -172, 1, -83, -4, -53], "#39435b");
-      path(c, [34, -182, 29, -61, 14, -31, 21, -71], "#e6f7ff");
-      plate([-17, -40, 5, -67, 23, -155, 16, -61, 9, -37], metal(c, -16, -50, 20, -43));
-      plate([-28, -41, -11, -54, 13, -43, 14, -32, -10, -29]);
-      path(c, [-13, -65, 10, -143, 3, -99], hi);
-    }
-    stone(c, 0, 0, 9, colors[0]);
-  } else if (k === 1) {
+  if (k === 1) {
     plate([-70, -98, -30, -109, 0, -84, 30, -109, 70, -98, 105, -55, 77, 29, 65, 99, 0, 126, -65, 99, -77, 29, -105, -55], metal(c, -85, -80, 82, 60, true));
     for (const sign of [-1, 1]) {
       c.save();
@@ -809,6 +1360,10 @@ function* prepareTitan(low) {
     stone(c, 0, 0, 16, color, true);
     yield;
   }
+  forgeBlade();
+  yield;
+  forgeWard();
+  yield;
   fist(c, 0, 0, 216, .065, 1, 1);
   yield;
   // 开掌和握拳是两套缓存。六颗发光镶座也要实际绘制一次，避免首次点亮才建图。
@@ -930,6 +1485,12 @@ let lightUntil = 0;
 export function landStone(cue) {
   if (cue) layers.find(stop => stop.cue === cue)?.land?.();
 }
+// 选择框停留较久或视口变化时，原画布可能已经回收，只补当前目标的命中和回程。
+export function landBlade(p, target, cue, low) {
+  const layer = layers.find(stop => stop.cue === cue && stop.targets?.includes(target));
+  const blade = layer || playTitan(p, 8, [target], 0, 0, 0, low, .805, cue);
+  blade?.land?.(target);
+}
 // 获得特效只有居中的展示和飞向持有者的装备。暗幕只由浏览器合成一次，
 // 动画画布只覆盖实际轨迹，仍按视口坐标绘制，避免高分屏上逐帧刷整屏。
 function revealStage(canvas, scene, n, w, h, u, v, captionAt, from) {
@@ -989,10 +1550,12 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   const scene = k < 6 ? createStoneScene(k, p, ts, n, low, reduced, w, h, captionAt, handheld) : null;
   // 挂载画布前完成位置读取，手套和灰化对象由各自的场景定位。
   const points = k >= 8 ? (ts.length ? ts : [p]).map(pos) : [];
-  const stage = reveal ? revealStage(canvas, scene, n, w, h, u, v, captionAt, from) : scene?.bounds;
+  const syncedBlade = k === 8 && typeof clock === "number";
+  const blade = k === 8 ? bladeFlight(p, points, w, h, reduced, captionAt, syncedBlade) : null;
+  const stage = reveal ? revealStage(canvas, scene, n, w, h, u, v, captionAt, from) : blade?.bounds || scene?.bounds;
   const { x: left, y: top, width, height } = stage || { x: 0, y: 0, width: w, height: h };
-  const budget = reveal ? 1020000 : casting ? 1080000 : big ? 1600000 : 1920000;
-  const leanBudget = reveal ? 460000 : casting ? 540000 : 860000;
+  const budget = reveal ? 1020000 : casting ? 1080000 : big ? 1600000 : blade ? 1300000 : 1920000;
+  const leanBudget = reveal ? 460000 : casting ? 540000 : blade ? 620000 : 860000;
   // 连续发动时直接按共用预算建画布，不在首帧重新分配像素。
   let stacked = casting && layers.length > 0, late = 0;
   let light = low || stacked || performance.now() < lightUntil;
@@ -1003,7 +1566,7 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   let d = Math.min(devicePixelRatio || 1, light ? leanScale : density, Math.sqrt((stacked ? budget / 3 : light ? leanBudget : budget) / (width * height)));
   canvas.width = Math.ceil(width * d);
   canvas.height = Math.ceil(height * d);
-  if (casting) canvas.style.cssText = `position:fixed;left:${left}px;top:${top}px;width:${width}px;height:${height}px;z-index:1000000;pointer-events:none;contain:strict;will-change:opacity`;
+  if (casting || blade) canvas.style.cssText = `position:fixed;left:${left}px;top:${top}px;width:${width}px;height:${height}px;z-index:1000000;pointer-events:none;contain:strict;will-change:opacity`;
   if (!stage) canvas.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;z-index:1000000;pointer-events:none";
   // 同次元斩绝，响指在结算窗口上方独立播完，不拦截操作，也不等待胜负界面关闭。
   if (big) canvas.style.zIndex = "2147483000";
@@ -1014,7 +1577,7 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   // 定姿只控制手指。声光从本机响指采样起播时开始，独立于台词和捏合时长。
   const holdAt = clock?.windup ? clock.windup * .81 : 1610;
   const flashMs = 360;
-  const duration = big ? 2200 + ash.duration : casting ? playTitan.flightMs + tail : reduced ? 600 : k < 6 ? 1920 : intro ? 1080 : k === 7 ? 1750 : 1250;
+  const duration = big ? 2200 + ash.duration : casting ? playTitan.flightMs + tail : reduced ? 600 : k < 6 ? 1920 : intro ? 1080 : k === 7 ? 1750 : gearDuration;
   if (layers.length >= 3) (layers.find(cancel => !cancel.snap) || layers[0])();
   // 无名杀把缩放变换放在 body 上。使用视口坐标，避免二次缩放导致命中点偏移。
   const root = stage?.node || canvas;
@@ -1065,10 +1628,9 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   let seed = 127;
   const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
   const stars = Array.from({
-    length: k < 8 ? 0 : low ? 75 : 155
+    length: k < 9 ? 0 : low ? 75 : 155
   }, () => [rand(), rand(), rand(), rand()]);
-  const start = performance.now();
-  let previous = -Infinity;
+  let start = performance.now(), previous = -Infinity;
   // 分开保留命中位置的轨迹，画面上只留一个手套和一条字幕。
   const hand = { canvas, flight, raised:false };
   if (displaysHand) {
@@ -1095,7 +1657,21 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
     arrived = true;
     sound?.land();
   }
-  if (linked) {
+  if (syncedBlade) {
+    stop.cue = clock;
+    stop.targets = ts;
+    stop.land = target => {
+      arrival = performance.now();
+      arrived = true;
+      const phase = blade.land(ts.indexOf(target), arrival);
+      if (phase != null) start = arrival - phase * duration;
+      clearTimeout(timer);
+      timer = setTimeout(stop, duration + 500);
+      // 只校准本机动画时钟。首帧跳过限帧，不在血条更新里绘图或等待动画。
+      previous = -Infinity;
+      stage.painted = false;
+    };
+  } else if (linked) {
     stop.cue = clock;
     stop.land = () => {
       if (!canvas.isConnected) return;
@@ -1109,11 +1685,13 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   }
   function draw(now) {
     const stamp = now;
-    if (linked && arrived) now = Math.max(now, arrival);
+    if ((linked || syncedBlade) && arrived) now = Math.max(now, arrival);
     const age = Math.max(0, now - start),
       impact = now - (clock?.strike ?? start + 2200),
-      t = casting ? now < arrival ? Math.min(.44999, .45 * age / playTitan.flightMs) : .45 + .55 * clamp((now - arrival) / tail) : clamp(age / duration),
-      z = big ? impact < 0 ? .443 * clamp(age / (clock?.windup || 1990)) : .443 + .557 * clamp(impact / 2200) : reduced && !casting ? .72 : t;
+      progress = casting ? now < arrival ? Math.min(.44999, .45 * age / playTitan.flightMs) : .45 + .55 * clamp((now - arrival) / tail) : clamp(age / duration),
+      z = big ? impact < 0 ? .443 * clamp(age / (clock?.windup || 1990)) : .443 + .557 * clamp(impact / 2200) : reduced && !casting ? .72 : progress;
+    // 群体依次结算时给最后一次碎盾留出消散时间，刀身继续原路线，不倒放。
+    const t = syncedBlade && arrived ? Math.min(progress, .64 + (now - arrival) / duration) : progress;
     // 结算可能改变视口。响指是独立的全屏画布，按当前视口缩放即可。
     if (!canvas.isConnected || !big && (w !== innerWidth || h !== innerHeight)) {
       stop();
@@ -1291,10 +1869,14 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
           b = clamp((z - .58) * 2.65) ** 2;
         const x = (w / 2 + a * s * .28) * (1 - b) + u * b,
           y = (h * .46 + Math.abs(a) * 24) * (1 - b) + v * b;
-        glow(c, x, y, r * 1.4, col);
-        glyph(c, x, y, r * (.9 - .55 * b), col, z + a, 60);
-        c.globalCompositeOperation = "source-over";
-        item(c, j, x, y, s * (.32 - .21 * b), a * .12 + (1 - clamp(z * 3)) * .8, n === 3 ? owned : 0, s * .32 * d);
+        const size = s * (.32 - .21 * b), rotation = a * .12 + (1 - clamp(z * 3)) * .8;
+        if (j === 0) showBlade(c, x, y, size, rotation, z, n === 1, light);
+        else {
+          glow(c, x, y, r * 1.4, col);
+          glyph(c, x, y, r * (.9 - .55 * b), col, z + a, 60);
+          c.globalCompositeOperation = "source-over";
+          item(c, j, x, y, size, rotation, n === 3 ? owned : 0, s * .32 * d);
+        }
         c.restore();
       }
     } else if (scene) {
@@ -1303,6 +1885,8 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
         hand.points = points;
         return points;
       }, hands.get(p)?.points, light, linked ? Math.max(0, Math.min(now, arrival) - expected) / 1000 : 0, flight?.amount);
+    } else if (blade) {
+      blade(c, z, light, now);
     } else for (const [x, y] of points) {
       const release = z;
       if (release <= 0) continue;
@@ -1311,24 +1895,8 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
       const b = 1 - (1 - release) ** 3,
         R = r * (.42 + .64 * b);
       glow(c, x, y, R * 1.55, col, .68);
-      if (k === 8) {
-        for (let j = 0; j < 7; j++) {
-          const a = j * tau / 7 + z * .4,
-            pts = [x, y];
-          for (let i = 1; i <= 9; i++) {
-            const f = i / 9 * R * (1 + .3 * sin(j * 3));
-            const q = sin(i * 14 + j * 29 + Math.floor(z * 14)) * 10;
-            pts.push(x + cos(a) * f + sin(a) * q, y + sin(a) * f - cos(a) * q);
-          }
-          path(c, pts, null, col, 3, false);
-          path(c, pts, null, "#fff4fe", 1, false);
-        }
-        item(c, 0, x + (z - .5) * r * 1.5, y, r * 2.2, z * 5, 0, r * 2.2 * d);
-        for (let j = 0; j < 4; j++) ring(c, x, y, R + j * 5, col, 5 - j, z * 5 + j * .2, 2.8);
-      } else {
-        glyph(c, x, y, R, col, z, 60);
-        item(c, 1, x, y, R * 1.8, 0, 0, r * 1.06 * 1.8 * d);
-      }
+      glyph(c, x, y, R, col, z, 60);
+      item(c, 1, x, y, R * 1.8, 0, 0, r * 1.06 * 1.8 * d);
       const count = light ? Math.min(stars.length, 75) : stars.length;
       for (let j = 0; j < count; j++) {
         const [a, q, f, l] = stars[j];
@@ -1371,7 +1939,25 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
   function paintCaption(c, x, y, half) {
     c.textAlign = "center";
     c.font = "bold " + F + "px STKaiti, KaiTi, serif";
-    if (casting) {
+    const bladeLabel = k === 8 || k === 7 && n === 1;
+    if (bladeLabel) {
+      const span = half + F * 2.35;
+      c.fillStyle = band(c,x-span,y,x+span,y,["#07091a00","#0a0d24dc","#120d23eb","#0a0d24dc","#07091a00"]);
+      c.fillRect(x-span,y-F*1.03,2*span,F*1.35);
+      const edge = band(c,x-span,y,x+span,y,["#e1ae4c00","#dfae69be","#ffdfa266","#dfae69be","#e1ae4c00"]);
+      c.fillStyle = edge;
+      c.fillRect(x-span,y-F*1.03,2*span,1);
+      c.fillRect(x-span,y+F*.32,2*span,1);
+      for (const side of [-1,1]) {
+        c.save();
+        c.translate(x+side*(half+F*.62),y-F*.36);
+        c.scale(side*F,F);
+        emboss(c,"M-.28 0 L0 -.14 L.24 0 L0 .14Z","#593a89","#ffe6aa",.036);
+        emboss(c,"M.21 0 L.62 -.1 L2.02 0 L.56 .03Z","#ffc775");
+        emboss(c,"M.26 .08 L1.59 .1 L.58 .16Z","#f6edff");
+        c.restore();
+      }
+    } else if (casting) {
       const span = half + F * .95;
       const shade = c.createLinearGradient(x - span, y, x + span, y);
       shade.addColorStop(0, "transparent");
@@ -1392,6 +1978,7 @@ export function playTitan(p, k, ts = [], n = 0, mask = 0, owned = 63, low = fals
     c.fillStyle = g;
     c.fillText(title, x, y, maxText);
     c.shadowBlur = 0;
+    if (bladeLabel) return;
     const offset = half + F * .55;
     const center = captionX(half);
     if (!casting || offset + F * 2.25 < Math.min(scene.handSize * .56, center, w - center)) {

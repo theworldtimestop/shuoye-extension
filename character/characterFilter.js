@@ -20,6 +20,7 @@ const banCharacters = [
 
 // 【区模式】开启后仅保留这些武将
 const quModeAllow = [
+	"shuoye_sp_shuoye",
 	"shuoye_taikongyishitaer", "shuoye_tianqixinghun", "shuoye_wujishengwu",
 	"shuoye_nutaocanglan", "shuoye_weiyue",
 	"shuoye_sp_diyabolo",
@@ -109,7 +110,7 @@ const quModeAllow = [
 ];
 
 const characterFilters = {};
-for (const name of [...Object.keys(characters), ...Object.keys(epicCharacters), "shuoye_altair", "shuoye_v", "shuoye_mieba", "shuoye_mieba_boss"]) {
+for (const name of [...Object.keys(characters), ...Object.keys(epicCharacters), "shuoye_altair", "shuoye_v", "shuoye_mieba", "shuoye_mieba_boss", "shuoye_sp_shuoye"]) {
 	characterFilters[name] = () => {
 		if (lib.config.extension_朔夜_qumoshi) {
 			return quModeAllow.includes(name);

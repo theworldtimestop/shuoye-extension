@@ -1,4 +1,5 @@
 import {lib,game,ui} from "noname";
+import {badgeCanvas,drawCrimsonHead} from "./crimsonHead.js";
 let scene,burst,bgm,oldMusic;
 function sound(name,loop=false){
     const a=new Audio(lib.assetURL+"extension/朔夜/audio/skill/syd_"+name+".mp3");
@@ -82,6 +83,18 @@ function preloadCuts(){
 // 在首次时删前低优先级加载并解码图集，保留同一批 Image 供 frameAt 使用。
 function warmSydImages() {
     if (warmSydImages.star || lib.config.animation === false || typeof Image === "undefined") return;
+    // 亮将后利用空闲帧先合成一次红王面甲和绯红光带。无需在伤害结算时现画。
+    const prime = () => {
+        if (!warmSydImages.star || document.hidden || lib.config.animation === false) return;
+        const sample = badgeCanvas(48,48);
+        const ctx = sample.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(kingBeam(), 0, 0, 48, 8);
+        ctx.translate(24,24);
+        drawCrimsonHead(ctx, 42, .5);
+    };
+    if (typeof requestIdleCallback === "function") requestIdleCallback(prime, { timeout: 130 });
+    else setTimeout(prime, 24);
     preloadCuts();
     const star = new Image();
     star.src = (lib.assetURL || "") + "extension/朔夜/image/syd_starfield.gif";
@@ -165,23 +178,39 @@ function cosmos(p,delay=.37){
     });
     return ()=>{starscape.remove();stoneLayer.stop();sky.stop();nodes.forEach((n,i)=>{if(n.style.filter===muted[i])n.style.filter=filters[i]})};
 }
+function kingBeam(){
+    if(kingBeam.sprite) return kingBeam.sprite;
+    const sprite=badgeCanvas(512,48);
+    const g=sprite.getContext("2d");
+    const ray=g.createLinearGradient(0,0,512,0);
+    ray.addColorStop(0,"#ff007a");ray.addColorStop(.43,"#ff1498");ray.addColorStop(.88,"#f697ff");ray.addColorStop(1,"#d5016100");
+    g.fillStyle=ray;
+    g.beginPath();g.moveTo(0,0);g.lineTo(512,24);g.lineTo(0,48);g.fill();
+    return kingBeam.sprite=sprite;
+}
 function flash(mode){
     burst?.();
     const sheet=layer(10000),arena=ui.arena,css=arena.style;
-    const left=css.marginLeft,top=css.marginTop;
+    const left=css.marginLeft,top=css.marginTop,base=css.translate;
+    const translate=mode==="short"&&"translate" in css&&(!base||base==="none");
     let timer;
-    const stop=()=>{if(burst!==stop)return;burst=null;clearTimeout(timer);css.marginLeft=left;css.marginTop=top;sheet.stop()};
+    const stop=()=>{if(burst!==stop)return;burst=null;clearTimeout(timer);if(translate)css.translate=base;else{css.marginLeft=left;css.marginTop=top}sheet.stop()};
     burst=stop;
     const len=mode==="short"?.57:mode==="exit"?.43:.48;
     timer=setTimeout(stop,len*1000+80);
     const bands=mode!=='short';
+    const beam=bands?null:kingBeam();
     const bits=Array.from({length:bands?0:lib.config.low_performance?58:115},()=>[Math.random(),Math.random(),Math.random(),Math.random()]);
     sheet.run((g,w,h,t)=>{
         const u=t/len;
         if(u>=1){stop();return false}
         const shake=(1-u)**2*Math.min(16,innerWidth*.017);
-        css.marginLeft="calc("+(left&&left!=="auto"?left:"0px")+" + "+Math.sin(t*110)*shake+"px)";
-        css.marginTop="calc("+(top&&top!=="auto"?top:"0px")+" + "+Math.cos(t*164)*shake*.76+"px)";
+        const dx=Math.sin(t*110)*shake,dy=Math.cos(t*164)*shake*.76;
+        if(translate)css.translate=dx+"px "+dy+"px";
+        else{
+            css.marginLeft="calc("+(left&&left!=="auto"?left:"0px")+" + "+dx+"px)";
+            css.marginTop="calc("+(top&&top!=="auto"?top:"0px")+" + "+dy+"px)";
+        }
         if(bands){
             cut(g,w,h,u,mode==="exit");
             g.globalAlpha=Math.max(0,1-Math.abs(u-.48)*18)*.24;
@@ -198,10 +227,8 @@ function flash(mode){
             g.translate(v>.5?w:0,y*h);
             if(v>.5) g.scale(-1,1);
             const width=w*(.18+s*.84)*f,height=(.001+s*s*.027)*h;
-            const ray=g.createLinearGradient(0,0,width,0);
-            ray.addColorStop(0,"#ff007a");ray.addColorStop(.43,"#ff1498");ray.addColorStop(.88,"#f697ff");ray.addColorStop(1,"#d5016100");
-            g.globalAlpha=f*.83;g.fillStyle=ray;
-            g.beginPath();g.moveTo(0,-height);g.lineTo(width,0);g.lineTo(0,height);g.fill();
+            g.globalAlpha=f*.83;
+            g.drawImage(beam,0,-height,width,height*2);
             g.fillStyle="#fff";g.fillRect(0,0,width*.88,1.3);
             g.restore();
         }
@@ -218,16 +245,9 @@ function flash(mode){
             g.fillStyle="#230923";g.fill();g.strokeStyle="#ff549f";g.stroke();g.restore();
         }
         if(mode==="short"){
-            g.globalAlpha=Math.sin(Math.PI*u);
-            g.scale(h*.0016,h*.0016);
-            for(const sign of [-1,1]){
-                g.save();g.scale(sign,1);
-                g.shadowBlur=18;g.shadowColor="#ff074b";
-                g.fillStyle="#a60638";g.beginPath();g.moveTo(0,-85);g.lineTo(110,-59);g.lineTo(88,36);g.lineTo(0,100);g.fill();
-                g.fillStyle="#140519";g.fillRect(13,-43,76,34);
-                g.fillStyle="#5cffa4";g.shadowColor="#07ff90";g.fillRect(26,-35,46,16);
-                g.fillStyle="#000";g.fillRect(43,-34,9,14);g.restore();
-            }
+            const enter=1-Math.pow(1-Math.min(1,u*3.8),3);
+            g.globalAlpha=Math.min(1,u*5,(1-u)*3.7);
+            drawCrimsonHead(g,Math.min(w*.46,h*.34)*(.72+.28*enter+.04*Math.sin(u*Math.PI)),u);
         }
         return true;
     });

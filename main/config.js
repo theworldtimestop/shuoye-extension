@@ -61,6 +61,15 @@ export const config = {
             }
         },
     },
+    jiushe_fx: {
+        name: "旧设技能特效",
+        init: true,
+        intro: "控制本次收录的16张卡的技能演出，包括群友、同素异形、赛尔号分包的三张。仅影响本机，关闭后仍正常结算。",
+        onclick(enabled) {
+            game.saveExtensionConfig("朔夜", "jiushe_fx", enabled);
+            if (!enabled) lib.syjs?.stop?.(true);
+        },
+    },
     spine_enabled: {
         name: "骨骼动画",
         init: true,
@@ -68,15 +77,6 @@ export const config = {
         onclick: function (enabled) {
             game.saveExtensionConfig("朔夜", "spine_enabled", enabled);
             lib.shuoyeSpine?.setEnabled?.(enabled);
-        },
-    },
-    extra_effects: {
-        name: "额外特效",
-        init: false,
-        intro: "显示武将技能和装备的新增特效。可在对局中随时切换，仅影响本机。原有演出和骨骼动画不受此开关影响。",
-        onclick: function (enabled) {
-            game.saveExtensionConfig("朔夜", "extra_effects", enabled);
-            if (!enabled) lib.shuoyeStopExtraFx?.();
         },
     },
     jinmiao: {
@@ -87,7 +87,7 @@ export const config = {
     qumoshi: {
         name: "阳间模式",
         init: false,
-        intro: "开启之后禁用：武心蝉、镇世·乔特鲁德、妙时天女、U-奥尔加玛丽、祖国人、普奇神父、希儿、朔夜、空之律者、符华、星锑、远旅、影、迪亚波罗、文央、贞德、阿尔托莉雅、飞鸟马时、跛脚羊、崔格、缠流子、幻·天将士、维吉尔、终局之战·灭霸。谱尼可选，技能与通常模式相同。灭霸的普通无限手套每颗宝石每轮限发动一项效果一次，响指独立计算。",
+        intro: "开启后禁用武心蝉、镇世·乔特鲁德、妙时天女、U-奥尔加玛丽、祖国人、普奇神父、希儿、朔夜、空之律者、符华、星锑、远旅、影、迪亚波罗、文央、贞德、阿尔托莉雅、飞鸟马时、跛脚羊、崔格、缠流子、幻·天将士、维吉尔、终局之战·灭霸。谱尼可选，技能与通常模式相同。灭霸的普通无限手套每颗宝石每轮限发动一项效果一次，响指独立计算。本次收录的16位武将中，牢信、诺鸡、Λ-11、艾欧丽娅和孙悟空可选。",
     },
     mb_full_stones: {
         name: "灭霸开局满宝石",

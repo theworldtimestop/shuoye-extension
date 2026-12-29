@@ -9,6 +9,8 @@ import characters from "./character.js";
 import cards from "./card.js";
 import pinyins from "./pinyin.js";
 import skills from "./skill.js";
+import { installArchive } from "./jiushe/index.js";
+import { installWanwo } from "./wanwo.js";
 import translates from "./translate.js";
 import characterIntros from "./intro.js";
 import characterFilters from "./characterFilter.js";
@@ -90,8 +92,10 @@ game.import("character", function () {
 		translate: { ...altair.translates, ...translates, ...epicTranslates, ...wjTranslates, ...voices, ...characterSortTranslate, ...izTranslates, ...hyTranslates, ...syd.translates, ...lsj.translates, ...mb.translates, ...puni.translates },
 		pinyins: { ...pinyins },
 	};
+    installArchive(shuoye);
+    installWanwo(shuoye);
     // 卡牌页的只读分类。只提供已有牌名，不注册牌堆清单，原有技能仍自行生成或洗入实体牌。
-    const catalog = Object.keys(shuoye.card);
+    const catalog = Object.keys(shuoye.card).filter(id => id !== "syjs_cover");
     shuoye.cardPack = { mode_shuoye: catalog };
     shuoye.translate.mode_shuoye_card_config = "朔夜";
     shuoye.translate.mode_shuoye_cardsInfo = `<shuoye-card-guide>共 ${catalog.length} 张 · 点击查看详情</shuoye-card-guide>`;

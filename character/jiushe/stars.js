@@ -1,0 +1,206 @@
+import { game, get, lib, ui, _status } from "noname";
+import { useScore, keepTriggerLocal, fx, choose, put, saved, all, inPlay, option, noAnswer, artificial, rewrite, cardKey } from "./common.js";
+import { learnable } from "./identity.js";
+
+const line=p=>{
+    const xs=p.getExpansions("syjs_together"), ids=saved(p,"syjs_order");
+    return xs.slice().sort((a,b)=>ids.indexOf(a.cardid)-ids.indexOf(b.cardid));
+};
+async function place(p,cards){
+    if(!cards.length)return;
+    const evt=p.addToExpansion(cards,"give",p);
+    evt.gaintag.add("syjs_together");
+    await evt;
+}
+function arrange(p,cs){
+    put(p,"syjs_order",cs.map(c=>c.cardid));
+    p.markSkill("syjs_together");
+}
+const rows=p=>p.getExpansions("syjs_delay");
+function delayDeck(){
+    const piles=[...ui.cardPile.childNodes,...ui.discardPile.childNodes,...all().flatMap(t=>t.getCards("hej"))];
+    return piles.filter(c=>get.type(c,false)==="delay");
+}
+async function divide(p,ts,cs){
+    // 每个入选者保底一张，其余由两仪式分配，不要求全场有份。
+    const queue=cs.slice();
+    for(let i=0;i<ts.length;i++){
+        const t=ts[i],max=queue.length-(ts.length-i-1);
+        let group=queue.slice();
+        if(i!==ts.length-1) {
+            const r=await p.chooseButton(["空之境界：分给"+get.translation(t)+"至少一张延时锦囊",queue],[1,max],true)
+                .set("ai",b=>1+get.value(b.link)*.01).forResult();
+            group=r.links||[queue[0]];
+        }
+        queue.removeArray(group);
+        if(!inPlay(t))continue;
+        const add=t.addToExpansion(group,"giveAuto");
+        add.gaintag.add("syjs_delay");
+        await add;t.addSkill("syjs_delay");t.markSkill("syjs_delay");
+    }
+}
+async function selectAbility(who,owner,skills,action){
+    if(skills.length===1)return skills[0];
+    const names=skills.map(s=>get.translation(s));
+    const opts=skills.map((s,i)=>names[i]+"："+get.skillInfoTranslation(s,owner));
+    const r=await who.chooseControl(skills).set("choiceList",opts).set("prompt",action)
+        .set("ai",()=>_status.event.controls[0]).forResult();
+    return skills.includes(r.control)?r.control:skills[0];
+}
+export const stars={
+    syjs_together:{
+        trigger:{global:"phaseBefore",player:"enterGame"},forced:true,
+        filter:(e,p)=>!p.storage.syjs_order&&(e.name!=="phase"||game.phaseNumber===0),
+        async content(event,e,p){
+            const cs=get.cards(3);
+            const next=p.addToExpansion(cs,"gain2");
+            next.gaintag.add("syjs_together");await next;
+            arrange(p,cs);fx("together",p,all());
+        },
+        onremove:true,marktext:"偕",intro:{markcount:"expansion",
+            mark(dialog,v,p){const cs=line(p);if(cs.length){dialog.addText("本轮首牌 · "+get.translation(cs[0]));dialog.addSmall(cs);}else dialog.addText("已无偕行牌");}},
+        group:["syjs_reorder","syjs_first","syjs_rescue","syjs_round_reset"]
+    },
+    syjs_reorder:{
+        trigger:{player:"phaseBegin"},direct:true,
+        filter:(e,p)=>line(p).length&&(line(p).length>1||p.countCards("h")),
+        async content(event,e,p){
+            const old=line(p);
+            const r=await p.chooseToMove("偕行：左起第一张决定首牌，可换牌或重排")
+                .set("list",[["偕行",old],["手牌",p.getCards("h")]])
+                .set("filterMove",(from,to)=>typeof to!=="number")
+                .set("processAI",list=>{
+                    const a=list[0][1], all=a.concat(list[1][1]).sort((x,y)=>get.value(x)-get.value(y));
+                    const cards=all.splice(0,a.length).sort((x,y)=>(y.name==="sha")-(x.name==="sha"));
+                    return [cards,all];
+                }).forResult();
+            if(!r.bool)return;
+            const cs=r.moved[0];
+            if(cs.length!==old.length)return;
+            const give=cs.filter(c=>!old.includes(c)), take=old.filter(c=>!cs.includes(c));
+            if(give.length!==take.length)return;
+            p.logSkill("syjs_together");await place(p,give);
+            if(take.length)await p.gain(take,"gain2");
+            arrange(p,cs);fx("together",p,p);
+        }
+    },
+    syjs_round_reset:{trigger:{global:"roundStart"},firstDo:true,silent:true,forced:true,
+        async content(){for(const t of all())if(t.hasSkill("syjs_first_used"))t.removeSkill("syjs_first_used");}},
+    syjs_first_used:{charlotte:true},
+    syjs_first:{
+        trigger:{global:"useCard0"},firstDo:true,priority:70,forced:true,silent:true,
+        filter(e,p){return !e.player.hasSkill("syjs_first_used")&&line(p).length>0;},
+        async content(event,e,p){
+            const top=line(p)[0];
+            e.player.addTempSkill("syjs_first_used",{global:"roundStart"});
+            if(cardKey(e.card)===cardKey(top))return;
+            p.logSkill("syjs_together",e.player);
+            const original=e.card.name;
+            rewrite(e,top);
+            // 响应已交出，视为不匹配时让请求方拿到失败结果。
+            if(e.syjsInvalid && ["shan","wuxie"].includes(original)) e.result={bool:false};
+            fx("together",p,e.player,2);
+        }
+    },
+    syjs_rescue:{
+        trigger:{player:"dying"},forced:true,priority:15,
+        filter:(e,p)=>p.hp<1&&line(p).length>0,
+        async content(event,e,p){
+            const cs=line(p);
+            const r=await p.chooseButton(["偕行：取回一张并将体力回复至1",cs],true).set("ai",b=>get.value(b.link)).forResult();
+            const c=r.links?.[0]||cs[0];
+            arrange(p,cs.filter(a=>a!==c));
+            fx("restore",p);
+            await p.gain(c,"gain2");
+            if(p.hp<1)await p.recover(1-p.hp);
+        }
+    },
+    syjs_winter:{
+        trigger:{player:"useCardAfter",target:"useCardToTargeted"},forced:true,
+        filter(e,p,n){
+            if(n==="useCardToTargeted")return artificial(e);
+            return e.cards?.length&&e.cards.some(c=>cardKey(c)!==cardKey(e.syjsView||e.card));
+        },
+        async content(event,e,p){
+            keepTriggerLocal(event);
+            fx("winter",p,e.player===p?e.targets:e.player);
+            if(event.triggername==="useCardToTargeted"){
+                await p.draw();
+                const r=await p.chooseCard("hs","隆冬：使用一张牌，无视时机、次数和距离",function(c,p){
+                    return p.hasUseTarget(c,false,false);
+                }).set("ai",c=>_status.event.player.getUseValue(c,false,false)).forResult();
+                if(r.bool)await p.chooseUseTarget(r.cards[0],true,false,"nodistance").set("ai",useScore);
+                return;
+            }
+            // 每张底牌都另视为使用。先记下各牌的牌面，追加事件不传实体，
+            // 即使其已成为装备、延时锦囊或被其他技能获得，也不移动或复用实体。
+            const originals=e.cards.map(({name,nature,suit,number})=>({name,nature,suit,number,isCard:true}));
+            for(const original of originals){
+                if(!inPlay(p))break;
+                if(!p.hasUseTarget(original,null,true))continue;
+                await p.chooseUseTarget(original,true,"隆冬：重新选择目标，视为使用"+get.translation(original)).set("ai",useScore);
+            }
+        }
+    },
+    syjs_petal:{
+        trigger:{player:"useCard2"},direct:true,usable:1,
+        filter:e=>e.targets?.some(inPlay),
+        async content(event,e,p){
+            keepTriggerLocal(event);
+            const [t]=await choose(p,e.targets.filter(inPlay),"末那识·十六夜残花：令此牌不可响应，并选择一名目标进行【兽之七冠】判定",t=>-get.attitude(p,t)+.5);
+            if(!t){p.getStat("triggerSkill").syjs_petal--;return;}
+            p.logSkill("syjs_petal",t);noAnswer(e);
+            fx("petal",p,t);
+            const r=await t.judge("兽之七冠",lib.card.shuoye_shouzhizhiguan.judge).forResult();
+            if(!inPlay(t))return;
+            if(r.bool){if(r.card&&!get.owner(r.card))await t.gain(r.card,"gain2");}
+            else await t.damage(1,"fire","nosource","nocard");
+        }
+    },
+    syjs_eye:{
+        trigger:{global:"judgeFixing"},usable:1,
+        filter(e){return inPlay(e.player)&&(learnable(e.player).length||all().some(a=>a!==e.player&&learnable(a).length));},
+        check:(e,p)=>get.attitude(p,e.player)<0,
+        logTarget:"player",
+        async content(event,e,p){
+            const t=e.player;
+            const own=learnable(t),others=all().filter(a=>a!==t&&learnable(a).length);
+            fx("eye",p,t);
+            const n=!own.length?1:!others.length?0:await option(t,["失去技能并回满体力","失去全部体力，存活后获得技能"],"唯识·直死之魔眼：选择一项");
+            if(n===0){
+                const s=await selectAbility(t,t,own,"失去一个技能");
+                await t.removeSkills(s);
+                if(t.isDamaged())await t.recover(t.maxHp-t.hp);
+            }else {
+                if(t.hp>0)await t.loseHp(t.hp);
+                if(!inPlay(t))return;
+                const [a]=await choose(t,all().filter(a=>a!==t&&learnable(a).some(s=>!t.hasSkill(s))),"选择获得谁的一个技能",()=>1,true);
+                if(a)await t.addSkills(await selectAbility(t,a,learnable(a).filter(s=>!t.hasSkill(s)),"获得一个技能"));
+            }
+        }
+    },
+    syjs_border:{
+        trigger:{player:"phaseBegin"},limited:true,direct:true,skillAnimation:true,animationColor:"water",
+        filter:(e,p)=>!p.awakenedSkills.includes("syjs_border")&&delayDeck().length>0,
+        async content(event,e,p){
+            const cs=delayDeck();
+            const ts=await choose(p,all(),"无垢识·空之境界：将"+cs.length+"张延时锦囊分给所选角色",t=>-get.attitude(p,t),false,[1,Math.min(cs.length,game.players.length)]);
+            if(!ts.length)return;
+            p.awakenSkill("syjs_border");
+            p.logSkill("syjs_border",ts);
+            fx("border",p,ts);
+            await divide(p,ts,cs);
+            p.addSkill("syjs_border_use");
+        }
+    },
+    syjs_delay:{charlotte:true,marktext:"境",intro:{content:"expansion",markcount:"expansion"},onremove:true},
+    syjs_border_use:{
+        trigger:{player:"useCardToPlayered"},forced:true,filter:e=>rows(e.target).some(c=>e.target.canAddJudge(c)),
+        async content(event,e,p){
+            const t=e.target,cs=rows(t).filter(c=>t.canAddJudge(c));
+            const c=cs.length===1?cs[0]:(await t.chooseButton(["空之境界：对自己使用一张延时锦囊",cs],true).forResult()).links?.[0];
+            if(c&&t.canAddJudge(c)){fx("border",p,t,1);await t.useCard(c,t,false);}
+            if(!rows(t).length)t.removeSkill("syjs_delay");
+        }
+    }
+};
