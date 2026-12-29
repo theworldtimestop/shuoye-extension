@@ -34,6 +34,7 @@ const CHECK_INTERVAL = 10 * 60 * 1000;
 export let pendingVersion;
 export let updateStatus = "本次启动尚未检查更新。";
 let inFlight, autoTimer, autoVersion, lastCheck, checkedRelease;
+let startupScan;
 
 // 进入正式替换阶段后必须走完安装或回退，不响应中途取消。
 export function cancelUpdate(autoOnly = false) {
@@ -221,19 +222,34 @@ async function ensureUpdateDir(dir) {
 		if (await game.promises.checkDir(dir) !== 1) throw error;
 	}
 }
+async function readBytes(path, entry) {
+	const root = mobileRoot();
+	if (!root || !window.FileReader) return game.promises.readFile(path);
+	entry ??= await mobileEntry(root, path);
+	if (!entry.file) return game.promises.readFile(path);
+	// 部分本体只接了 FileReader.onload，读缓存时报错或被系统中断会让启动一直等待。
+	const file = await new Promise((ok, fail) => entry.file(ok, fail));
+	return new Promise((ok, fail) => {
+		const reader = new window.FileReader();
+		reader.onload = event => ok(event.target.result);
+		reader.onerror = reader.onabort = () => fail(new Error("手机读取文件中断 " + path));
+		reader.readAsArrayBuffer(file);
+	});
+}
 async function localFile(path) {
 	// 不同平台缺失文件分别可能返回 -1、抛出 NOT_FOUND 或在 readFile 才报告。
+	let entry;
 	try {
 		// Cordova 的 checkFile 会把不可读和不存在都当作 -1。先直接查文件，避免丢掉原文件备份。
 		const root = mobileRoot();
-		if (root) await mobileEntry(root, path);
+		if (root) entry = await mobileEntry(root, path);
 		else if (await game.promises.checkFile(path) !== 1) return null;
 	} catch (error) {
 		if (error?.code === 1 || /ENOENT|NOT.?FOUND|不存在/i.test(error?.code + " " + error?.message)) return null;
 		// 有的文件系统不支持 checkFile，仍尝试直接读取。
 	}
 	try {
-		return await game.promises.readFile(path);
+		return await readBytes(path, entry);
 	} catch (error) {
 		if (error?.code === 1 || /ENOENT|NOT.?FOUND|不存在/i.test(error?.code + " " + error?.message)) return null;
 		throw new Error("无法读取本地文件 " + path + "，请检查存储权限");
@@ -268,7 +284,7 @@ async function verify(path, expected, size) {
 	const attempts = mobileRoot() ? 2 : 1;
 	for (let attempt = 1; attempt <= attempts; attempt++) {
 		try {
-			const saved = await game.promises.readFile(path);
+			const saved = await readBytes(path);
 			if (await contentHash(saved) === expected) return;
 			const detail = size == null ? "" : "（应写入 " + size + " 字节，读回 " + saved.byteLength + " 字节）";
 			throw new Error("文件写入后校验失败" + detail);
@@ -480,16 +496,17 @@ function planMessage(plan) {
 	return `v${plan.manifest.version} 的${checkVersion(plan.base, plan.manifest.version) === 0 ? "同版本修复" : "更新"}，${action}。${next}`;
 }
 
+function parseManifest(data) {
+	try {
+		const manifest = JSON.parse(new TextDecoder().decode(data));
+		if (validManifest(manifest)) return manifest;
+	} catch { /* 清单不可用时不能据此清理本地文件 */ }
+}
 async function readPrevious() {
 	if (await localFile(INSTALLING) !== null) throw new Error("上次安装尚未恢复，请重启游戏");
 	const data = await localFile(ROOT + "/manifest.json");
 	if (data === null) return { hash: null };
-	const hash = await contentHash(data);
-	try {
-		const previous = JSON.parse(new TextDecoder().decode(data));
-		if (validManifest(previous)) return { previous, hash };
-	} catch { /* 清单损坏时仍允许逐文件修复，不清理旧文件 */ }
-	return { hash };
+	return { previous: parseManifest(data), hash: await contentHash(data) };
 }
 
 // 只比较发布范围内的路径和内容。更新说明、排列顺序、极速模式跳过的素材都不触发更新。
@@ -499,11 +516,44 @@ function sameFiles(a, b, onlyCode) {
 	return matches(a.files, b.files) && matches(b.files, a.files);
 }
 
+// 每次启动按目录核对一次。目录缺失、列表不全或接口不可用时，交给下面的分批检查逐个确认。
+async function missingCandidates(job, files) {
+	const candidates = new Set(startupScan?.missing);
+	const folders = new Map();
+	for (const file of files) {
+		if (startupScan?.onlyCode && isCode(file)) continue; // 关闭极速更新后只补查素材
+		const prefix = file.slice(0, file.lastIndexOf("/") + 1);
+		if (!folders.has(prefix)) folders.set(prefix, []);
+		folders.get(prefix).push(file);
+	}
+	for (const [prefix, paths] of folders) {
+		checkJob(job);
+		const dir = prefix ? ROOT + "/" + prefix.slice(0, -1) : ROOT;
+		let names;
+		try {
+			if (lib.node?.fs?.promises?.readdir && lib.node.path?.join && window.__dirname) {
+				// 桌面本体的 getFileList 会对每项同步 stat，改用一次异步目录读取。
+				const entries = await lib.node.fs.promises.readdir(lib.node.path.join(window.__dirname, dir), { withFileTypes: true });
+				names = new Set(entries.filter(entry => entry.isFile()).map(entry => entry.name));
+			} else if (game.promises.getFileList) {
+				const [, entries] = await game.promises.getFileList(dir);
+				if (Array.isArray(entries)) names = new Set(entries);
+			}
+		} catch { /* 不把列目录失败当作整目录文件丢失 */ }
+		for (const file of paths) if (!names?.has(file.slice(prefix.length))) candidates.add(file);
+	}
+	return candidates;
+}
+
 async function scanRelease(job, manifest, previous, onlyCode, manual) {
-	// 同版自动修复只读取仓库改过的文件，不在对局中重扫全包。手动检查仍逐项核对。
+	// 同版定时检查只处理仓库改动和本次启动发现的缺项。手动检查仍逐项核对。
 	const incremental = !manual && previous && checkVersion(previous.version, manifest.version) === 0;
-	const entries = Object.keys(manifest.files).filter(file =>
-		(!onlyCode || isCode(file)) && (!incremental || previous.files[file] !== manifest.files[file]));
+	const scanMissing = incremental && (!startupScan || startupScan.onlyCode && !onlyCode);
+	let entries = Object.keys(manifest.files).filter(file => !onlyCode || isCode(file));
+	if (incremental) {
+		const missing = scanMissing ? await missingCandidates(job, entries) : startupScan.missing;
+		entries = entries.filter(file => previous.files[file] !== manifest.files[file] || missing.has(file));
+	}
 	const changes = [], conflicts = [];
 	const batchSize = mobileRoot() || playing() ? 2 : 5;
 	let sliceStart = Date.now();
@@ -520,8 +570,8 @@ async function scanRelease(job, manifest, previous, onlyCode, manual) {
 			const path = ROOT + "/" + file;
 			const expected = manifest.files[file];
 			const known = previous?.files[file];
-			// 新旧清单一致的影音只检查存在性。缺失则补下载，手动检查仍逐字节校验。
-			if (!manual && isMedia(file) && known === expected) {
+			// 同版只确认疑似缺项是否真的不存在，不读取已有文件，也保留玩家自行替换的素材。
+			if (!manual && known === expected && (incremental || isMedia(file))) {
 				try { if (await game.promises.checkFile(path) === 1) return; } catch {}
 			}
 			const data = await localFile(path);
@@ -540,6 +590,11 @@ async function scanRelease(job, manifest, previous, onlyCode, manual) {
 			return { file, oldHash };
 		}));
 		changes.push(...results.filter(Boolean));
+	}
+	if (scanMissing) {
+		checkJob(job);
+		// 仅记住确实缺失的路径。下载失败或同版再次发布时可继续补齐，不重复遍历目录。
+		startupScan = { onlyCode, missing: new Set(changes.filter(row => row.oldHash === null).map(row => row.file)) };
 	}
 	// 先尝试替换入口，不支持覆盖的手机可以在改动其他文件前停止。版本号和清单最后生效。
 	const order = file => file === "extension.js" ? -1 : file === "version.js" ? 1 : 0;
@@ -690,16 +745,25 @@ function installedManifest(plan, previous) {
 	return { ...plan.manifest, files };
 }
 
+const mediaOnly = rows => rows.length > 0 && rows.every(row => typeof row?.file === "string" && isMedia(row.file));
+const additionsOnly = rows => rows.every(row => row.oldHash === null);
+
 async function applyPlan(plan, rows, previous, job, progress) {
 	const manifest = installedManifest(plan, previous);
-	const data = new TextEncoder().encode(JSON.stringify(manifest, null, 2)).buffer;
+	// 同版仅更新影音和图片，且两份清单的代码完全相同时，不额外读取整套启动脚本。
+	// 仅补回同一清单里缺失的文件时也保留原清单。缓存、目标和写入结果仍须校验，保留中断回退。
+	const mediaUpdate = previous?.version === manifest.version && mediaOnly(rows) && sameFiles(previous, manifest, true);
+	const fillOnly = mediaUpdate && additionsOnly(rows) && sameFiles(previous, manifest, false);
 	const canDeferReload = typeof lib.status?.reload === "number" && typeof game.reload2 === "function";
 	let locked = false;
 	try {
-		const hash = await contentHash(data);
-		const temp = await cachePath("manifest.json", hash);
-		rows.push({ file: "manifest.json", path: ROOT + "/manifest.json", oldHash: plan.hash, temp, hash });
-		await writeVerified(temp, data, hash, "暂存 manifest.json");
+		if (!fillOnly) {
+			const data = new TextEncoder().encode(JSON.stringify(manifest, null, 2)).buffer;
+			const hash = await contentHash(data);
+			const temp = await cachePath("manifest.json", hash);
+			rows.push({ file: "manifest.json", path: ROOT + "/manifest.json", oldHash: plan.hash, temp, hash });
+			await writeVerified(temp, data, hash, "暂存 manifest.json");
+		}
 		for (let i = 0; !job.startup && game.importedPack && i < 50; i++) {
 			checkJob(job);
 			await new Promise(resolve => setTimeout(resolve, 300));
@@ -709,10 +773,11 @@ async function applyPlan(plan, rows, previous, job, progress) {
 		if (game.importedPack) throw new Error("其他扩展正在安装，请稍后重试");
 		job.installing = locked = game.importedPack = true;
 		if (canDeferReload) lib.status.reload++;
-		await checkStartupFiles(manifest, rows, previous);
+		if (!mediaUpdate) await checkStartupFiles(manifest, rows, previous);
 		progress?.setProgressMax?.(rows.length);
 		progress?.setProgressValue(0);
 		await installFiles(rows, progress, job);
+		if (fillOnly) return true;
 		// 仅清理仍与上版清单一致的旧文件，不误删大小写改名的目标和本地专用音频。
 		const retained = new Set(Object.keys(manifest.files).map(pathKey));
 		for (const [file, oldHash] of Object.entries(previous?.files || {})) {
@@ -743,7 +808,13 @@ async function readJournal(data) {
 	const { format, id, rows } = JSON.parse(new TextDecoder().decode(data));
 	const invalid = () => { throw new Error("朔夜安装记录损坏，已保留备份"); };
 	if (format !== 1 || typeof id !== "string" || !/^sy-backup-\d{10,16}-[a-z0-9]{1,16}$/.test(id) ||
-		!Array.isArray(rows) || rows[rows.length - 1]?.file !== "manifest.json") invalid();
+		!Array.isArray(rows)) invalid();
+	if (rows[rows.length - 1]?.file !== "manifest.json") {
+		// 纯补缺没有替换清单。回退前必须确认每个路径、内容都在原清单中，不能误删其他图片。
+		if (!mediaOnly(rows) || !additionsOnly(rows)) invalid();
+		const manifest = parseManifest(await localFile(ROOT + "/manifest.json"));
+		if (!manifest || rows.some(row => manifest.files[row.file] !== row.hash)) invalid();
+	}
 	const result = [], seen = new Set();
 	for (const [i, { file, oldHash, hash }] of rows.entries()) {
 		if (typeof file !== "string" || !validPath(file) || isLocalOnly(file) || seen.has(pathKey(file)) ||
@@ -792,7 +863,7 @@ export async function recoverInterruptedUpdate() {
 			}
 			changed.push(row);
 		}
-		// 清单也已写完且每个目标都校验通过，直接收尾。否则恢复到安装前的一整套文件。
+		// 所有目标（包括本次需要写入的清单）都校验通过才收尾，否则恢复到安装前的状态。
 		if (complete) await removeJournal();
 		else {
 			// 跨启动时备份可能已被清理。先逐个确认仍可用，避免只恢复一半。
@@ -907,24 +978,24 @@ async function performUpdate(localVersion, job) {
 			return;
 		}
 		const base = previous && checkVersion(previous.version, localVersion) === 0 ? previous : null;
+		let identical = false;
 		if (!job.manual && checkVersion(localVersion, manifest.version) === 0) {
 			if (!base) {
 				updateStatus = "缺少当前版本的有效清单，无法区分本地改动。已保留原文件，请手动检查更新。";
 				return;
 			}
-			if (sameFiles(base, manifest, onlyCode)) {
-				// 仓库撤回了尚未安装的同版修复，不能在下次启动时又把它装回来。
-				if (pending) {
-					clearPlan();
-					await pruneCache([]);
-				}
-				rememberRelease();
-				updateStatus = "已经是最新版本，无需更新";
-				return;
-			}
+			identical = sameFiles(base, manifest, onlyCode);
+			// 仓库撤回同版修复时取消旧计划，仍可复用其中已校验的补缺文件。
+			if (identical && pending) clearPlan();
 		}
 		plan = await planRelease(job, localVersion, release, base, hash, onlyCode);
-		if (!plan) return;
+		if (!plan) {
+			if (identical) {
+				rememberRelease();
+				if (pending) await pruneCache([]);
+			}
+			return;
+		}
 	}
 	checkJob(job);
 	const rows = await buildRows(plan);
