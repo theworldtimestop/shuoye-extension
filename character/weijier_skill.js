@@ -57,15 +57,19 @@ const skills = {
             }
             if (lib.config.extension_朔夜_wj_full_equip) return;
             const got = player.storage.shuoye_wj_nashou_ids || [];
-            const id = lib.shuoyeWj.equipOrder.find(name => !got.includes(name));
+            const skill = lib.skill.shuoye_wj_nashou;
+            const id = skill.equipOrder(player).find(name => !got.includes(name));
             if (!id) return;
-            const card = lib.skill.shuoye_wj_nashou.createExclusiveEquip(id);
-            lib.skill.shuoye_wj_nashou.recordEquips(player, got.concat(id));
+            const card = skill.createExclusiveEquip(id);
+            skill.recordEquips(player, got.concat(id));
             // 原有的获得保护由 weijier_lib.js 处理。
             const evt = player.gain(card, "gain2");
             evt.shuoyeWjUnstealable = true;
             await evt;
             game.log(player, "获得了", card);
+        },
+        equipOrder(player) {
+            return lib.skill.shuoye_wanwo?.limitedWjEquips?.(player) ?? lib.shuoyeWj.equipOrder;
         },
         createExclusiveEquip(id) {
             const suit = {
@@ -109,7 +113,7 @@ const skills = {
             player.storage.shuoye_wj_nashou_started = true;
             const skill = lib.skill.shuoye_wj_nashou;
             const names = [];
-            for (const id of lib.shuoyeWj.equipOrder) {
+            for (const id of skill.equipOrder(player)) {
                 if (!player.isIn()) break;
                 // 直接装备，避免从手牌移入装备区时触发专属装备的回手保护。
                 if (!player.getEquip(id)) await player.equip(skill.createExclusiveEquip(id));

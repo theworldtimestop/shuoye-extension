@@ -398,13 +398,24 @@ const wanwo = {
     filter(event, player) {
         return ready(player);
     },
+    // 抽牌和【拿手好戏】发装备时共用当前房间规则，不改全局装备表。
+    limitedWjEquips(player) {
+        if (owners.has(player) && lib.shuoyeIf.qumoshi()) return ["shuoye_wj_yanmodao"];
+    },
     async content(event, trigger, player) {
         if (!ready(player) || !trigger?._roundStart || event !== _status.event || event.content?.original !== resolveRound ||
             event.triggername !== "roundStart" ||
             event.getTrigger() !== trigger || event.parent?.skill !== WANWO || event.parent.player !== player) return;
         const state = owners.get(player);
         state.round = game.roundNumber;
-        const card = cards.filter(item => lib.card[item.name] === item.card).randomGet();
+        const allowedWj = wanwo.limitedWjEquips(player);
+        const card = cards.filter(item => {
+            if (lib.card[item.name] !== item.card) return false;
+            if (allowedWj && item.card.derivation === "shuoye_weijier" && item.card.type === "equip") {
+                return allowedWj.includes(item.name);
+            }
+            return true;
+        }).randomGet();
         if (!card) return;
         // 主机预先确定独立的武将结果。各端趁领牌和选择期间解码这一张立绘，不等待绘制。
         const entry = sources.filter(selectable).randomGet();
