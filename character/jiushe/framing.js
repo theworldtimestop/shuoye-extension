@@ -97,7 +97,11 @@ ${tallSeat}.fullskin2>.avatar2${match}{background-position-y:${bottom}%!importan
     background-size:auto ${dh}%!important;background-position:${dx}% ${dy}%!important;background-repeat:no-repeat!important
 }
 `;
-            if(id==="ocean")css+=`#window #arena>.player.fullskin2>:is(.primary-avatar,.deputy-avatar)${match}{background-position-x:${pairX}%!important}\n`;
+            if(id==="ocean")css+=`
+/* 新版布局把单将强制贴顶。只抬高沧岚的局内原画，不动选将、双将和独立头像。 */
+:root:has(>head>link[href*="layout/nova/layout.css"]) #window #arena>.player:not(.fullskin2,.minskin)>.avatar${match}{background-position-y:30%!important}
+#window #arena>.player.fullskin2>:is(.primary-avatar,.deputy-avatar)${match}{background-position-x:${pairX}%!important}
+`;
         }
     }
     return css+`
@@ -134,10 +138,15 @@ ${tallSeat}.fullskin2>.avatar2${match}{background-position-y:${bottom}%!importan
 #window noname-poptip[poptip^="syjs_link_"]{cursor:pointer;white-space:nowrap;text-underline-offset:0.14em}
 #window > #poptip.syjs-tip{background-color:#202631}
 #window > #poptip.syjs-tip .text{line-height:1.45}
-.card.syjs-backed {background:repeating-linear-gradient(45deg,#1b232e 0 3px,#232e37 4px 5px)!important;color:#efdcb7!important}
-.card.syjs-backed>* {visibility:hidden!important}
-.card.syjs-backed::before {content:"符";position:absolute;inset:7px;outline:1px solid #aa7b4d;outline-offset:2px;border:1px solid #c99456;display:grid;place-items:center;font:bold 44px KaiTi,serif;color:#954131;background:radial-gradient(ellipse,#f4d098,#d0a668 67%,#8d5b36)}
-.card.syjs-backed::after {content:attr(data-syjs-face);position:absolute;bottom:10%;left:8%;right:8%;padding:2px 0;background:#3c2520f2;font:bold 14px/18px KaiTi,serif;text-align:center;color:#ffdf9c;text-shadow:none}
+/* 牌背交给本体主题。避开本体与十周年 UI 用于选中高亮的伪元素。 */
+.card.infohidden.syjs-backed>:not(.syjs-declaration){display:none!important}
+.card.infohidden.syjs-backed>.syjs-declaration{
+    display:block!important;position:absolute;left:4px;right:4px;top:calc(50% - 13px);height:24px;
+    font:bold 18px/24px yuanli,KaiTi,serif;letter-spacing:0;writing-mode:horizontal-tb;white-space:nowrap;
+    text-align:center;color:#421f0a;text-shadow:0 1px 1px #fffbec;
+    background:#cbb089eb url("image/card/cardtempname_bg.png") center/100% 100% no-repeat;
+    border:1px solid #35200b;border-radius:2px;pointer-events:none;z-index:4
+}
 `;
 }
 // 原版和十周年 UI 的武将标记共用 skillintro，它直接截前两字，不走 _ab。

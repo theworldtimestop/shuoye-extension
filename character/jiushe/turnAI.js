@@ -133,7 +133,7 @@ export function archiveReserve(p,id,c,name) {
         case "syjs_weiyue": return name==="sha" && !has(p,"shan") && p.countCards("h","sha")===1 ? 3 : 0;
         case "syjs_hunling": return name==="sha" ? 1.6 : 0;
         case "syjs_ink": return p.countCards("hs",{name})===2 ? 1.5 : 0;
-        case "syjs_yuji": return name==="syjs_cover" && p.storage.syjs_seal?.length ? 4 : 0;
+        case "syjs_yuji": return c.name==="syjs_cover" && p.storage.syjs_seal?.length ? 4 : 0;
         case "syjs_wukong": return name==="syjs_jingubang" ? 6 : 0;
         case "syjs_aio": return weak(p) && name==="shan" ? 1 : 0;
     }

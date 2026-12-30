@@ -1,4 +1,5 @@
 import { installDecisionAI } from "./decisionAI.js";
+import { installFxWarmup } from "./fxWarmup.js";
 import * as mb from "./mieba.js";
 import * as altair from "./altair.js";
 import { lib, game, ui, get, ai, _status } from "noname";
@@ -94,6 +95,7 @@ export const characterReady = game.import("character", function () {
 		pinyins: { ...pinyins },
 	};
     installArchive(shuoye);
+    installFxWarmup(shuoye);
     installWanwo(shuoye);
     // 卡牌页的只读分类。只提供已有牌名，不注册牌堆清单，原有技能仍自行生成或洗入实体牌。
     const catalog = Object.keys(shuoye.card).filter(id => id !== "syjs_cover");

@@ -1240,15 +1240,23 @@ const translates = {
 //#noname-kit-end translate:shuoye_sort_shuoye
 //#noname-kit-begin translate:shuoye_zhigu
     shuoye_zhigu: "桎梏",
-    shuoye_zhigu_info: "锁定技，当你不处于围笼状态时，你造成的伤害减一。你的回合开始时，解除场上所有“围笼”。",
+    shuoye_zhigu_info: "锁定技，当你不处于【围笼】状态时，你造成的伤害-1；当你处于【围笼】状态时，你受到的伤害-1。",
 //#noname-kit-end translate:shuoye_zhigu
 //#noname-kit-begin translate:shuoye_weilong
     shuoye_weilong: "围笼",
-    shuoye_weilong_info: "蓄力技（4/10），出牌阶段限一次，你可以消耗4点蓄力点，选定场上至少2名角色，令其进入“围笼”状态。处于围笼状态下的角色只能对同处于围笼状态下的角色使用牌，且只能成为围笼角色使用牌的目标。当场上有围笼角色受到伤害或死亡时，解除场上所有围笼状态。若你本轮已经发动过〖跃笼〗，则此技能消耗蓄力点改为2。",
+    shuoye_weilong_info: "蓄力技（4/10），出牌阶段限一次，你可消耗4点蓄力点，令场上至少两名角色进入【围笼】状态。此技能发动后，你下一次发动此技能的消耗改为2；若本次消耗已为2，则改为4。你的回合开始时，解除场上所有【围笼】状态。<br>【围笼】状态：只能对同样处于【围笼】状态的角色使用牌，也只能成为这些角色使用牌的目标。",
 //#noname-kit-end translate:shuoye_weilong
+//#noname-kit-begin translate:shuoye_polong
+    shuoye_polong: "破笼",
+    shuoye_polong_info: "出牌阶段限一次，你可解除你自身的【围笼】状态。其他角色于其出牌阶段，可弃置一张【杀】，解除其自身的【围笼】状态。",
+//#noname-kit-end translate:shuoye_polong
+//#noname-kit-begin translate:shuoye_polong_other
+    shuoye_polong_other: "破笼",
+    shuoye_polong_other_info: "出牌阶段，你可弃置一张【杀】，解除自身的【围笼】状态。",
+//#noname-kit-end translate:shuoye_polong_other
 //#noname-kit-begin translate:shuoye_yuanhun
     shuoye_yuanhun: "怨魂",
-    shuoye_yuanhun_info: "每名角色回合限一次，当场上有人使用伤害牌结算结束时，你可以摸一张牌，并选择：①获得此牌 ②增加X+1点蓄力点（X为此伤害牌造成的伤害）。你通过此法获得的牌不计入手牌上限且无法触发此技能。",
+    shuoye_yuanhun_info: "每名角色每回合限一次，当一名角色使用伤害牌结算结束后，你可摸一张牌，并选择一项：①获得X+1点蓄力点（X为本次使用此牌实际造成的伤害总和）；②获得此伤害牌。你以此法获得的伤害牌不计入手牌上限。",
 //#noname-kit-end translate:shuoye_yuanhun
 //#noname-kit-begin translate:shuoye_weilong_effect
     shuoye_weilong_effect: "围笼",
@@ -1267,7 +1275,8 @@ const translates = {
 //#noname-kit-end translate:shuoye_yuanhun_tag
 //#noname-kit-begin translate:shuoye_yuelong
     shuoye_yuelong: "跃笼",
-    shuoye_yuelong_info: "出牌阶段，你可以消耗4点蓄力点，令你和一名相邻角色进入“围笼”状态。你使用的下一张【杀】无视距离且无法响应。此【杀】结算结束后，你可以执行一个额外回合。若你本轮已经发动过〖围笼〗，则此技能消耗蓄力点改为2。",
+    shuoye_yuelong_info: "出牌阶段限一次，你可令你的下一张【杀】无距离限制且无法被闪避。若此【杀】结算时你处于【围笼】状态，你摸一张牌。此效果可跨回合累积，每使用一张【杀】消耗一次。",
+    shuoye_yuelong_bg: "跃",
 //#noname-kit-end translate:shuoye_yuelong
 //#noname-kit-begin translate:shuoye_weiyan
 shuoye_weiyan: "胃炎",

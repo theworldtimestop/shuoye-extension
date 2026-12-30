@@ -270,6 +270,8 @@ export const stars={
                 t=>-side(p,t)*Math.max(...cs.map(c=>delayValue(t,c)))*(p.inRange(t)?1.5:1),false,[1,Math.min(cs.length,game.players.length)]);
             if(!ts.length)return;
             p.awakenSkill("syjs_border");
+            // 本体只在房主禁用技能，客机未收到下一次选牌事件前也应立即显示已使用。
+            game.broadcast(function(who){who.awakenSkill("syjs_border",true);},p);
             p.logSkill("syjs_border",ts);
             fx("border",p,ts);
             await divide(p,ts,cs);
@@ -278,6 +280,8 @@ export const stars={
     },
     syjs_delay:{charlotte:true,marktext:"境",intro:{content:"expansion",markcount:"expansion"},onremove:true},
     syjs_border_use:{
+        // 限定技已失效，独立保留后续延时锦囊的结算，不作为第二个可获得的技能。
+        charlotte:true,nopop:true,silent:true,
         trigger:{player:"useCardToPlayered"},forced:true,filter:e=>rows(e.target).some(c=>e.target.canAddJudge(c)),
         async content(event,e,p){
             const t=e.target,cs=rows(t).filter(c=>t.canAddJudge(c));

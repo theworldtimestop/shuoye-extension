@@ -1,6 +1,6 @@
 import {lib,game,get,_status} from "noname";
 import {roster,idOf,portrait} from "./roster.js";
-import {createLinks,translations} from "./texts.js";
+import {createLinks,translations,rules,skyYang} from "./texts.js";
 import {gojo,setHue} from "./gojo.js";
 import {warriors} from "./warriors.js";
 import {identity,trustee,renameNuo} from "./identity.js";
@@ -15,13 +15,18 @@ import {restore,track} from "./state.js";
 import {dispatchImpact} from "./impact.js";
 import {installFrames} from "./framing.js";
 
-const light = new Set(["laoxin","nuoji","lambda","aio","wukong"]);
+const light = new Set(["laoxin","nuoji","lambda","aio","wukong","weiyue","ink","yuji"]);
+function refreshSky(table=lib.translate){
+    const yang=lib.shuoyeIf.qumoshi();
+    table.syjs_sky_info=lib.syjs.links.describe("sky",yang?skyYang:rules.sky[1]);
+}
 export function installArchive(pack){
-    lib.syjs={restore,track,play,stop,dispatchImpact,fx:emit,primeStaff,trustee,setFace,setHue,setCraft,renameNuo,links:createLinks(lib,get)};
+    lib.syjs={restore,track,play,stop,dispatchImpact,fx:emit,primeStaff,trustee,setFace,setHue,setCraft,renameNuo,refreshSky,links:createLinks(lib,get)};
     game.videoContent.syjsFilm=replay;
     installFrames(get);
     Object.assign(pack.skill,gojo,warriors,identity,myths,staffSkills,stars,moon,talisman,ocean);
     Object.assign(pack.translate,translations(lib.syjs.links.describe),{syjs_gear:"助械"});
+    refreshSky(pack.translate);
     // 武将页按技能查找衍生项，锦囊用内嵌说明，直接复用李信版的牌名和牌文。
     pack.translate.syjs_flood_faq=pack.translate.shuoye_lx_shuiyan;
     pack.translate.syjs_flood_faq_info=pack.translate.shuoye_lx_shuiyan_info;

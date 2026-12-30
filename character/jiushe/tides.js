@@ -1,4 +1,4 @@
-import { PI, TAU, sin, cos, abs, clamp, mix, frac, smooth, tint } from "./painter.js";
+import { PI, TAU, sin, cos, abs, clamp, mix, frac, smooth, tint, stage, traceSilk } from "./painter.js";
 const blue="#25b9ff",cyan="#62f3ed",white="#f3fcff",teal="#0c759d",deep="#0c285e",gold="#ffc772",paper="#ffefd1",ink="#0e2433",scarlet="#d83826";
 
 function bead(d,x,y,r,col,drop=false){
@@ -186,23 +186,45 @@ export function riverArt(d){
     d.sparks(x,y,180,blue,44,tail);d.remote(gold);
 }
 
+// 于姬、黄月英的墨圈展开后只改变位置和角度。两种方向和两档精度各留一套笔画。
+const inkBands=[[],[],[],[]];
+const inkWidth=q=>.46+(1-q)*2.69;
+const inkStroke=(dir,i,charge)=>q=>{
+    const a=dir*(i*.046+q*6.01*charge);
+    const l=87+i*2.38-13*(q*q*q)+1.8*sin(18*a+i);
+    return [l*cos(a),l*sin(a)];
+};
+function inkBand(low,dir,i){
+    const lines=inkBands[(low?2:0)+(dir<0?1:0)];
+    if(!lines[i]){
+        const path=new Path2D();
+        traceSilk(path,inkStroke(dir,i,1),inkWidth,72,low);
+        lines[i]=path;
+    }
+    return lines[i];
+}
+export function* primeInk(low){
+    for(let i=0;i<(low?6:11);i++){
+        inkBand(low,-1,i);
+        inkBand(low,1,i);
+        yield;
+    }
+}
 function inkRing(d,x,y,r,col,reverse){
-    const {t,charge,rand,low,star,at,silk,poly,dot}=d;
+    if(!r)return;
+    const {c,t,charge,rand,low,at,silk,dot}=d;
     const dir=reverse?-1:1;
+    const tone=tint(col,.69),drops=tint(col,.79);
     at(x,y,-.52-dir*t*.68,r/100,()=>{
+        c.fillStyle=tone;
         for(let i=0;i<(low?6:11);i++){
-            const a0=i*.046;
-            silk(q=>{
-                const a=dir*(a0+q*6.01*charge);
-                const l=87+i*2.38-13*pow3(q)+1.8*sin(18*a+i);
-                return [l*cos(a),l*sin(a)];
-            },q=>.46+(1-q)*2.69,tint(col,.69),72);
+            if(charge===1)c.fill(inkBand(low,dir,i));
+            else silk(inkStroke(dir,i,charge),inkWidth,tone,72);
         }
         for(let j=0;j<38;j++){
             const a=rand(j)*TAU,l=93+rand(j+17)*39;
-            dot(l*cos(a),l*sin(a),rand(j+12)*3.28+.3,tint(col,.79));
+            dot(l*cos(a),l*sin(a),rand(j+12)*3.28+.3,drops);
         }
-        function pow3(x){return x*x*x;}
     });
 }
 function scroll(d,x,y,open,s,col,txt){
@@ -227,6 +249,14 @@ function scroll(d,x,y,open,s,col,txt){
             poly([13,33,30,33,30,50,13,50],null,scarlet,1.7);d.text("印",22,42,13,scarlet);
         }
     });
+}
+const seals="金木水火土蛊";
+// 先在离屏画布上准备中文字体。实战复用矢量轮廓，原有每一笔的透明度分别生效。
+export function primeSeals(c){
+    c.setTransform(1,0,0,1,0,0);
+    const d=stage(c,{w:960,h:560,t:.5,a:[0,0],b:[0,0]});
+    d.text(seals,96,40,15,"#a51216");
+    d.text("法怨",96,114,54,paper);
 }
 function talisman(d,x,y,a,s,char){
     const {at,gradient,poly,glyph,line,star,glow}=d;
@@ -254,11 +284,11 @@ export function curseArt(d){
     if(seal){
         for(let i=-2;i<=2;i++){
             const x1=x+i*49*charge,y1=y+12*i*i+sin(t*6+i)*8;
-            talisman(d,x1,y1,.24*i,1.04-abs(i)*.11,["金","木","水","火","土"][i+2]);
+            talisman(d,x1,y1,.24*i,1.04-abs(i)*.11,seals[i+2]);
         }
         for(const [u,v] of d.targets){
             if(Math.hypot(x-u,y-v)<3)continue;
-            talisman(d,mix(x,u,fire),mix(y,v,fire)-sin(PI*fire)*68,.3-.34*fire,.86,"蛊");
+            talisman(d,mix(x,u,fire),mix(y,v,fire)-sin(PI*fire)*68,.3-.34*fire,.86,seals[5]);
         }
     }else{
         for(let j=0;j<8;j++){

@@ -3525,6 +3525,7 @@ if (!lib.shuoyeIf) {
                 _status.shuoyeQumoshi = !!v;
                 lib.shuoyeMB?.refresh?.();
                 lib.shuoyeIf?.refreshYangHeroes?.();
+                lib.syjs?.refreshSky?.();
                 try {
                     if (lib.shuoyeIf && typeof lib.shuoyeIf.refreshWuliangInfo === "function") {
                         lib.shuoyeIf.refreshWuliangInfo();
@@ -27546,69 +27547,69 @@ shuoye_diedai: {
 //#noname-kit-end skill:shuoye_zongyu_mark
 //#noname-kit-begin skill:shuoye_zhigu
     shuoye_zhigu: {
-        forced: true,
-        locked: true,
-        trigger: {
-            source: "damageBegin1",
-            player: "phaseBegin",
-        },
-        filter(event, player) {
-            if (event.name == "damage") {
-                return !player.hasSkill("shuoye_weilong_effect");
-            }
-            // 回合开始：只在场上确实有人被围时才触发，避免每回合空喊
-            return game.players.concat(game.dead).some(p => p.storage && p.storage.shuoye_weilong_caged);
+        locked: true, forced: true,
+        trigger: { source: "damageBegin1", player: "damageBegin3" },
+        filter(event, player, name) {
+            if (!(event.num > 0)) return false;
+            const inside = !!player.storage.shuoye_weilong_caged;
+            return name === "damageBegin1" ? !inside : inside;
         },
         async content(event, trigger, player) {
-            if (trigger.name == "damage") {
-                lib.shuoyeHeroFx?.(player, "sy:shuoye_zhigu");
-                trigger.num = Math.max(0, trigger.num - 1);
-                game.log(player, "〖桎梏〗：此伤害-1");
-                return;
-            }
-            lib.skill.shuoye_weilong.clearCage();
+            lib.shuoyeHeroFx?.(player, "sy:shuoye_zhigu");
+            trigger.num--;
+            game.log(player, "发动了〖桎梏〗，此伤害-1");
         },
     },
 //#noname-kit-end skill:shuoye_zhigu
 //#noname-kit-begin skill:shuoye_weilong
     shuoye_weilong: {
         chargeSkill: 10,
-        group: "shuoye_weilong_init",
-        enable: "phaseUse",
-        usable: 1,
+        group: ["shuoye_weilong_init", "shuoye_weilong_clear"],
+        enable: "phaseUse", usable: 1,
+        costNow(player) {
+            return player.storage.shuoye_weilong === 2 ? 2 : 4;
+        },
         filter(event, player) {
-            if (game.countPlayer() < 2) return false;
-            return player.countCharge() >= (player.hasSkill("shuoye_yuelong_used") ? 2 : 4);
+            return game.countPlayer() >= 2 && player.countCharge() >= lib.skill.shuoye_weilong.costNow(player);
         },
         async content(event, trigger, player) {
-            const need = player.hasSkill("shuoye_yuelong_used") ? 2 : 4;
-            const result = await player
-                .chooseTarget(get.prompt2("shuoye_weilong") + `<br><span class="bluetext">消耗${need}点蓄力点，选定至少两名角色进入「围笼」</span>`, [2, game.countPlayer()])
+            const skill = lib.skill.shuoye_weilong;
+            const need = skill.costNow(player);
+            const result = await player.chooseTarget("围笼：消耗" + need + "点蓄力，令至少两名角色进入围笼", [2, game.countPlayer()])
                 .set("ai", target => {
-                    const me = get.player();
-                    if (target === me) return 1;
-                    return -get.attitude(me, target) * 0.5;
-                })
-                .forResult();
-            if (!result.bool || !result.targets || !result.targets.length) {
-                // 取消时退回“出牌阶段限一次”的次数
+                    const me = _status.event.player;
+                    if (target === me) return 30;
+                    // 优先把自己与一个适合击杀的敌人圈在一起，避免把所有敌人都放进笼中。
+                    if (ui.selected.targets.some(t => t !== me)) return 0;
+                    const attitude = get.attitude(me, target);
+                    if (attitude >= 0) return 0;
+                    const hp = target.hp + (target.hujia || 0);
+                    return -attitude + 5 / Math.max(1, hp) + (me.inRange(target) ? 1 : 0) - Math.min(2, target.countCards("h") / 3);
+                }).forResult();
+            if (!result.bool || !result.targets || result.targets.length < 2 || player.countCharge() < need) {
                 const stat = player.getStat("skill");
                 if (stat.shuoye_weilong) stat.shuoye_weilong--;
                 return;
             }
             player.removeCharge(need);
-            player.addTempSkill("shuoye_weilong_used", "roundStart");
-            const list = result.targets.slice(0).sortBySeat();
+            // 只在成功发动后翻转。跨轮、破笼、解除围笼均不重置下一次消耗。
+            game.broadcastAll(function (p, next, charge) {
+                p.storage.shuoye_weilong = next;
+                p.storage.charge = charge;
+            }, player, 6 - need, player.countCharge());
+            player.syncStorage("shuoye_weilong");
+            const list = result.targets.slice().sortBySeat();
             lib.shuoyeHeroFx?.(list, "sy:shuoye_weilong", 0, player);
-            lib.skill.shuoye_weilong.applyCage(list);
-            game.log(player, "令", list, "进入「围笼」状态");
+            skill.applyCage(list);
+            game.log(player, "令", list, "进入【围笼】状态，下次消耗", 6 - need, "点蓄力");
         },
-        // 给目标挂围笼状态（技能 + storage + 角标）；跨回合持续，直到 clearCage
         applyCage(targets) {
+            lib.syjs.track();
             for (const target of targets) {
-                if (!target) continue;
+                if (!target?.isIn() || target.storage.shuoye_weilong_caged) continue;
                 target.addSkill("shuoye_weilong_effect");
-                // caged/mark 两个 storage 都广播：客机的属性计算和重新渲染都要用
+                // 十周年 UI 会跳过 nopop 状态下的整组按钮，只给需要弃杀的角色附上主动技能。
+                if (!target.hasSkill("shuoye_polong")) target.addSkill("shuoye_polong_other");
                 game.broadcastAll(function (p) {
                     p.storage.shuoye_weilong_caged = true;
                     p.storage.shuoye_weilong_mark = true;
@@ -27616,201 +27617,176 @@ shuoye_diedai: {
                 target.markSkill("shuoye_weilong_mark");
             }
         },
-        // 解除场上所有围笼（含死者）
+        release(target) {
+            // 移除时由 effect.onremove 同步清理标记，单人破笼不触碰其他座位。
+            target.removeSkill("shuoye_weilong_effect");
+        },
         clearCage() {
-            const sealed = game.players.concat(game.dead).filter(p => p.storage && p.storage.shuoye_weilong_caged);
-            for (const p of sealed) {
-                p.removeSkill("shuoye_weilong_effect");
-                game.broadcastAll(function (x) {
-                    x.storage.shuoye_weilong_caged = false;
-                    x.storage.shuoye_weilong_mark = false;
-                }, p);
-                p.unmarkSkill("shuoye_weilong_mark");
-            }
-            if (sealed.length) game.log("「围笼」状态解除");
-            return sealed.length;
+            const list = game.players.concat(game.dead).filter(p => p.storage.shuoye_weilong_caged);
+            for (const target of list) lib.skill.shuoye_weilong.release(target);
+            if (list.length) game.log("场上所有【围笼】状态解除");
+            return list.length;
         },
         ai: {
-            order: 6,
-            result: {
-                player: 1,
-            },
+            order: 10,
+            result: { player(player) { return game.hasPlayer(t => t !== player && get.attitude(player,t) < 0) ? 1 : 0; } },
         },
     },
 //#noname-kit-end skill:shuoye_weilong
-//#noname-kit-begin skill:shuoye_yuanhun
-    shuoye_yuanhun: {
-        trigger: {
-            global: "useCardAfter",
-        },
-        usable: 1,
-        filter(event, player) {
-            const card = event.card;
-            if (!card || !(get.tag(card, "damage") > 0)) return false;
-            // 虚拟牌（武圣/丈八等）要看它的实体牌，不能只看卡对象本身
-            const cards = Array.isArray(card.cards) && card.cards.length ? card.cards : [card];
-            if (cards.some(c => typeof c.hasGaintag == "function" && c.hasGaintag("shuoye_yuanhun_tag"))) return false;
-            return true;
-        },
-        async cost(event, trigger, player) {
-            event.result = await player
-                .chooseBool(get.prompt2("shuoye_yuanhun"), "摸一张牌，然后选择：获得结算的这张牌（不计入手牌上限），或根据此牌造成的伤害获得蓄力点")
-                .set("ai", () => true)
-                .forResult();
-        },
-        async content(event, trigger, player) {
-            // 先摸一张，摸到的牌也算「通过此法获得的牌」
-            const before = player.getCards("h");
-            lib.shuoyeHeroFx?.(player, "sy:shuoye_yuanhun");
-            await player.draw();
-            const drawn = player.getCards("h").filter(card => !before.includes(card));
-            if (drawn.length) player.addGaintag(drawn, "shuoye_yuanhun_tag");
-            const used = trigger.card;
-            // X = 这张牌造成的总伤害（多个目标累加）；取不到就按 0 算
-            // 注意：globalHistory 里没有 "damage" 键（只有 everything/useCard 等），
-            // 所以走“造成伤害的玩家”历史 sourceDamage，再用父事件对上本次使用。
-            let x = 0;
-            const sumDamage = list => list.reduce((sum, evt) => sum + (typeof evt.num == "number" ? evt.num : 0), 0);
-            try {
-                // 注意是“用牌的人”的历史，不是怨魂持有者（技能是全局触发）
-                const source = trigger.player || player;
-                x = sumDamage(source.getHistory("sourceDamage").filter(evt => evt.card === used && evt.getParent("useCard") === trigger));
-            } catch (e) {}
-            if (!x) {
-                try {
-                    x = sumDamage(game.getGlobalHistory("everything").filter(evt => evt.name == "damage" && evt.card === used));
-                } catch (e) {}
-            }
-            const gain = Math.max(1, x + 1);
-            // 「此牌」= 刚结算的那张伤害牌（虚拟牌则取实体牌）
-            let cards = [];
-            if (used) {
-                const list = Array.isArray(used.cards) && used.cards.length ? used.cards.slice(0) : [used];
-                cards = list.filter(c => {
-                    const pos = get.position(c);
-                    return pos === "d" || pos === "s";
-                });
-            }
-            let choose;
-            if (!cards.length) {
-                choose = 1;
-            } else if (player.countCharge(true) <= 0) {
-                choose = 0;
-            } else {
-                choose = (
-                    await player
-                        .chooseControl("获得此牌", `增加${gain}点蓄力点`)
-                        .set("prompt", `〖怨魂〗：是否获得结算的${get.translation(used)}？`)
-                        .set("ai", () => (get.player().countCharge() <= 3 ? 1 : 0))
-                        .forResult()
-                ).index;
-            }
-            if (choose == 0) {
-                await player.gain(cards, "gain2");
-                player.addGaintag(cards, "shuoye_yuanhun_tag");
-            } else {
-                player.addCharge(gain);
-                game.log(player, `〖怨魂〗：获得${gain}点蓄力点`);
-            }
-        },
-        group: "shuoye_yuanhun_limit",
-    },
-//#noname-kit-end skill:shuoye_yuanhun
-//#noname-kit-begin skill:shuoye_yuelong
-    shuoye_yuelong: {
-        enable: "phaseUse",
-        group: "shuoye_yuelong_watch",
-        filter(event, player) {
-            if (game.countPlayer() < 2) return false;
-            return player.countCharge() >= (player.hasSkill("shuoye_weilong_used") ? 2 : 4);
-        },
-        async content(event, trigger, player) {
-            const need = player.hasSkill("shuoye_weilong_used") ? 2 : 4;
-            const result = await player
-                .chooseTarget(`〖跃笼〗：选择一名与你相邻的角色，与你一同进入「围笼」（消耗${need}点蓄力点）`, 1, (card, me, target) => target === me.getNext() || target === me.getPrevious())
-                .set("ai", target => {
-                    const me = get.player();
-                    if (target === me) return 0;
-                    return -get.attitude(me, target) * 0.3;
-                })
-                .forResult();
-            if (!result.bool || !result.targets || !result.targets.length) return;
-            player.removeCharge(need);
-            player.addTempSkill("shuoye_yuelong_used", "roundStart");
-            lib.shuoyeHeroFx?.([player,result.targets[0]], "sy:shuoye_yuelong", 0, player);
-            lib.skill.shuoye_weilong.applyCage([player, result.targets[0]]);
-            player.addTempSkill("shuoye_yuelong_buff");
-            game.broadcastAll(function (p) {
-                p.storage.shuoye_yuelong_done = false;
-            }, player);
-            game.log(player, "令自己与", result.targets[0], "进入「围笼」状态");
-        },
-        ai: {
-            order: 6,
-            result: {
-                player: 1,
-            },
-        },
-    },
-//#noname-kit-end skill:shuoye_yuelong
 //#noname-kit-begin skill:shuoye_weilong_init
     shuoye_weilong_init: {
-        charlotte: true,
-        trigger: {
-            global: "gameStart",
-        },
-        forced: true,
+        charlotte: true, forced: true, silent: true,
+        trigger: { global: "gameStart", player: "enterGame" },
         async content(event, trigger, player) {
+            lib.syjs.track();
             const need = 4 - player.countCharge();
             if (need > 0) player.addCharge(need);
         },
     },
 //#noname-kit-end skill:shuoye_weilong_init
-//#noname-kit-begin skill:shuoye_weilong_used
-    shuoye_weilong_used: {
-        charlotte: true,
+//#noname-kit-begin skill:shuoye_weilong_clear
+    shuoye_weilong_clear: {
+        charlotte: true, forced: true, silent: true,
+        trigger: { player: "phaseBegin" },
+        filter() {
+            return game.players.concat(game.dead).some(p => p.storage.shuoye_weilong_caged);
+        },
+        async content() {
+            lib.skill.shuoye_weilong.clearCage();
+        },
     },
-//#noname-kit-end skill:shuoye_weilong_used
+//#noname-kit-end skill:shuoye_weilong_clear
 //#noname-kit-begin skill:shuoye_weilong_mark
     shuoye_weilong_mark: {
         marktext: "笼",
         intro: {
-            content: "「围笼」：处于围笼状态下的角色只能对同处于围笼状态下的角色使用牌，且只能成为围笼角色使用牌的目标。当场上有围笼角色受到伤害或死亡时解除；跛脚羊的回合开始时也会解除。",
+            content: "只能对同样处于【围笼】状态的角色使用牌，也只能成为这些角色使用牌的目标。可于出牌阶段发动〖破笼〗解除自身的状态。",
         },
     },
 //#noname-kit-end skill:shuoye_weilong_mark
 //#noname-kit-begin skill:shuoye_weilong_effect
     shuoye_weilong_effect: {
-        charlotte: true,
+        charlotte: true, nopop: true,
         mod: {
-            // 直接查 storage（applyCage/clearCage 都走 broadcastAll），O(1) 且两端一致
             playerEnabled(card, player, target) {
-                if (!target.storage || !target.storage.shuoye_weilong_caged) return false;
+                if (!target.storage.shuoye_weilong_caged) return false;
             },
             targetEnabled(card, player, target) {
-                if (!player.storage || !player.storage.shuoye_weilong_caged) return false;
+                if (!player.storage.shuoye_weilong_caged) return false;
             },
         },
-        trigger: {
-            global: ["damageEnd", "dieAfter"],
-        },
-        forced: true,
-        filter(event, player) {
-            const target = event.player;
-            return !!target && !!target.storage && !!target.storage.shuoye_weilong_caged;
-        },
-        async content(event, trigger, player) {
-            lib.skill.shuoye_weilong.clearCage();
-        },
         onremove(player) {
+            if (player.skills.includes("shuoye_polong_other")) player.removeSkill("shuoye_polong_other");
             game.broadcastAll(function (p) {
-                p.storage.shuoye_weilong_caged = false;
-                p.storage.shuoye_weilong_mark = false;
+                delete p.storage.shuoye_weilong_caged;
+                delete p.storage.shuoye_weilong_mark;
             }, player);
             player.unmarkSkill("shuoye_weilong_mark");
         },
     },
 //#noname-kit-end skill:shuoye_weilong_effect
+//#noname-kit-begin skill:shuoye_polong
+    shuoye_polong: {
+        enable: "phaseUse", usable: 1,
+        filter(event, player) { return !!player.storage.shuoye_weilong_caged; },
+        async content(event, trigger, player) {
+            lib.skill.shuoye_weilong.release(player);
+        },
+        ai: {
+            order: 2,
+            result: { player(p) {
+                if (p.hp <= 2 || game.hasPlayer(t => t.storage.shuoye_weilong_caged && get.attitude(p,t) < 0)) return 0;
+                return game.hasPlayer(t => !t.storage.shuoye_weilong_caged && get.attitude(p,t) < 0) &&
+                    p.hasCard(c => ["guohe","shunshou","lebu"].includes(get.name(c,p)), "h") ? 1 : 0;
+            } },
+        },
+    },
+//#noname-kit-end skill:shuoye_polong
+//#noname-kit-begin skill:shuoye_polong_other
+    shuoye_polong_other: {
+        charlotte: true, enable: "phaseUse", position: "he", selectCard: 1,
+        filter(event, player) {
+            return !!player.storage.shuoye_weilong_caged && !player.hasSkill("shuoye_polong") &&
+                player.hasCard(c => lib.skill.shuoye_polong_other.filterCard(c, player), "he");
+        },
+        filterCard(card, player) {
+            return get.name(card, player) === "sha" && lib.filter.cardDiscardable(card, player, "shuoye_polong_other");
+        },
+        check(card) { return 8 - get.value(card); },
+        prompt: "弃置一张【杀】，解除自身的【围笼】状态",
+        async content(event, trigger, player) {
+            lib.skill.shuoye_weilong.release(player);
+        },
+        ai: {
+            order: 9,
+            result: { player(p) {
+                const trapped = game.hasPlayer(t => t.storage.shuoye_weilong_caged && t.hasSkill("shuoye_zhigu") && get.attitude(p,t) < 0);
+                const outside = game.hasPlayer(t => !t.storage.shuoye_weilong_caged && get.attitude(p,t) < 0);
+                return trapped || outside && !game.hasPlayer(t => t.storage.shuoye_weilong_caged && get.attitude(p,t) < 0) ? 1 : 0;
+            } },
+        },
+    },
+//#noname-kit-end skill:shuoye_polong_other
+//#noname-kit-begin skill:shuoye_yuanhun
+    shuoye_yuanhun: {
+        trigger: { global: "useCardAfter" },
+        filter(event, player) {
+            // 在持有者的当回合历史中按用牌人分别计次，不能用全回合共享的 usable: 1。
+            return !!event.player && !!event.card && get.tag(event.card, "damage") > 0 &&
+                !player.hasHistory("custom", entry => entry.shuoyeYuanhunUser === event.player);
+        },
+        damageOf(use) {
+            // 受伤记录只包含真正结算的伤害，涵盖多目标、连环、反向决斗及已阵亡的目标。
+            // 同名牌、嵌套使用或技能另行造成的无牌伤害均不计入。
+            let total = 0;
+            for (const target of game.players.concat(game.dead)) {
+                for (const hit of target.getHistory("damage")) {
+                    if (hit.num > 0 && !hit.unreal && hit.card === use.card && hit.getParent("useCard") === use) total += hit.num;
+                }
+            }
+            return total;
+        },
+        available(use) {
+            // 纯虚拟牌没有可获得的实体。不能从别人的手里取回已被其他技能收走的牌。
+            const cards = use.cards?.length ? use.cards : use.card?.cards || [];
+            return cards.filter(c => get.position(c) === "d");
+        },
+        async cost(event, trigger, player) {
+            event.result = await player.chooseBool(get.prompt("shuoye_yuanhun"),
+                get.translation(trigger.player) + "使用的" + get.translation(trigger.card) + "已结算。摸一张牌，再选择获得蓄力或此牌。")
+                .set("choice", true).forResult();
+        },
+        async content(event, trigger, player) {
+            // 确认发动才记录。先于摸牌写入，防止摸牌引发的嵌套用牌重复触发。
+            player.getHistory("custom").push({ shuoyeYuanhunUser: trigger.player });
+            const skill = lib.skill.shuoye_yuanhun;
+            const points = skill.damageOf(trigger) + 1;
+            lib.shuoyeHeroFx?.(player, "sy:shuoye_yuanhun");
+            await player.draw();
+            if (!player.isIn()) return;
+            const cards = skill.available(trigger);
+            let take = false;
+            if (cards.length) {
+                const charge = player.countCharge(), room = player.countCharge(true);
+                const need = lib.skill.shuoye_weilong.costNow(player);
+                const want = room <= 0 || charge >= need && (cards.length > 1 || get.value(cards, player) >= 5 || room < points);
+                const result = await player.chooseControl("获得" + points + "点蓄力", "获得此牌")
+                    .set("prompt", "怨魂：" + get.translation(trigger.card) + "共造成" + (points - 1) + "点伤害")
+                    .set("choice", want ? 1 : 0).set("ai", () => _status.event.choice).forResult();
+                take = result.index === 1;
+            }
+            if (take) {
+                // 仅选项②的实体牌不计入手牌上限，最先摸的那张正常计入。
+                const gain = player.gain(cards, "gain2");
+                gain.gaintag.add("shuoye_yuanhun_tag");
+                await gain;
+            } else {
+                player.addCharge(points);
+            }
+        },
+        group: "shuoye_yuanhun_limit",
+    },
+//#noname-kit-end skill:shuoye_yuanhun
 //#noname-kit-begin skill:shuoye_yuanhun_limit
     shuoye_yuanhun_limit: {
         charlotte: true,
@@ -27821,66 +27797,59 @@ shuoye_diedai: {
         },
     },
 //#noname-kit-end skill:shuoye_yuanhun_limit
+//#noname-kit-begin skill:shuoye_yuelong
+    shuoye_yuelong: {
+        enable: "phaseUse", usable: 1,
+        group: ["shuoye_yuelong_buff", "shuoye_yuelong_watch"],
+        marktext: "跃", intro: { content: "接下来#张【杀】无距离限制且无法被闪避。每张结算结束时，若你处于【围笼】状态，摸一张牌。" },
+        async content(event, trigger, player) {
+            lib.shuoyeHeroFx?.(player, "sy:shuoye_yuelong");
+            lib.syjs.track();
+            player.addMark("shuoye_yuelong", 1, false);
+            game.log(player, "积累了", player.countMark("shuoye_yuelong"), "次〖跃笼〗");
+        },
+        ai: { order: 11, result: { player: 1 } },
+    },
+//#noname-kit-end skill:shuoye_yuelong
 //#noname-kit-begin skill:shuoye_yuelong_buff
     shuoye_yuelong_buff: {
-        charlotte: true,
+        charlotte: true, forced: true, silent: true,
         mod: {
-            targetInRange(card, player, target) {
-                if (card && card.name == "sha" && !player.getStorage("shuoye_yuelong_done", false)) return true;
+            targetInRange(card, player) {
+                if (get.name(card, player) === "sha" && player.hasMark("shuoye_yuelong")) return true;
             },
         },
-        trigger: {
-            player: "useCard",
-        },
-        forced: true,
+        trigger: { player: "useCard1" },
         filter(event, player) {
-            return !!event.card && event.card.name == "sha" && !player.getStorage("shuoye_yuelong_done", false);
+            return event.card?.name === "sha" && player.hasMark("shuoye_yuelong");
         },
         async content(event, trigger, player) {
-            // 令目标不能响应（directHit 是引擎标准写法）+ 广播“加成已用”
-            if (Array.isArray(trigger.targets)) {
-                if (!Array.isArray(trigger.directHit)) trigger.directHit = [];
-                trigger.directHit.addArray(trigger.targets);
+            player.removeMark("shuoye_yuelong", 1, false);
+            if (!player.hasMark("shuoye_yuelong")) {
+                game.broadcast(function (p) { p.storage.shuoye_yuelong = 0; }, player);
             }
-            game.broadcastAll(function (p) {
-                p.storage.shuoye_yuelong_done = true;
-            }, player);
-            game.log(trigger.card, "不可被响应");
+            // 将加成绑在单次用牌事件上。每张杀只扣一次，追加目标也不能用闪。
+            trigger.shuoyeLeap = true;
+            trigger.customArgs.default.directHit2 = true;
+            game.log(trigger.card, "无法被闪避");
         },
-        onremove(player) {
-            game.broadcastAll(function (p) {
-                p.storage.shuoye_yuelong_done = false;
-            }, player);
+        ai: {
+            directHit_ai: true,
+            skillTagFilter(player, tag, arg) {
+                return player.hasMark("shuoye_yuelong") && arg?.card?.name === "sha";
+            },
         },
     },
 //#noname-kit-end skill:shuoye_yuelong_buff
-//#noname-kit-begin skill:shuoye_yuelong_used
-    shuoye_yuelong_used: {
-        charlotte: true,
-    },
-//#noname-kit-end skill:shuoye_yuelong_used
-    // 常驻监听（挂给武将的 group，不用局内动态加技能）：打出那张“已加成”的杀后询问额外回合
 //#noname-kit-begin skill:shuoye_yuelong_watch
     shuoye_yuelong_watch: {
-        charlotte: true,
-        trigger: {
-            player: "useCardAfter",
-        },
-        forced: true,
+        charlotte: true, forced: true, silent: true,
+        trigger: { player: "useCardAfter" },
         filter(event, player) {
-            if (!event.card || event.card.name != "sha") return false;
-            return player.getStorage("shuoye_yuelong_done", false) === true;
+            return event.shuoyeLeap === true && !!player.storage.shuoye_weilong_caged;
         },
         async content(event, trigger, player) {
-            game.broadcastAll(function (p) {
-                p.storage.shuoye_yuelong_done = false;
-            }, player);
-            const result = await player.chooseBool("〖跃笼〗：是否执行一个额外回合？").set("ai", () => true).forResult();
-            if (result.bool) {
-                player.insertPhase("shuoye_yuelong");
-                game.log(player, "〖跃笼〗：已安排额外回合");
-            }
-            player.removeSkill("shuoye_yuelong_buff");
+            await player.draw();
         },
     },
 //#noname-kit-end skill:shuoye_yuelong_watch

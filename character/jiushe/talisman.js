@@ -12,13 +12,23 @@ export function setFace(c,publicInfo,declared) {
     c.init(publicInfo);
     c.cardid=id;
     c.storage??={};
+    c.querySelector(":scope > .syjs-declaration")?.remove();
     if(declared!=null){
+        // 收到牌面时客机可能还没收到下一次选择事件的全局技能表。
+        if(!lib.skill.global.includes("syjs_playseal"))game.addGlobalSkill("syjs_playseal");
         c.storage.syjsHidden=declared;
-        c.classList.add("syjs-backed");
-        c.dataset.syjsFace=declared?get.translation(declared):"符";
+        // infohidden 沿用玩家选用的牌背；法怨另扣的牌没有声明，不能冒充某个牌名。
+        c.classList.add("infohidden","syjs-backed");
+        if(declared){
+            const name=document.createElement("span");
+            name.className="syjs-declaration";
+            name.textContent=c.dataset.syjsFace=get.translation(declared);
+            c.appendChild(name);
+        }
+        else delete c.dataset.syjsFace;
     }else{
         delete c.storage.syjsHidden;
-        c.classList.remove("syjs-backed");
+        c.classList.remove("infohidden","syjs-backed");
         delete c.dataset.syjsFace;
     }
 }
@@ -107,6 +117,12 @@ export const talisman={
         derivation:["syjs_playseal","syjs_reseal"]
     },
     syjs_playseal:{
+        // 同击涛，点手牌直接走本体的使用、打出流程。实体仍为扣置牌，重铸与揭示按原实体判断。
+        mod:{
+            cardname(c){
+                if(c.name==="syjs_cover"&&c.storage?.syjsHidden&&lib.card[c.storage.syjsHidden])return c.storage.syjsHidden;
+            }
+        },
         enable:["chooseToUse","chooseToRespond"],
         hiddenCard:(p,name)=>covers(p).some(c=>legal(p,c,name)),
         filter:(e,p)=>choices(p,e).length>0,
@@ -125,7 +141,7 @@ export const talisman={
     },
     syjs_reseal:{
         enable:"phaseUse",filter:(e,p)=>covers(p).length>0,position:"h",
-        filterCard:{name:"syjs_cover"},discard:false,lose:false,delay:false,
+        filterCard:c=>c.name==="syjs_cover",discard:false,lose:false,delay:false,
         async content(event,e,p){await p.recast(event.cards);},
         check:c=>resealValue(_status.event.player,c),ai:{order:1,result:{player:1}}
     },

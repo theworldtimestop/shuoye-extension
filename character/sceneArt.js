@@ -3151,41 +3151,59 @@ export function decorate(node,kind){
 
 // 太空伊什塔尔 · 星云、额星与神核。只从剧情事件接收点数、数量和来向。
 // 旋臂和星尘在本机首次绘制时烘焙一次。不同技能共享星盘，低配减少纹理分辨率与取样数。
+export let primeStarChart;
 {
     const cyan='#6efbff',blue='#3679ff',violet='#9139ff',rose='#ff217c',pink='#ff9bdf',
         abyss='#08021f',ruby='#b50a50',sun='#ffc153',ivory='#fff5be',azure='#0a328b';
     // 星云与光晕每帧都会被取样，和本地牌面使用同一绘制方式，避免首次混合时来回读取显存。
-    const charts=[],starGlows=new Map();
+    const charts=[],building=[],starGlows=new Map();
+    function* buildChart(light){
+        const el=document.createElement('canvas'),N=light?192:384;
+        el.width=el.height=N;
+        const c=el.getContext('2d',{willReadFrequently:true}),p=new Brush(c,light,starGlows);
+        c.translate(N/2,N/2);c.scale(N/300,N/300);
+        p.glow(0,0,145,145,'#3707a5',.93);
+        c.globalCompositeOperation='lighter';
+        for(let j=0;j<4;j++){
+            const offset=j*PI/2,color=[rose,blue,'#ad37fe','#409bff'][j];
+            for(let i=1;i<=72;i++){
+                const u=i/73,d=123*u**1.32,a=offset+6.4*Math.sqrt(u),x=d*cos(a),y=d*sin(a);
+                const l=(6+22*u)*(.74+.63*seed(i+34*j));
+                p.glow(x,y,l,l,color,(1-u**3)*.42);
+            }
+            yield;
+        }
+        for(let i=0;i<(light?580:1850);i++){
+            const u=seed(i+492),j=i%4,d=121*u**1.32;
+            const a=j*PI/2+6.4*sqrt(u)+(seed(i*.842+9)-.5)*(.11+seed(i+8)*.74);
+            const r=d+(seed(i*8.5+95)-.5)*(5+d*.08),x=r*cos(a),y=r*sin(a);
+            const color=i%17===0?ivory:[pink,cyan,'#e6affe','#abdcff'][j];
+            c.globalAlpha=(.22+.78*seed(i*2.2+.91))*(1-u**4);
+            if(i%65===0)p.star(x,y,2.7,color);
+            else {
+                const l=seed(i*5.12)*1.3+.28;c.fillStyle=color;c.fillRect(x,y,l,l);
+            }
+            if(i%160===159)yield;
+        }
+        c.globalAlpha=1;p.glow(0,0,51,44,'#f071ff',.69);
+        charts[+light]=el;
+    }
+    // 提前出招时沿用已画好的部分。只在整张星盘完成后才允许取样。
+    primeStarChart=function* (light=false){
+        const index=+light;
+        if(charts[index])return;
+        const work=building[index]??=buildChart(light);
+        try{
+            while(!work.next().done)yield;
+        }finally{
+            if(building[index]===work)building[index]=null;
+        }
+    };
     function galaxy(b,spin,tilt,flat,size,brightness=1){
         const index=+b.light;
         if(!charts[index]){
-            const el=document.createElement('canvas'),N=b.light?192:384;
-            el.width=el.height=N;
-            const c=el.getContext('2d',{willReadFrequently:true}),p=new Brush(c,b.light,starGlows);
-            c.translate(N/2,N/2);c.scale(N/300,N/300);
-            p.glow(0,0,145,145,'#3707a5',.93);
-            c.globalCompositeOperation='lighter';
-            for(let j=0;j<4;j++){
-                const offset=j*PI/2,color=[rose,blue,'#ad37fe','#409bff'][j];
-                for(let i=1;i<=72;i++){
-                    const u=i/73,d=123*u**1.32,a=offset+6.4*Math.sqrt(u),x=d*cos(a),y=d*sin(a);
-                    const l=(6+22*u)*(.74+.63*seed(i+34*j));
-                    p.glow(x,y,l,l,color,(1-u**3)*.42);
-                }
-            }
-            for(let i=0;i<(b.light?580:1850);i++){
-                const u=seed(i+492),j=i%4,d=121*u**1.32;
-                const a=j*PI/2+6.4*sqrt(u)+(seed(i*.842+9)-.5)*(.11+seed(i+8)*.74);
-                const r=d+(seed(i*8.5+95)-.5)*(5+d*.08),x=r*cos(a),y=r*sin(a);
-                const color=i%17===0?ivory:[pink,cyan,'#e6affe','#abdcff'][j];
-                c.globalAlpha=(.22+.78*seed(i*2.2+.91))*(1-u**4);
-                if(i%65===0)p.star(x,y,2.7,color);
-                else {
-                    const l=seed(i*5.12)*1.3+.28;c.fillStyle=color;c.fillRect(x,y,l,l);
-                }
-            }
-            c.globalAlpha=1;p.glow(0,0,51,44,'#f071ff',.69);
-            charts[index]=el;
+            const work=primeStarChart(b.light);
+            while(!work.next().done){ /* 实时绘制的同步兜底 */ }
         }
         b.alpha(brightness,()=>b.at(0,0,tilt,size,size*flat,()=>{
             const c=b.c;c.rotate(spin);c.globalCompositeOperation='lighter';

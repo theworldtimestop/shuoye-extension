@@ -46,7 +46,10 @@ export const rules = {
     together: ["偕行", "游戏开始时，你将牌堆顶三张牌置于武将牌上，所有角色每轮使用的第一张牌只能视为这些牌中的首张。你的回合开始时可用手牌任意替换之。你濒死时，获得其中一张并将体力回复至1。"],
     winter: ["隆冬", "你使用牌若结算不为底牌，视为使用所有底牌。你被使用转化/虚拟牌时，摸一张牌并可无任何限制使用一张牌。"],
 };
+export const skyYang="你使用非转化牌不可被响应。你使用牌结算后，若造成伤害，你获得1点护甲（至多5点），摸伤害数-1张牌。若未造成伤害，你下次造成的伤害+1。";
 const extra = {
+    // 实际挂到角色身上的计数、后续结算只留日志名，不能再次列出主技能全文。
+    equal_count:"墨录", grotto_count:"洞天", border_use:"空之境界",
     jingubang_start:"金箍棒", jingubang_return:"金箍棒",
     nuo:"诺", auto:"托管", last:"辩阴", silence:"无量", azure:"苍", scarlet:"赫", purple:"茈", azure_mark:"苍", approach:"下限", far:"下限",
     river_boost:"潇湘", selfhit:"唤剑", cover:"扣置", machine:"助械", kills:"煞变", changes:"煞变", delay:"空之境界", drop:"泪", bound:"洛水惊鸿", scorch:"九陨",
@@ -54,8 +57,8 @@ const extra = {
 const aliases = {
     jingubang_skill:"jingubang",
     as_sha:"swap", as_shan:"swap", summon_ban:"summon", summon_track:"summon", violet_hit:"violet", red_path:"red", red_cap:"red", colors:"reverse",
-    octet_armor:"octet", return_buff:"return", motor:"craft", rust:"craft", equal_count:"equal", grotto_count:"grotto", adapt_save:"adapt", adapt_fire:"adapt",
-    u_gain:"u", u_change:"u", change:"transform", nine_caps:"nine", nine_stats:"nine", nine_last:"nine", reflect:"dream", floor:"dream", tear_limit:"tears", border_use:"border",
+    octet_armor:"octet", return_buff:"return", motor:"craft", rust:"craft", adapt_save:"adapt", adapt_fire:"adapt",
+    u_gain:"u", u_change:"u", change:"transform", nine_caps:"nine", nine_stats:"nine", nine_last:"nine", reflect:"dream", floor:"dream", tear_limit:"tears",
     first:"together", reorder:"together", rescue:"together", round_reset:"together", trace:"seal", uncover:"seal",
 };
 // 在加载武将包时才生成原生词条。卡面原文和离线图鉴仍可直接读 rules。
@@ -151,7 +154,7 @@ export function createLinks(lib,get) {
 }
 const definitions={
     ...rules,
-    playseal:["用符","将一张扣置牌当作声明的牌使用或打出。拥有【法怨】时可改用自己记录的任一牌名。"],
+    playseal:["用符","直接点选有声明的扣置牌，即可按牌背上的牌名使用或打出。拥有【法怨】时，也可通过此技能改用自己记录的任一牌名。"],
     reseal:["重铸","出牌阶段，你可重铸一张扣置牌。"],
     unyield:["不屈","当你的体力值低于1时，每差1点翻开一张牌置于武将牌上。若这些牌的点数各不相同，你不会进入濒死状态。回复体力时移去对应数量的牌。"],
 };

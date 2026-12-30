@@ -514,7 +514,7 @@ const characters = {
     },
 //#noname-kit-end character:shuoye_richekuanjian
 //#noname-kit-begin character:shuoye_bojiaoyang
-    shuoye_bojiaoyang: ["male", "tu", 4, ["shuoye_zhigu", "shuoye_weilong", "shuoye_yuanhun", "shuoye_yuelong"], ["img:extension/朔夜/image/shuoye_bojiaoyang.jpg"]],
+    shuoye_bojiaoyang: ["male", "tu", 4, ["shuoye_zhigu", "shuoye_weilong", "shuoye_polong", "shuoye_yuanhun", "shuoye_yuelong"], ["img:extension/朔夜/image/shuoye_bojiaoyang.jpg"]],
 //#noname-kit-end character:shuoye_bojiaoyang
 //#noname-kit-begin character:shuoye_ifwutiaowu
 shuoye_ifwutiaowu: {

@@ -63,7 +63,7 @@ export const plans = {
     luotong: ["", "qinzheng", "优先与上一张同类，利用仁抗额外出牌"],
     yizhisilang: ["equip", "zhiyi", "先装备防具再利用裁研"],
     richekuanjian: ["strip hit", "cisi", "赐死选择敌人，兼顾移牌与伤害记录"],
-    bojiaoyang: ["strip", "weilong yuelong", "先围笼或跃笼再输出"],
+    bojiaoyang: ["strip slash", "yuelong weilong", "先攒跃笼，再围住适合进攻的敌人，优先在笼内出杀"],
     ifwutiaowu: ["heal", "if_canghe if_wuliang", "利用桃触发反转，保留不同花色供向北"],
     weiyan: ["hit", "zhuangshi", "壮誓压血后追击，优先完成击杀"],
     leidianyayi: ["slash", "huangshan", "先用荒闪，低血保黑牌防守"],
@@ -153,6 +153,9 @@ function cardOrder(p,plan,c,base) {
     if (cards.has(type)) n += 1.1;
     if (plan.archive) n += archiveOrder(p,id,c,name,type,hit);
     switch (id) {
+        case "bojiaoyang":
+            if (name === "sha" && p.hasMark("shuoye_yuelong") && p.storage.shuoye_weilong_caged) n += 2;
+            break;
         case "kongyuanxingzhe": {
             const slot = p.getCards("h").indexOf(c) + 1;
             if (slot === 1 && hit) n += 3;

@@ -16,6 +16,22 @@ function snapshot(){
         const last=storage.syjs_trust;
         if(last && p.skills.includes(last))skills.add(last);
         const marks=Object.keys(p.marks).filter(ours);
+        // 围笼与跃笼跨回合保留。重连补齐公开计数和附加技能，避免下一次选牌前出现短暂错误。
+        if(p.storage.shuoye_weilong_caged){
+            storage.shuoye_weilong_caged=storage.shuoye_weilong_mark=true;
+            skills.add("shuoye_weilong_effect");
+            if(p.skills.includes("shuoye_polong_other"))skills.add("shuoye_polong_other");
+            marks.add("shuoye_weilong_mark");
+        }
+        if(p.hasSkill("shuoye_weilong")){
+            storage.shuoye_weilong=lib.skill.shuoye_weilong.costNow(p);
+            storage.charge=p.countCharge();
+            if(p.marks.charge)marks.add("charge");
+        }
+        if(p.hasMark("shuoye_yuelong")){
+            storage.shuoye_yuelong=p.countMark("shuoye_yuelong");
+            marks.add("shuoye_yuelong");
+        }
         if(skills.includes("syjs_bound")&&p.skills.includes("gzbuqu")){
             skills.add("gzbuqu");
             if(p.marks.gzbuqu)marks.add("gzbuqu");
@@ -25,7 +41,7 @@ function snapshot(){
             if(p.marks.shuoye_zhongji)marks.add("shuoye_zhongji");
         }
         const nuo=p.name==="syjs_nuo"||p.name2==="syjs_nuoji"&&p.sex==="female"&&skills.includes("syjs_block");
-        seats.push({id,storage,skills,extras,nuo,temp:selected(p.tempSkills),marks,
+        seats.push({id,storage,skills,extras,nuo,temp:selected(p.tempSkills),marks,awakened:p.awakenedSkills.filter(ours),
             order:nuo?p.getCards("h").map(c=>c.cardid):null});
     }
     const cards=[];
@@ -63,6 +79,7 @@ export function restore(raw){
         p.skills.addArray(row.skills);
         Object.assign(p.tempSkills,row.temp);
         Object.assign(p.storage,row.storage);
+        for(const skill of row.awakened||[])p.awakenSkill(skill,true);
         if(row.extras.length)p.additionalSkills.syjs_last=row.extras;
         if(row.nuo){
             lib.syjs.renameNuo(p);

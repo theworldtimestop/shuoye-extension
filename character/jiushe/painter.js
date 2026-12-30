@@ -25,6 +25,24 @@ function bulb(color){
     if(bulbs.size<110)bulbs.set(color,node);
     return node;
 }
+// 按曲线法线计算笔锋。正向立即画，逆向复用一份坐标，避免每一笔都反转和拼接数组。
+let back=new Float64Array(160);
+export function traceSilk(path,fn,width,steps,low,edge){
+    const count=low?Math.max(10,Math.floor(steps*.62)):steps;
+    if(back.length<2*(count+1))back=new Float64Array(2*(count+1));
+    let prev=fn(-1/count),p=fn(0);
+    for(let i=0;i<=count;i++){
+        const q=i/count,next=fn((i+1)/count),dx=next[0]-prev[0],dy=next[1]-prev[1];
+        const half=(typeof width==="function"?width(q):width*pow(Math.max(0,sin(q*PI)),.66))/Math.max(.001,Math.hypot(dx,dy));
+        const x=p[0]-dy*half,y=p[1]+dx*half;
+        if(i)path.lineTo(x,y);else path.moveTo(x,y);
+        if(edge)edge.push(x,y);
+        back[2*i]=p[0]+dy*half;back[2*i+1]=p[1]-dx*half;
+        prev=p;p=next;
+    }
+    for(let i=count;i>=0;i--)path.lineTo(back[2*i],back[2*i+1]);
+    path.closePath();
+}
 export function stage(c,o){
     const {key,n=1,t,low=false,seed=314}=o;
     const z=clamp(Math.min(o.w/960,o.h/560),.48,1.8);
@@ -123,16 +141,11 @@ export function stage(c,o){
     }
     // 带明暗两侧的带状轨迹。按曲线法线计算宽度，避免改变长宽比后笔锋变形。
     function silk(fn,width,col,steps=40,hair=null){
-        const l=[],r=[],count=low?Math.max(10,Math.floor(steps*.62)):steps;
-        let prev=fn(-1/count),p=fn(0);
-        for(let i=0;i<=count;i++){
-            const q=i/count,next=fn((i+1)/count),dx=next[0]-prev[0],dy=next[1]-prev[1];
-            const half=(typeof width==="function"?width(q):width*pow(Math.max(0,sin(q*PI)),.66))/Math.max(.001,Math.hypot(dx,dy));
-            l.push(p[0]-dy*half,p[1]+dx*half); r.push(p[1]-dx*half,p[0]+dy*half);
-            prev=p;p=next;
-        }
-        poly(l.concat(r.reverse()),col);
-        if(hair)poly(l,null,hair,.85,false);
+        const edge=hair?[]:null;
+        c.beginPath();
+        traceSilk(c,fn,width,steps,low,edge);
+        finish(col);
+        if(hair)poly(edge,null,hair,.85,false);
     }
     function text(str,x,y,size,fill,font="KaiTi, STKaiti, serif"){
         c.save();c.font="bold "+size+"px "+font;c.textAlign="center";c.textBaseline="middle";

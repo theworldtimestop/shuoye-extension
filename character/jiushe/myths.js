@@ -155,9 +155,12 @@ export const myths={
             }
             const n=p.getHistory("sourceDamage",d=>d.card===e.card&&parent(d,"useCard")===e).reduce((n,d)=>n+d.num,0);
             if(n>0){
-                const shield=Math.max(0,Math.min(n,5-p.hujia));
+                // 阳间模式按整张牌只给一点护甲，满甲也固定摸伤害数减一。
+                const yang=lib.shuoyeIf.qumoshi();
+                const shield=Math.max(0,Math.min(yang?1:n,5-p.hujia));
+                const draw=n-(yang?1:shield);
                 if(shield>0)await p.changeHujia(shield,"gain",5);
-                if(n>shield)await p.draw(n-shield);
+                if(draw>0)await p.draw(draw);
                 fx("sky",p,e.targets,n);
             }else p.addMark("syjs_sky",1);
         }
