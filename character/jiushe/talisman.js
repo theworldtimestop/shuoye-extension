@@ -1,9 +1,20 @@
 import { game, lib, ui, get, _status } from "noname";
+import { observeHpLoss } from "./impact.js";
 import { bestIndex, cost, hand, preferCard, recordValue, side, viewValue, weak } from "./strategy.js";
 import { fx, moved, localChoice, all, inPlay, choose, option, put, saved, markText, asLink, fromLink, inpile, cardMenu } from "./common.js";
 
 // 扣置后保留原实体和 cardid。真牌面仅在结算端的 WeakMap 中，绝不写进选择事件或联机快照。
 const originals=new WeakMap();
+// 沿用本体的文件名，技能页会自动匹配兵势篇的同名台词。第四句只留给法怨实际扣血时播放。
+const sealVoices=[1,2,3,5].map(i=>"potfuji"+i+".mp3");
+const grudgeVoices=[1,2,3,4].map(i=>"potdaozhuan"+i+".mp3");
+const lossVoice="potfuji4.mp3";
+function playVoice(skill,p,voices){
+    // 结算端只抽一次，原生播音接口负责广播和各端的语音开关。
+    const audio=Array.isArray(voices)?voices[get.rand(voices.length)]:voices;
+    try {game.trySkillAudio(skill,p,true,false,{audio});}
+    catch(error){console.warn("[朔夜] 于姬技能语音",error);}
+}
 const record=p=>saved(p,"syjs_seal");
 const plain=c=>c.name!=="syjs_cover";
 export function setFace(c,publicInfo,declared) {
@@ -85,8 +96,10 @@ function discards(e){
 }
 export const talisman={
     syjs_seal:{
+        audio:sealVoices,logAudio:()=>false,
         enable:"phaseUse",usable:1,marktext:"符",intro:{content:v=>markText(v||[])},
         async content(event,e,p){
+            playVoice("syjs_seal",p,sealVoices);
             await p.draw();
             const link=await cardMenu(p,inpile(["basic","trick"],false),"符蛊：声明并记录一个牌名",true,c=>sealValue(p,c));
             if(!link)return;
@@ -162,10 +175,19 @@ export const talisman={
         }
     },
     syjs_grudge:{
+        // 技能页可逐句试听。结算时由主机确定分支，避免自动语音和扣血语音重叠。
+        audio:[...grudgeVoices,lossVoice],logAudio:()=>false,
         trigger:{global:"showCardsEnd"},forced:true,init:watch,
         filter:e=>e.cards?.length>0&&e.player,
         async content(event,e,p){
             const t=e.player;
+            let spoken=false;
+            const speak=voices=>{
+                if(spoken)return;
+                spoken=true;
+                playVoice("syjs_grudge",p,voices);
+            };
+            if(t===p||e.cards.every(c=>record(p).includes(c.name)))speak(grudgeVoices);
             for(const c of e.cards.slice()){
                 if(!inPlay(p))break;
                 const match=record(p).includes(c.name);
@@ -185,8 +207,13 @@ export const talisman={
                             bestIndex(names,n=>-recordValue(p,{name:n,isCard:true})));
                         put(p,"syjs_seal",names.filter((_,i)=>i!==index),true);
                     }
-                }else if(inPlay(t))await t.loseHp(1);
+                }else if(inPlay(t)){
+                    const loss=t.loseHp(1);
+                    if(spoken)await loss;
+                    else await observeHpLoss(loss,()=>speak(lossVoice));
+                }
             }
+            if(!spoken)speak(grudgeVoices);
         }
     }
 };

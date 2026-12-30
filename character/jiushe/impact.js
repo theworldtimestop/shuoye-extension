@@ -23,6 +23,18 @@ export function dispatchImpact(child, state) {
     if (state === action.phase) action.run(child);
 }
 
+// 只监听这次体力流失直接产生的扣血，在进入濒死流程之前通知。取消、免疫或改由他人承担均不触发。
+export async function observeHpLoss(loss, onLoss) {
+    try {
+        watch(loss, "ChangeHp", change => {
+            if (change.player === loss.player && change.num < 0 && !change._cancelled) onLoss();
+        }, "end");
+        await loss;
+    } finally {
+        observers.delete(loss);
+    }
+}
+
 // 九陨只认这一笔伤害。自陨时引擎会移除已阵亡的 source，演出仍从原座位出发。
 const meteors = new WeakMap();
 let nextMeteor = 0;

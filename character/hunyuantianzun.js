@@ -53,6 +53,7 @@ lib.shuoyeHytz = {
         hp = Math.max(0, Math.min(Number(hp) || 0, max));
         const state = { hp: hp, max: max, dead: !!dead };
         player.storage.shuoye_xin = state;
+        lib.shuoyeRememberSeat(player, "shuoye_xin", state);
         try {
             if (typeof player.syncStorage === "function") player.syncStorage("shuoye_xin");
         } catch (e) {}
@@ -369,6 +370,18 @@ lib.shuoyeHytz = {
             if (!target.storage) target.storage = {};
             target.storage.shuoye_hytz_duoshi_round = game.roundNumber;
         } catch (e) {}
+    },
+    // 与 canUse(card, target, false) 一样不计距离和次数，但要把选牌事件传给用牌限制。
+    canUseDuoshi(card, player, target, choice) {
+        try {
+            const info = get.info(card);
+            if (!info || (info.multicheck && !info.multicheck(card, player))) return false;
+            return lib.filter.cardEnabled(card, player, choice) && lib.filter.targetEnabled(card, player, target);
+        } catch (error) {
+            // 单张牌的扩展限制报错时不放行这张牌，也不打断其余牌的选择。
+            console.warn("【堕世】检查用牌条件失败", error);
+            return false;
+        }
     },
     // 两种堕世共用禁牌处理。虚界只免疫禁牌，后面的用牌、未造成伤害时弃置装备照常结算。
     applyDuoshiBan(player, target) {
@@ -1095,6 +1108,27 @@ lib.shuoyeHytzFx = {
     awakenRender(pid) {
         lib.shuoyeHytzFx.wingsRender(pid, 0, true);
     },
+    // 重连时主机已换过肤，changeSkin 不再广播；客机只恢复自己的立绘与常驻层。
+    restoreFallen(player) {
+        if (!player) return;
+        const name = "shuoye_hunyuantianzun";
+        const second = player.name2 === name;
+        if (!second && player.name !== name && player.name1 !== name) return;
+        const key = second ? "name2" : "name";
+        const skin = lib.shuoyeHytz.SKIN_LOST;
+        try {
+            const avatar = second ? player.node.avatar2 : player.node.avatar;
+            if (avatar && player.skin[key] !== skin) {
+                avatar.setBackgroundImage("extension/朔夜/image/" + skin + ".png");
+                player.tempname.remove(player.skin[key]);
+                player.tempname.add(skin);
+                player.skin[key] = skin;
+            }
+        } catch (e) {}
+        try {
+            lib.shuoyeHytzFx.wingsRender(player);
+        } catch (e) {}
+    },
     // 【时空怪盗】三对黑翼与红环，末端喷出猩红焰流。
     wingsRender(pid, retry = 0, awaken = false) {
         const f = lib.shuoyeHytzFx;
@@ -1219,7 +1253,9 @@ lib.shuoyeHytzFx = {
             if (!player) return;
             game.broadcastAll(function (pid) {
                 try {
-                    if (lib.shuoyeHytzFx && lib.shuoyeHytzFx.wingsRender) lib.shuoyeHytzFx.wingsRender(pid);
+                    const fx = lib.shuoyeHytzFx;
+                    if (fx.restoreFallen) fx.restoreFallen(fx.findPlayer(pid));
+                    else fx.wingsRender(pid);
                 } catch (e) {}
             }, player.playerid ?? player);
         } catch (e) {}
@@ -1431,29 +1467,18 @@ const skills = {
             lib.shuoyeHytz.applyDuoshiBan(player, target);
             // 2) 对其使用一张牌
             if (!player.isIn() || player.isDead() || !target.isIn() || target.isDead()) return;
-            let hasCard = false;
-            const myCards = player.getCards("he");
-            for (let i = 0; i < myCards.length; i++) {
-                try {
-                    if (player.canUse(myCards[i], target, false)) {
-                        hasCard = true;
-                        break;
-                    }
-                } catch (e) {}
+            const pool = player.getCards("hes");
+            if (!pool.length) {
+                player.popup("无牌可用");
+                return;
             }
-            if (!hasCard) return;
-            const result = await player
+            const choice = player
                 .chooseCard({
                     prompt: "堕世：选择一张牌对" + get.translation(target) + "使用",
-                    position: "he",
-                    filterCard(card, player2) {
-                        try {
-                            const tg = get.event().shuoyeHytzTarget;
-                            if (!tg || !tg.isIn || !tg.isIn() || tg.isDead()) return false;
-                            return player2.canUse(card, tg, false);
-                        } catch (e) {
-                            return false;
-                        }
+                    position: "hes",
+                    filterCard(card) {
+                        const ids = get.event().shuoyeHytzCards;
+                        return Array.isArray(ids) && ids.includes(card.cardid ?? card);
                     },
                     ai(card) {
                         try {
@@ -1466,11 +1491,17 @@ const skills = {
                         }
                     },
                 })
-                .set("shuoyeHytzTarget", target)
-                .forResult();
-            if (!result || !result.bool || !result.cards || !result.cards.length) return;
+                .set("shuoyeHytzTarget", target);
+            // 合法性统一由主机判断。只给操作方发送可选牌编号，客机不在另一个事件里重复筛牌。
+            const allowed = pool.filter(card => lib.shuoyeHytz.canUseDuoshi(card, player, target, choice));
+            choice.set("shuoyeHytzCards", allowed.map(card => card.cardid ?? card));
+            if (!allowed.length) choice.set("prompt", "堕世：当前没有可对" + get.translation(target) + "使用的牌，点取消继续");
+            const result = await choice.forResult();
+            if (!result?.bool || result.cards?.length !== 1) return;
             if (!target.isIn() || target.isDead() || !player.isIn() || player.isDead()) return;
             const card = result.cards[0];
+            if (!allowed.includes(card) || !player.getCards("hes").includes(card) ||
+                !lib.shuoyeHytz.canUseDuoshi(card, player, target, choice)) return;
             const before = player.getHistory("sourceDamage").length;
             try {
                 // 只有【堕世】对其用牌时才播特效（平时用牌不出特效）
@@ -1485,7 +1516,7 @@ const skills = {
                 const after = player.getHistory("sourceDamage").slice(before);
                 for (let i = 0; i < after.length; i++) {
                     const evt = after[i];
-                    if (!evt) continue;
+                    if (!evt || evt.player !== target) continue;
                     if (evt.card === useNext.card) {
                         dealt = true;
                         break;
@@ -1574,7 +1605,18 @@ const skills = {
                 lib.shuoyeHytzFx.ensureXinDotsWrap(player);
             } catch (e) {}
         },
+        shuoyeRestore(player, state) {
+            if (![player.name, player.name1, player.name2].includes("shuoye_hunyuantianzun")) return;
+            player.storage.shuoye_xin = state;
+            player.skills.add("shuoye_xin");
+            try {
+                player.markSkill("shuoye_xin", null, null, true);
+            } catch (e) {}
+            lib.shuoyeHytzFx.ensureXinDotsWrap(player);
+            if (state.dead) lib.shuoyeHytzFx.restoreFallen(player);
+        },
         onremove(player) {
+            lib.shuoyeRememberSeat(player, "shuoye_xin", null);
             try {
                 lib.shuoyeHytzFx.clearXinDots(player);
                 lib.shuoyeHytzFx.wingsRemove(player);
