@@ -19690,7 +19690,7 @@ shuoye_diedai: {
         forced: true,
         trigger: { global: "roundStart" },
         filter(event, player) {
-            if (player.storage.shuoye_chunai_used || player.isDead()) return false;
+            if (game.roundNumber !== 1 || player.storage.shuoye_chunai_used || player.isDead()) return false;
             return game.countPlayer() < 12;
         },
         async content(event, trigger, player) {
