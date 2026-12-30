@@ -16,6 +16,8 @@ function playVoice(skill,p,voices){
     catch(error){console.warn("[朔夜] 于姬技能语音",error);}
 }
 const record=p=>saved(p,"syjs_seal");
+// 红桃只在展示时满足法怨，不写入符蛊记录，也不新增可转化的牌名。
+const matchesGrudge=(p,c,owner)=>record(p).includes(c.name)||get.suit(c,owner)==="heart";
 const plain=c=>c.name!=="syjs_cover";
 export function setFace(c,publicInfo,declared) {
     if(!c)return;
@@ -62,8 +64,8 @@ function sealValue(p,c) {
     return recordValue(p,c)+(match?-7:2)+(p.hasCard(x=>x.name===c.name&&plain(x),"he")?2:0);
 }
 function giftPlan(p,seats) {
-    // 送出的牌弃置后会揭示。只把原牌名可命中记录的符交给队友，避免误触法怨。
-    const safe=p.countCards("he",c=>plain(c)&&record(p).includes(c.name)&&cost(p,c)<8);
+    // 送出的牌进入弃牌堆后才揭示，按原花色和原牌名预估，不套用当前持有者的改花色技能。
+    const safe=p.countCards("he",c=>plain(c)&&matchesGrudge(p,c,false)&&cost(p,c)<8);
     const friends=seats.filter(t=>t!==p&&side(p,t)>0);
     const need=t=>side(p,t)*(1+Number(weak(t))+2/(hand(t)+1));
     friends.sort((a,b)=>need(b)-need(a));
@@ -71,7 +73,7 @@ function giftPlan(p,seats) {
     return t=>recipients.includes(t)?2+need(t):t===p?1:0;
 }
 function coverValue(p,c,friend) {
-    const match=record(p).includes(c.name);
+    const match=matchesGrudge(p,c,false);
     return (match?(friend?24:5):0)-cost(p,c);
 }
 function resealValue(p,c) {
@@ -187,10 +189,10 @@ export const talisman={
                 spoken=true;
                 playVoice("syjs_grudge",p,voices);
             };
-            if(t===p||e.cards.every(c=>record(p).includes(c.name)))speak(grudgeVoices);
+            if(t===p||e.cards.every(c=>matchesGrudge(p,c)))speak(grudgeVoices);
             for(const c of e.cards.slice()){
                 if(!inPlay(p))break;
-                const match=record(p).includes(c.name);
+                const match=matchesGrudge(p,c);
                 fx("grudge",p,t,match?1:2);
                 if(match){
                     if(!(await p.chooseBool("法怨：摸一张牌并扣置一张手牌？").set("choice",true).forResult()).bool)continue;
