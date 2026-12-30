@@ -32,7 +32,7 @@ ${button}:has(>.skillitem-child)::after{-webkit-text-fill-color:#ffe598;-webkit-
 // [常规宽度%, 水平位置%, 垂直位置%, 窄框高度%]
 export const frames={
     gojo:[130,48,32,108], satoru:[372,31,37,109], laoxin:[258,32,0,111],
-    nuoji:[149,49,12,105], hunling:[124,50,30,105], moon:[139,46,8,136], frog:[133,28,12,146],
+    nuoji:[149,49,12,105], hunling:[124,50,30,105], frog:[133,28,12,146],
     lambda:[136,35,70,113], ink:[145,57,20,121], yuji:[148,59,11,123], ocean:[147,41,60,114],
     glory:[143,46,38,142], wukong:[141,44,100,135], aio:[400,48,41,182],
 };
@@ -44,15 +44,14 @@ const decadeFrames={
 // [主将垂直位置%, 副将垂直位置%]，上下两栏各自对准人脸。
 const stackedY={
     gojo:[32,19], satoru:[48,35], laoxin:[0,0], nuoji:[10,0], hunling:[30,8],
-    moon:[8,0], frog:[12,5], lambda:[48,30], ink:[20,6], yuji:[11,0],
+    frog:[12,5], lambda:[48,30], ink:[20,6], yuji:[11,0],
     ocean:[40,19], glory:[29,12], wukong:[100,0], aio:[35,30],
 };
 const tallSeat='#window #arena.long:not(.mobile.fewplayer)>.player:not(.minskin,.mobile>[data-position="0"])';
 export function framingCSS(){
     let css=skillLabelCSS();
     for(const [id,,,,,,,file] of roster){
-        if(!frames[id])continue;
-        const [s,x,y,h]=frames[id];
+        if(!frames[id]&&id!=="moon")continue;
         const asset='[style*="syjs_'+id+'.'+file+'"]';
         // 十周年的按钮用子节点继承图片。只校正本包原图，不覆盖另配的露头皮肤。
         const layers=[
@@ -61,6 +60,19 @@ export function framingCSS(){
         ];
         const match=':not(.has-outcrop)'+asset;
         const avatar=':is(.avatar,.avatar2)'+match;
+        if(id==="moon"){
+            // 神黄月英按框的实际比例铺满，不再额外放大。上下双将的副将避开斜切线。
+            css+=`
+${layers.join(",")},
+#window #arena>.player>:is(.avatar,.avatar2,.primary-avatar,.deputy-avatar)${match}{
+    background-size:cover!important;background-position:46% 20%!important;background-repeat:no-repeat!important
+}
+${tallSeat}.fullskin2>.avatar${match}{background-position-y:8%!important}
+${tallSeat}.fullskin2>.avatar2${match}{background-position-y:0%!important}
+`;
+            continue;
+        }
+        const [s,x,y,h]=frames[id];
         const position=x+'% '+y+'%';
         // 这三张原图人物偏离中心，按本体默认位置会把脸裁出框。
         const useFocus=id==="satoru"||id==="laoxin"||id==="aio";
