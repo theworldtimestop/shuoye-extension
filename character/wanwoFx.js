@@ -1875,10 +1875,11 @@ export function prepareSource(hero) {
     }
     const m = motifs[hero];
     if (!m || prepared.has(hero)) return prepared.get(hero);
-    const asset = { ready: true };
+    // 首轮抽中已准备的朔夜或再次抽中同一武将时，现有徽记可以直接复用。
+    const asset = { ready: true, drawn: emblems.has(hero) };
     if (prepared.size >= 3) prepared.delete(prepared.keys().next().value);
     prepared.set(hero, asset);
-    idle(() => {
+    if (!asset.drawn) idle(() => {
         if (prepared.get(hero) !== asset || asset.drawn) return;
         if (m.art) {
             path(m.art[0]);
@@ -1887,7 +1888,7 @@ export function prepareSource(hero) {
         warmFrame(m);
         asset.drawn = true;
         primed = true;
-    }, 24);
+    }, 80);
     try {
         // 沿用本体对立绘路径、扩展资源和皮肤的解析。异步数据库皮肤交还 setBackground。
         const probe = document.createElement("div");

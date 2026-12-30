@@ -1,6 +1,7 @@
 // 谱尼 · 圣灵七印。所有图形使用局部空间；同一帧函数供实战、回放和缩略图使用。
 // 舞台原点是施法者，1 张武将牌宽 176。时间归一化。局部序列使用三张离线绘制的透明图集，缺图时保留基本指示。
 import { lib } from "noname";
+import { queueSeatFx } from "./fxWarmup.js";
 
 export const durations = {
     arrival:2080, seal:810, beam:710, hit:680, rain:1290, gate:1570, void:1020,
@@ -10,6 +11,8 @@ const TAU=Math.PI*2, PI=Math.PI, {sin,cos,sqrt,abs,pow}=Math;
 const honey="#ffbb42", white="#ffffe4", gold="#ffe995",  ink="#161329";
 const tint=["#9a87ff","#ff692e","#ff4962","#56f8bd","#ffbe52","#67dfff","#fff4c0","#ffffff"];
 const sealText=["虚无","元素","能量","生命","轮回","永恒","圣洁","无印"];
+const sealFont='bold 23px "STSong","SimSun",serif';
+const slotFont="bold 20px Georgia,serif",gateFont="bold 18px Georgia,serif";
 const clamp=v=>v<=0?0:v>=1?1:v;
 const ease=v=>1-pow(1-clamp(v),3);
 function smooth(a,b,x){ const t=clamp((x-a)/(b-a));return t*t*(3-2*t); }
@@ -111,7 +114,27 @@ export function warmPuni(){
     if(loading)return loading;
     if(typeof Image==="undefined")return Promise.resolve([]);
     loading=Promise.all(["form","light","relic"].map(loadTexture));
+    if(!pnInline)loading.then(()=>queueSeatFx("shuoye_puni",primeSeal));
     return loading;
+}
+// 解码图集不会加载印名所用的中文字体。分开准备字体和切印合成，不调用骨骼或改动印序。
+function* primeSeal(c,thumb,lite){
+    for(const [font,text] of [[sealFont,sealText.join("")],[slotFont,"1234567"],[gateFont,"+0123456789"]]){
+        c.save();
+        try{
+            c.setTransform(.5,0,0,.5,0,0);
+            c.font=font;
+            c.fillText(text,0,28);
+        }finally{c.restore()}
+        thumb.drawImage(c.canvas,0,0,32,32);
+        yield;
+    }
+    c.setTransform(1,0,0,1,0,0);
+    c.clearRect(0,0,192,192);
+    c.setTransform(.56,0,0,.56,96,57);
+    drawPuni(c,"seal",.42,3,0,0,lite);
+    thumb.drawImage(c.canvas,0,0,32,32);
+    yield;
 }
 async function loadTexture(name){
     try{
@@ -383,7 +406,7 @@ function transition(c,t,n,lite){
     path(c,[-w,-2,-w*.7,-19,w*.7,-19,w,-2,w*.7,19,-w*.7,19],"#121024ee",metalRim,1.8);
     gem(c,id,-36*f,-2,29*f);
     if(f>.45){
-        c.font='bold 23px "STSong","SimSun",serif';c.fillStyle=white;
+        c.font=sealFont;c.fillStyle=white;
         c.textAlign="center";c.textBaseline="middle";c.fillText(sealText[id]||"无印",18,1);
     }
     for(let j=0;j<7;j++){
@@ -431,7 +454,7 @@ function gate(c,t,n,lite){
         diamond(c,x,y,6.1,10.8,"#57210e",gold,1.35);star(c,x,y,5.2,white,1.87);
     }
     if(n>8){
-        c.textAlign="center";c.fillStyle=white;c.font='bold 18px Georgia,serif';
+        c.textAlign="center";c.fillStyle=white;c.font=gateFont;
         c.fillText("+"+n,0,159);
     }
     if(!atlases.relic){glow(c,0,0,107,white,.81,198);arc(c,100,gold,2)}
@@ -698,7 +721,7 @@ function swap(c,t,n,lite){
         const x=i?98:-98,y=68;
         c.save();c.translate(x,y);
         path(c,[-22,0,-14,-13,14,-13,22,0,14,13,-14,13],"#131024",gold,1.15);
-        c.fillStyle=white;c.textAlign="center";c.textBaseline="middle";c.font="bold 20px Georgia,serif";
+        c.fillStyle=white;c.textAlign="center";c.textBaseline="middle";c.font=slotFont;
         c.fillText(String((i?right:left)+1),0,0);c.restore();
     }
     // 中央只放交织的两股光，避免交换轮回本身时多出第三枚印章。

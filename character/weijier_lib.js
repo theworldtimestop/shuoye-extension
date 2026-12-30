@@ -12,6 +12,9 @@ export const WJ_XUJIE_INFO = "虚界技不可被复制、夺取、改变、失�
 // 逻辑仍保留在 installXujie 的第 6 步，需要恢复时把这里改成 true 即可。
 export const WJ_OVER_CANCEL_ENABLED = false;
 
+// 十周年 UI 会在模块加载与 arenaReady 之间包装 addSkill 并转发原参数。
+// 按原型记住安装状态，避免两层守卫对万我的同一次授技重复校验。
+const skillGuardPrototypes = new WeakSet();
 const protectedTurns = new WeakSet();
 function protectXujieTurn(turn) {
     if (protectedTurns.has(turn)) return;
@@ -1312,7 +1315,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 proto.skip = patchedSkip;
             }
             // 4）不会获得原本拥有技能之外的技能
-            if (proto && typeof proto.addSkill == "function" && !proto.addSkill._shuoyeWjPatched) {
+            if (proto && typeof proto.addSkill == "function" && !proto.addSkill._shuoyeWjPatched && !skillGuardPrototypes.has(proto)) {
                 const baseAddSkill = proto.addSkill;
                 const patchedAddSkill = function (skill, checkConflict, nobroadcast, addToSkills) {
                     // 万我只在主机的单次同步调用中传入第五参。绝不按技能名、事件名或玩家名字放行。
@@ -1364,6 +1367,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 };
                 patchedAddSkill._shuoyeWjPatched = true;
                 proto.addSkill = patchedAddSkill;
+                skillGuardPrototypes.add(proto);
             }
             // 附加、隐藏和临时技能在 addSkill 之前或之外记账，事后拒绝仍会被 getSkills 读到。
             const canAttach = (player, id, source) => {

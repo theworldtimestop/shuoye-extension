@@ -1,6 +1,8 @@
 import { lib, game, _status } from "noname";
 import { track } from "./state.js";
 import { render, duration, tracks } from "./art.js";
+import { cardGifts } from "./gifts.js";
+import { queueSeatFx } from "../fxWarmup.js";
 import { purpleStamp, purpleImpact } from "./arcana.js";
 import { meteorImpact, primeMeteor, flashMeteor, warmMeteor } from "./celestial.js";
 
@@ -27,7 +29,7 @@ const reduced=()=>(reducedMotion??=globalThis.matchMedia?.("(prefers-reduced-mot
 // 旧设特效默认播放，现版五条悟与 iF 仍沿用本体动画和减少动态效果设置。
 const active=wave=>!document.hidden&&(!wave?.modern||(lib.config.animation!==false&&!reduced()));
 const slow=()=>lib.config.low_performance || reduced();
-// 空闲时分别预绘。万我只画一次通用牌框和中文牌名，不逐张加载整个牌池。
+// 孙悟空的变牌和金箍棒各自预绘。万我与他共用金箍棒。
 const readyCards=new Set(),queuedCards=new Set();
 function primeCard(key,wave){
     if(readyCards.has(key)||queuedCards.has(key)||!active(wave))return;
@@ -46,18 +48,43 @@ function primeCard(key,wave){
         const pen=sheet.getContext("2d");
         if(!pen)return;
         pen.setTransform(.4,0,0,.4,-112,-32);
-        const style=key==="wanwoCard"?"shuoye_mb_blade":"syjs_jingubang";
-        render(pen,{w:960,h:560,key,style,a:[648,329],b:[648,329],t:.46,low:true});
+        render(pen,{w:960,h:560,key,style:"syjs_jingubang",a:[648,329],b:[648,329],t:.46,low:slow()});
         thumb.getContext("2d")?.drawImage(sheet,0,0,36,36);
         readyCards.add(key);
     };
     if(typeof requestIdleCallback==="function")requestIdleCallback(warm,{timeout:320});
     else setTimeout(warm,key==="staffGain"?50:25);
 }
+// 万我的嵌图既有本包技能画笔，也有独立绘制的军刀、手套等。使用实战画笔逐帧准备，
+// 共用同一构图的两种装备只画一次。不创建实体牌，不加载整池立绘，不推进随机数。
+function* primeGifts(pen,thumb,low){
+    const seen=new Set(["staff"]);
+    const paint=lib.shuoyeArt?.paint;
+    for(const [style,{scene}] of Object.entries(cardGifts)){
+        if(seen.has(scene))continue;
+        seen.add(scene);
+        pen.setTransform(1,0,0,1,0,0);
+        pen.clearRect(0,0,192,192);
+        if(scene.startsWith("sy:")&&paint){
+            // 技能印花共用外框，只准备内层笔刷，避免为每张牌重复生成边框和粒子。
+            pen.setTransform(.5,0,0,.5,96,96);
+            paint(pen,scene,.5,{inline:true,light:low,lean:low,angle:-.55});
+        }else{
+            pen.setTransform(.5,0,0,.5,-144,-48);
+            render(pen,{w:960,h:560,key:"wanwoCard",style,paint,a:[648,329],b:[648,329],t:.46,low});
+            readyCards.add("wanwoCard");
+        }
+        thumb.drawImage(pen.canvas,0,0,32,32);
+        yield;
+    }
+}
 export function primeStaff(modern=false){
     const wave=modern?{modern:true}:0;
     primeCard("staffGain",wave);
-    primeCard(modern?"wanwoCard":"transform",wave);
+    if(!modern)return primeCard("transform",wave);
+    const warm=()=>queueSeatFx("shuoye_sp_shuoye",primeGifts);
+    if(lib.shuoyeSkillArtReady)lib.shuoyeSkillArtReady.then(warm);
+    else warm();
 }
 const position=t=>t?.dataset?.position;
 const seen=(el)=>el?.isConnected&&el.clientWidth>1;

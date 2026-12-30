@@ -14784,7 +14784,7 @@ shuoye_diedai: {
                 "_priority": 0,
             },
         },
-        group: ["dybl_shishan_round"],
+        group: ["dybl_shishan_round", "dybl_shishan_refresh"],
         trigger: {
             player: "damageBefore",
         },
@@ -14803,10 +14803,11 @@ shuoye_diedai: {
                 var pid = source.playerid;
                 var current = player.storage.dybl_shishan_sources || {};
                 var num = (current[pid] || 0) + 1;
-                game.broadcastAll(function (target, pid2, num2) {
+                game.broadcastAll(function (target, from, num2) {
                     if (!target.storage.dybl_shishan_sources) target.storage.dybl_shishan_sources = {};
-                    target.storage.dybl_shishan_sources[pid2] = num2;
-                }, player, pid, num);
+                    target.storage.dybl_shishan_sources[from.playerid] = num2;
+                    lib.skill.dybl_shishan_mark.refresh(from);
+                }, player, source, num);
                 lib.shuoyeRememberSeat(player, "dybl_shishan", player.storage.dybl_shishan_sources);
             }
         },
@@ -14818,9 +14819,17 @@ shuoye_diedai: {
             },
         },
         shuoyeRestore(owner, distances) {
-            owner.storage.dybl_shishan_sources = distances;
+            const old = owner.storage.dybl_shishan_sources;
+            if (distances) owner.storage.dybl_shishan_sources = distances;
+            else delete owner.storage.dybl_shishan_sources;
+            for (const from of game.players) {
+                if (old?.[from.playerid] || distances?.[from.playerid]) lib.skill.dybl_shishan_mark.refresh(from);
+            }
         },
         onremove(player) {
+            game.broadcastAll(function (owner) {
+                lib.skill.dybl_shishan.shuoyeRestore(owner, null);
+            }, player);
             lib.shuoyeRememberSeat(player, "dybl_shishan", null);
         },
         init: function (player) {
@@ -14834,6 +14843,57 @@ shuoye_diedai: {
         "_priority": 0,
     },
 //#noname-kit-end skill:dybl_shishan
+//#noname-kit-begin skill:dybl_shishan_mark
+    dybl_shishan_mark: {
+        charlotte: true,
+        marktext: "删",
+        // 距离始终由时删持有者的记录决定。伤害来源只显示标记，不能再次修改距离。
+        targets(from) {
+            return game.players.filter(to => to !== from && to.storage.dybl_shishan_sources?.[from.playerid] > 0);
+        },
+        refresh(from) {
+            const key = "dybl_shishan_mark";
+            const targets = lib.skill[key].targets(from);
+            if (!targets.length) {
+                delete from.storage[key];
+                if (from.marks[key]) from.unmarkSkill(key, true);
+                return;
+            }
+            from.storage[key] = targets.reduce((sum, to) => sum + to.storage.dybl_shishan_sources[from.playerid], 0);
+            from.markSkill(key, null, null, true);
+        },
+        intro: {
+            name: "时删", fixed: true,
+            markcount(storage, from) {
+                // 多人持有时删时，方向不同的距离不能相加显示。
+                return lib.skill.dybl_shishan_mark.targets(from).length === 1 ? storage : 0;
+            },
+            content(storage, from) {
+                const targets = lib.skill.dybl_shishan_mark.targets(from);
+                return targets.map(to => {
+                    const seat = targets.length > 1 ? "（" + to.getSeatNum() + "号位）" : "";
+                    return "你计算与" + get.translation(to) + seat + "的距离+" + to.storage.dybl_shishan_sources[from.playerid];
+                }).join("<br>");
+            },
+        },
+    },
+//#noname-kit-end skill:dybl_shishan_mark
+//#noname-kit-begin skill:dybl_shishan_refresh
+    dybl_shishan_refresh: {
+        charlotte: true, silent: true, forced: true, forceDie: true,
+        trigger: { global: ["dieAfter", "reviveAfter", "enterGame"] },
+        filter(event, player) {
+            const map = player.storage.dybl_shishan_sources;
+            return !!(map && event.player && (event.player === player ? Object.keys(map).length > 0 : map[event.player.playerid] > 0));
+        },
+        content(event, trigger, player) {
+            game.broadcastAll(function (owner, changed) {
+                if (changed === owner) lib.skill.dybl_shishan.shuoyeRestore(owner, owner.storage.dybl_shishan_sources);
+                else if (game.players.includes(changed)) lib.skill.dybl_shishan_mark.refresh(changed);
+            }, player, trigger.player);
+        },
+    },
+//#noname-kit-end skill:dybl_shishan_refresh
 //#noname-kit-begin skill:dybl_muming
     "dybl_muming": {
         group: "dybl_muming_clear",

@@ -20,7 +20,7 @@ function haze(color){
 // Only warm when the character is in use. Bake in short row batches and
 // retain a cheap gradient until each complete texture can be swapped in.
 const baking=[];
-let queued=false;
+let queued=false,dialReady=false;
 function scheduleTexture(){
  if(queued||!baking.length)return;
  queued=true;
@@ -28,7 +28,10 @@ function scheduleTexture(){
   queued=false;
   const job=baking[0],start=performance.now();
   try{
-   do{
+   if(job.prepare){
+    job.prepare();
+    baking.shift();
+   }else do{
     if(job.rows.next().done){sprites.set(job.key,job.canvas);baking.shift();break}
    }while(performance.now()-start<1.5&&(!deadline||deadline.timeRemaining()>1));
   }catch(err){baking.shift();console.warn('[朔夜] 星云预热失败',err)}
@@ -50,8 +53,21 @@ function tile(key,size,paint){
  baking.push({key,canvas,rows:paint(ctx)});scheduleTexture();
  return early;
 }
-function preheat(){
+function preheat(view,config,media){
  world(false);nebula(false);world(true);nebula(true);
+ // 星图纹理做好后，另找一个空闲帧准备刻度、指针和光晕。只执行绘图，不触发报时。
+ if(!view||dialReady||media?.matches)return;
+ baking.push({prepare(){
+  if(dialReady||!view.isConnected||document.hidden||config.animation===false||media?.matches)return;
+  const el=document.createElement('canvas');
+  el.width=el.height=150;
+  const c=el.getContext('2d',{willReadFrequently:true});
+  if(!c)return;
+  c.setTransform(.25,0,0,.25,75,75);
+  drawStar(c,'dial',4,.42,-.7,!!config.low_performance);
+  dialReady=true;
+ }});
+ scheduleTexture();
 }
 function colors(g,stops){
  stops.forEach((col,i)=>g.addColorStop(i/(stops.length-1),col));return g;
@@ -675,7 +691,7 @@ export function mountOrbit(seat,config={},demo=null){
     cv.style.visibility='hidden';sleep(500);return;
    }
    if(cv.style.visibility==='hidden')cv.style.visibility='visible';
-   if(!warmed){preheat();warmed=true}
+   if(!warmed){preheat(cv,config,media);warmed=true}
    aspect=h/w;
    px=200*Math.min(.737,Math.max(.574,(seat.parentElement.clientWidth-8)/(2*w)));
    const nextSize=Math.min(720,Math.round(w*(low?2.1:3.4)));
@@ -936,6 +952,7 @@ export function playStar({seat,side,angle,source},key,n,light,config={},art){
     ctx.setTransform(px/600,0,0,px/600,px/2,px/2);
     const started=performance.now();
     drawStar(ctx,key,n,t,angle,reduced);
+    if(lane==='clock')dialReady=true;
     drawCost=performance.now()-started;
     if(key==='voidSpear'&&!heard&&t*duration>=45&&config.background_audio!==false){
      heard=1;starChime(.46*clamp((config.volumn_audio??8)/8),false,true);

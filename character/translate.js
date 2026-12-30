@@ -680,6 +680,7 @@ const translates = {
 
 //#noname-kit-begin translate:dybl_shishan
     "dybl_shishan": "时删",
+    "dybl_shishan_mark": "时删",
     "dybl_shishan_info": "每轮限一次，当你即将受到伤害时，你可以防止之，然后伤害来源计算与你距离+1（可叠加）。",
 //#noname-kit-end translate:dybl_shishan
 //#noname-kit-begin translate:dybl_muming

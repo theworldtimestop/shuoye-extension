@@ -9,10 +9,52 @@ const special = {
     shuoye_lusijian: ["paper-seal", "paper-army"],
     shuoye_taikongyishitaer: ["ishMark", "ishWard", "ishRay", "ishCore"],
 };
+// 仅为有本地视频的出场武将初始化一次解码器。取本人的一个片段，绝不遍历加载整个目录。
+const clips = {
+    shuoye_chanliuzi: "video/shuoye_chanliuzi_wupaizi.mp4",
+    shuoye_cuige: "video/shuoye_cuige_zhili.mp4",
+    shuoye_cuige_boss: "video/shuoye_cuige_zhili.mp4",
+    shuoye_ifwutiaowu: "video/shuoye_ifwutiaowu_bg.mp4",
+    shuoye_nilu: "audio/nilu_cheer.mp4",
+    shuoye_chunyeying: "video/shuoye_chunyeying_binshi.mp4",
+    shuoye_luxi: "video/shuoye_luxi_mission.mp4",
+    shuoye_leiyi: "video/shuoye_leiyi_4s.mp4",
+    shuoye_richekuanjian: "video/shuoye_richekuanjian_cisi.mp4",
+    shuoye_zuguoren: "audio/shuoye_zuguoren_awaken.mp4",
+    shuoye_fengchuanxiangzi: "audio/安敢一战.mp4",
+    shuoye_kongyuanxingzhe: "audio/shuoye_kongyuan_mission.mp4",
+    shuoye_yiguyoutai: "audio/全力以赴.mp4",
+    shuoye_chengjinji: "audio/shuoye_zuosha_jackpot1.mp4",
+};
+let decoderReady = false, releaseClip;
+function primeClip(id) {
+    if (decoderReady || releaseClip || globalThis.navigator?.connection?.saveData) return;
+    const video = document.createElement("video");
+    // 仅加载到首帧可用，不插入页面、不调用 play，也不接入游戏音乐或暂停逻辑。
+    const timer = setTimeout(close, 2500);
+    function close() {
+        clearTimeout(timer);
+        releaseClip = video.onloadeddata = video.onerror = null;
+        video.removeAttribute("src");
+        video.load();
+    }
+    releaseClip = close;
+    video.muted = video.playsInline = true;
+    video.preload = "auto";
+    video.onloadeddata = () => { decoderReady = true; close(); };
+    video.onerror = close;
+    video.src = (lib.assetURL || "") + "extension/朔夜/" + clips[id];
+}
+function primeVideoSeat(skill, player) {
+    if (decoderReady || releaseClip || !player) return;
+    const id = player.name1 || player.name;
+    const hero = Object.hasOwn(clips, id) ? id : player.name2;
+    if (Object.hasOwn(clips, hero) && game.players.includes(player)) queueSeatFx(hero);
+}
 const pending = new Map(), finished = new Set();
 let cancel, sheet, sample, motion, due = 0;
 const reduced = () => (motion ??= globalThis.matchMedia?.("(prefers-reduced-motion: reduce)"))?.matches;
-const enabled = id => !special[id] || (lib.config.animation !== false && !reduced());
+const enabled = id => id.startsWith("syjs_") || (lib.config.animation !== false && !reduced());
 function surface(w, h) {
     const canvas = document.createElement("canvas");
     canvas.width = w;
@@ -21,11 +63,19 @@ function surface(w, h) {
 }
 
 // 和无限手套一样，将建图、字形和贴图合成拆给不同的空闲帧。用同样的笔刷、画质和缓存。
-function* prepare(id) {
+function* prepare(id, custom) {
+    if (Object.hasOwn(clips, id)) {
+        primeClip(id);
+        return;
+    }
     const light = !!(lib.config.low_performance || reduced());
     sheet ??= surface(192, 192);
     sample ??= surface(32, 32);
     if (!sheet || !sample) return;
+    if (custom) {
+        yield* custom(sheet, sample, light);
+        return;
+    }
     const icon = special[id];
     const hero = id.slice(5);
     if (id === "shuoye_taikongyishitaer" && lib.shuoyeArt.primeStarChart) yield* lib.shuoyeArt.primeStarChart(light);
@@ -112,25 +162,27 @@ function step(deadline) {
 }
 function reset() {
     cancel?.();
+    releaseClip?.();
     due = 0;
     cancel = sheet = sample = null;
     for (const work of pending.values()) work.return();
     pending.clear();
     finished.clear();
 }
-function enqueue(id) {
-    if (_status.over || pending.has(id) || finished.has(id) || !enabled(id)) return;
-    pending.set(id, prepare(id));
+// 已有专属 init 的武将等自己的画笔或图集就绪后再入队，不改写技能入口。
+export function queueSeatFx(id, custom) {
+    if (typeof document === "undefined" || _status.over || pending.has(id) || finished.has(id) || !enabled(id)) return;
+    pending.set(id, prepare(id, custom));
     schedule();
 }
 function primeSeat(player) {
     if (typeof document === "undefined" || !game.players.includes(player)) return;
     for (const id of new Set([player.name, player.name1, player.name2])) {
         if (typeof id !== "string") continue;
-        if (id.startsWith("syjs_") && Object.hasOwn(tracks, id.slice(5))) enqueue(id);
+        if (id.startsWith("syjs_") && Object.hasOwn(tracks, id.slice(5))) queueSeatFx(id);
         if (Object.hasOwn(special, id) && enabled(id)) {
-            if (lib.shuoyeArt) enqueue(id);
-            else lib.shuoyeArtReady?.then(() => { if (lib.shuoyeArt && game.players.includes(player)) enqueue(id); });
+            if (lib.shuoyeArt) queueSeatFx(id);
+            else lib.shuoyeArtReady?.then(() => { if (lib.shuoyeArt && game.players.includes(player)) queueSeatFx(id); });
         }
     }
 }
@@ -142,4 +194,6 @@ export function installFxWarmup(pack) {
         if (info && !info.init && !info.limited) info.init = primeSeat;
     }
     if (!lib.onover.includes(reset)) lib.onover.push(reset);
+    const hooks = lib.hooks?.addSkillCheck;
+    if (hooks && !hooks.includes(primeVideoSeat)) hooks.push(primeVideoSeat);
 }

@@ -31,6 +31,16 @@ const isLocalOnly = (rel) => LOCAL_ONLY.some((re) => re.test(rel));
 
 // 本模块也用作启动安装器。不要静态导入 version.js 或任何朔夜业务模块。
 const CHECK_INTERVAL = 10 * 60 * 1000;
+const MOBILE_CHUNK = 256 * 1024;
+const onMobile = () => lib.device === "android" || typeof window.resolveLocalFileSystemURL === "function" ||
+	/Android/i.test(window.navigator.userAgent || "");
+// 给绘制、输入和联机消息留出时间。繁忙时也能继续下载，不等到对局结束。
+function yieldToGame() {
+	return new Promise(resolve => {
+		if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(resolve, { timeout: 250 });
+		else setTimeout(resolve, 16);
+	});
+}
 export let pendingVersion;
 export let updateStatus = "本次启动尚未检查更新。";
 let inFlight, autoTimer, autoVersion, lastCheck, checkedRelease;
@@ -73,7 +83,7 @@ function validManifest(m) {
 
 // 十周年 UI 的 Eruda 还会异步读取 fetch 响应的副本。慢源传到一半时被取消，
 // 副本的读取也会失败，更新器接不到那个 Promise。仅在有 Eruda 时改用 XHR。
-async function requestWithXHR(url, type, ms, headers, signal) {
+async function requestWithXHR(url, type, ms, headers, signal, limit) {
 	const xhr = new window.XMLHttpRequest();
 	// XHR 没有 cache: "no-store"，保留原查询参数并避免复用旧的分支清单和提交号。
 	xhr.open("GET", url + (url.includes("?") ? "&" : "?") + "_sy=" + Date.now(), true);
@@ -88,19 +98,49 @@ async function requestWithXHR(url, type, ms, headers, signal) {
 			xhr.onabort = () => reject(new Error("请求已停止"));
 			xhr.ontimeout = () => reject(new Error("请求超时"));
 			xhr.onerror = () => reject(new Error("网络请求失败"));
+			if (limit) xhr.onprogress = event => {
+				if (event.loaded > limit) {
+					reject(new Error("更新检查响应过大"));
+					xhr.abort();
+				}
+			};
 			xhr.send();
 		});
 		if (xhr.status < 200 || xhr.status >= 300) throw new Error("HTTP " + xhr.status);
-		return type === "json" ? JSON.parse(xhr.response) : xhr.response;
+		if (limit && xhr.response.length > limit) throw new Error("更新检查响应过大");
+		return xhr.response;
 	} finally {
 		signal?.removeEventListener("abort", abort);
 	}
 }
 
+// 提交号通常只有 40 字节。代理若返回整份提交差异或异常页面，读取时就截断，避免在局中解析大对象。
+async function limitedText(response, limit) {
+	if (Number(response.headers?.get?.("content-length")) > limit) throw new Error("更新检查响应过大");
+	if (!response.body?.getReader) {
+		const text = await response.text();
+		if (text.length > limit) throw new Error("更新检查响应过大");
+		return text;
+	}
+	const reader = response.body.getReader(), decoder = new TextDecoder();
+	let size = 0, text = "";
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) return text + decoder.decode();
+			size += value.byteLength;
+			if (size > limit) throw new Error("更新检查响应过大");
+			text += decoder.decode(value, { stream: true });
+		}
+	} finally {
+		reader.releaseLock();
+	}
+}
+
 // 超时覆盖响应体读取。老 WebView 没有 AbortSignal.timeout，也不能一直等一个坏源。
-async function request(url, type, ms, headers, signal) {
+async function request(url, type, ms, headers, signal, limit) {
 	if (signal?.aborted) throw new Error("请求已停止");
-	if (window.eruda && typeof window.XMLHttpRequest === "function") return requestWithXHR(url, type, ms, headers, signal);
+	if (window.eruda && typeof window.XMLHttpRequest === "function") return requestWithXHR(url, type, ms, headers, signal, limit);
 	const controller = new AbortController();
 	const abort = () => controller.abort();
 	const timer = setTimeout(abort, ms);
@@ -108,7 +148,11 @@ async function request(url, type, ms, headers, signal) {
 	try {
 		const response = await fetch(url, { cache: "no-store", signal: controller.signal, headers });
 		if (!response.ok) throw new Error("HTTP " + response.status);
+		if (limit) return await limitedText(response, limit);
 		return await response[type]();
+	} catch (error) {
+		controller.abort();
+		throw error;
 	} finally {
 		clearTimeout(timer);
 		signal?.removeEventListener("abort", abort);
@@ -117,6 +161,16 @@ async function request(url, type, ms, headers, signal) {
 
 // 首选源有一段独占时间，失败立即放行备选；只让通过校验的响应胜出，随即终止其余请求。
 async function firstValid(tasks, delay, signal) {
+	// 手机不能让同一个大文件同时从两个源进入 WebView。失败或超时后再换源。
+	if (onMobile()) {
+		let failure;
+		for (const task of tasks) {
+			if (signal?.aborted || !isOnline()) break;
+			try { return await task(signal); }
+			catch (error) { failure = error; }
+		}
+		throw failure || new Error("请求已停止");
+	}
 	const group = new AbortController();
 	let startOthers;
 	const wait = new Promise(resolve => { startOthers = resolve; });
@@ -145,7 +199,7 @@ async function firstValid(tasks, delay, signal) {
 async function getCommit(signal) {
 	try {
 		const result = await request(API + "/commits/main", "text", 3500,
-			{ Accept: "application/vnd.github.sha" }, signal);
+			{ Accept: "application/vnd.github.sha" }, signal, 16 * 1024);
 		const sha = result.trim().startsWith("{") ? JSON.parse(result).sha : result.trim();
 		if (/^[0-9a-f]{40}$/.test(sha)) return sha;
 	} catch (error) {
@@ -154,7 +208,7 @@ async function getCommit(signal) {
 	}
 }
 
-async function getRelease(primary, automatic, signal, commit) {
+async function getRelease(primary, automatic, signal, commit, cachedText) {
 	// 分支名下的清单和单个文件可能来自不同的缓存。尽量把两者固定到同一次提交。
 	let incomplete = false;
 	for (const ref of commit ? [commit, "refs/heads/main"] : ["refs/heads/main"]) {
@@ -167,12 +221,15 @@ async function getRelease(primary, automatic, signal, commit) {
 				headers: { Accept: "application/vnd.github.raw+json" } },
 		] : [primary, ...MIRRORS.filter(source => source !== primary)].map(source => ({ source, url: source + rawUrl }));
 		const attempts = sources.map(({ source, url, headers }) => async requestSignal => {
-			const manifest = await request(url, "json", 8000, headers, requestSignal);
+			const text = await request(url, "text", 8000, headers, requestSignal, 1024 * 1024);
+			// 分支名不是版本标识。仅在正文逐字相同、上次已核对完成时复用结果。
+			if (cachedText && text === cachedText) return { source, ref, text };
+			const manifest = JSON.parse(text);
 			if (!validManifest(manifest)) {
 				incomplete = true;
 				throw new Error("清单不完整");
 			}
-			return { source, ref, manifest };
+			return { source, ref, manifest, text };
 		});
 		try {
 			return await firstValid(attempts, 400, signal);
@@ -211,7 +268,7 @@ async function downloadVerifiedFile(file, expected, release, signal) {
 				throw error;
 			}
 		});
-		// 每个文件最多同时试两个源，素材给首选源更多时间，避免重复消耗流量。
+		// 桌面最多同时试两个源，手机在 firstValid 内依次尝试。
 		for (let i = 0; i < requests.length; i += 2) {
 			try {
 				const result = await firstValid(requests.slice(i, i + 2), isMedia(file) ? 6000 : 1500, signal);
@@ -249,19 +306,41 @@ async function ensureUpdateDir(dir) {
 		if (await game.promises.checkDir(dir) !== 1) throw error;
 	}
 }
-async function readBytes(path, entry) {
-	const root = mobileRoot();
-	if (!root || !window.FileReader) return game.promises.readFile(path);
-	entry ??= await mobileEntry(root, path);
-	if (!entry.file) return game.promises.readFile(path);
+function readMobilePart(path, file) {
 	// 部分本体只接了 FileReader.onload，读缓存时报错或被系统中断会让启动一直等待。
-	const file = await new Promise((ok, fail) => entry.file(ok, fail));
 	return new Promise((ok, fail) => {
 		const reader = new window.FileReader();
 		reader.onload = event => ok(event.target.result);
 		reader.onerror = reader.onabort = () => fail(new Error("手机读取文件中断 " + path));
 		reader.readAsArrayBuffer(file);
 	});
+}
+const byteView = data => data instanceof ArrayBuffer ? new Uint8Array(data) :
+	new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+async function readBytes(path, entry, original) {
+	const root = mobileRoot();
+	if (!root || !window.FileReader) return game.promises.readFile(path);
+	entry ??= await mobileEntry(root, path);
+	if (!entry.file) return game.promises.readFile(path);
+	const file = await new Promise((ok, fail) => entry.file(ok, fail));
+	if (typeof file.slice !== "function" || !Number.isSafeInteger(file.size) || file.size <= MOBILE_CHUNK) {
+		return readMobilePart(path, file);
+	}
+	// 限制每次经过 Cordova 桥的数据量。写后校验逐块和原数据精确比较，不再保留第二份大文件。
+	if (original && original.byteLength !== file.size) throw new Error("文件写入后校验失败，文件长度不符");
+	const data = original || new ArrayBuffer(file.size);
+	const bytes = byteView(data);
+	for (let offset = 0; offset < file.size; offset += MOBILE_CHUNK) {
+		const end = Math.min(offset + MOBILE_CHUNK, file.size);
+		const part = byteView(await readMobilePart(path, file.slice(offset, end)));
+		if (part.byteLength !== end - offset) throw new Error("手机读取文件不完整 " + path);
+		if (original) {
+			for (let i = 0; i < part.length; i++) {
+				if (bytes[offset + i] !== part[i]) throw new Error("文件写入后校验失败，文件内容不符");
+			}
+		} else bytes.set(part, offset);
+	}
+	return data;
 }
 async function localFile(path) {
 	// 不同平台缺失文件分别可能返回 -1、抛出 NOT_FOUND 或在 readFile 才报告。
@@ -297,23 +376,22 @@ async function writeMobile(root, dir, name, data) {
 			start();
 		});
 	}
-	const bytes = data instanceof ArrayBuffer ? data : new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice().buffer;
+	const bytes = byteView(data);
 	if (writer.length) await writeStep(() => writer.truncate(0));
-	const chunk = 256 * 1024;
-	for (let offset = 0; offset < bytes.byteLength; offset += chunk) {
+	for (let offset = 0; offset < bytes.byteLength; offset += MOBILE_CHUNK) {
 		if (offset) writer.seek(offset);
-		await writeStep(() => writer.write(bytes.slice(offset, offset + chunk)));
+		await writeStep(() => writer.write(bytes.slice(offset, offset + MOBILE_CHUNK).buffer));
 	}
 	return true;
 }
-async function verify(path, expected, size) {
+async function verify(path, expected, original) {
 	// 部分手机刚完成写入或移动时会读到旧内容。只重读一次，不能跳过整文件校验。
 	const attempts = mobileRoot() ? 2 : 1;
 	for (let attempt = 1; attempt <= attempts; attempt++) {
 		try {
-			const saved = await readBytes(path);
+			const saved = await readBytes(path, undefined, original);
 			if (await contentHash(saved) === expected) return;
-			const detail = size == null ? "" : "（应写入 " + size + " 字节，读回 " + saved.byteLength + " 字节）";
+			const detail = !original ? "" : "（应写入 " + original.byteLength + " 字节，读回 " + saved.byteLength + " 字节）";
 			throw new Error("文件写入后校验失败" + detail);
 		} catch (error) {
 			if (attempt === attempts) throw error;
@@ -330,7 +408,7 @@ async function writeVerified(path, data, expected, label) {
 			const result = await game.promises.writeFile(data, dir, name);
 			if (result?.target?.error || result?.code) throw result.target?.error || result;
 		}
-		await verify(path, expected, data.byteLength);
+		await verify(path, expected, data);
 	} catch (error) {
 		throw new Error(label + "：" + (error?.message || "写入失败，错误码 " + (error?.code ?? error)));
 	}
@@ -498,9 +576,12 @@ function checkJob(job) {
 }
 
 // 待安装记录只保存清单、相对文件名及下载前的哈希，不信任记录里的磁盘路径。
+function planText() {
+	try { return localStorage.getItem(PLAN_KEY); } catch { return undefined; }
+}
 function readPlan(localVersion) {
 	try {
-		const plan = JSON.parse(localStorage.getItem(PLAN_KEY));
+		const plan = JSON.parse(planText() || "null");
 		if (!plan || plan.base !== localVersion || !validManifest(plan.manifest) ||
 			checkVersion(localVersion, plan.manifest.version) > 0 || !Array.isArray(plan.changes) ||
 			(!plan.changes.length && (plan.manifestOnly !== true || !plan.hash || checkVersion(localVersion, plan.manifest.version) !== 0)) ||
@@ -553,7 +634,11 @@ async function missingCandidates(job, files) {
 		if (!folders.has(prefix)) folders.set(prefix, []);
 		folders.get(prefix).push(file);
 	}
+	const mobile = onMobile();
+	let listed = 0;
 	for (const [prefix, paths] of folders) {
+		if (mobile && listed && listed % 4 === 0) await yieldToGame();
+		listed++;
 		checkJob(job);
 		const dir = prefix ? ROOT + "/" + prefix.slice(0, -1) : ROOT;
 		let names;
@@ -573,8 +658,8 @@ async function missingCandidates(job, files) {
 }
 
 async function scanRelease(job, manifest, previous, onlyCode, manual) {
-	// 同版定时检查只处理仓库改动和本次启动发现的缺项。手动检查仍逐项核对。
-	const incremental = !manual && previous && checkVersion(previous.version, manifest.version) === 0;
+	// 有本机已安装版本的清单时，跨版本也只核对改动和启动缺项。手动检查仍逐项核对。
+	const incremental = !manual && !!previous;
 	const scanMissing = incremental && (!startupScan || startupScan.onlyCode && !onlyCode);
 	let entries = Object.keys(manifest.files).filter(file => !onlyCode || isCode(file));
 	if (incremental) {
@@ -582,12 +667,14 @@ async function scanRelease(job, manifest, previous, onlyCode, manual) {
 		entries = entries.filter(file => previous.files[file] !== manifest.files[file] || missing.has(file));
 	}
 	const changes = [], conflicts = [];
-	const batchSize = mobileRoot() || playing() ? 2 : 5;
+	const mobile = onMobile();
+	const batchSize = mobile ? 1 : playing() ? 2 : 5;
 	let sliceStart = Date.now();
 	for (let i = 0; i < entries.length; i += batchSize) {
 		// 部分文件接口会连续同步回调。在下一批之前留时间给输入、绘制和联机消息。
-		if (!manual && Date.now() - sliceStart >= 8) {
-			await new Promise(resolve => setTimeout(resolve, 0));
+		if (i && (!manual || playing()) && (Date.now() - sliceStart >= 8 || mobile && i % 4 === 0)) {
+			if (mobile) await yieldToGame();
+			else await new Promise(resolve => setTimeout(resolve, 0));
 			sliceStart = Date.now();
 		}
 		checkJob(job);
@@ -597,8 +684,8 @@ async function scanRelease(job, manifest, previous, onlyCode, manual) {
 			const path = ROOT + "/" + file;
 			const expected = manifest.files[file];
 			const known = previous?.files[file];
-			// 同版只确认疑似缺项是否真的不存在，不读取已有文件，也保留玩家自行替换的素材。
-			if (!manual && known === expected && (incremental || isMedia(file))) {
+			// 只确认疑似缺项是否真的不存在，不读取已有文件，也保留玩家自行替换的素材。
+			if (incremental && known === expected) {
 				try { if (await game.promises.checkFile(path) === 1) return; } catch {}
 			}
 			const data = await localFile(path);
@@ -722,20 +809,29 @@ async function pruneCache(rows) {
 	} catch (error) { console.warn("朔夜未能清理过期下载缓存", error); }
 }
 
+async function reuseDownload(row) {
+	const cached = await localFile(row.temp);
+	if (cached === null) return false;
+	if (await contentHash(cached) === row.hash) return true;
+	await removeFile(row.temp);
+	return false;
+}
+
 async function stageFiles(rows, release, job, progress) {
 	await ensureUpdateDir(CACHE);
+	const mobile = onMobile();
 	let next = 0, done = 0, reused = 0, failure;
 	async function worker() {
 		while (!failure && next < rows.length) {
 			const row = rows[next++];
 			try {
+				if (mobile && done && !job.startup) await yieldToGame();
 				checkJob(job);
 				progress?.setFileName("正在校验 " + row.file);
-				const cached = await localFile(row.temp);
-				if (cached !== null && await contentHash(cached) === row.hash) {
+				if (await reuseDownload(row)) {
 					reused++;
 				} else {
-					if (cached !== null) await removeFile(row.temp);
+					checkJob(job);
 					if (!release) throw new Error("待安装缓存缺失或损坏，需要重新检查");
 					if (!isOnline()) throw new Error("网络已断开，已保留下载进度");
 					const data = await downloadVerifiedFile(row.file, row.hash, release, job.controller.signal);
@@ -757,7 +853,7 @@ async function stageFiles(rows, release, job, progress) {
 		}
 	}
 	// 对局和自动下载都限制为单文件，避免启动检查延续到对局后仍在并行下载。
-	const limit = canInstall(job) && !mobileRoot() ? 3 : 1;
+	const limit = canInstall(job) && !mobile ? 3 : 1;
 	await Promise.all(Array.from({ length: Math.min(limit, rows.length) }, worker));
 	if (failure) throw failure;
 	return reused;
@@ -936,17 +1032,47 @@ export async function installPendingUpdate(localVersion) {
 
 async function performUpdate(localVersion, job) {
 	if (!job.manual && !job.periodic && lastCheck !== undefined && Date.now() - lastCheck < CHECK_INTERVAL) return;
+	if (!job.manual && onMobile()) await yieldToGame();
 	checkJob(job);
-	const pending = readPlan(localVersion);
+	const onlyCode = !!lib.config.extension_朔夜_update_method;
+	let pending = job.manual ? readPlan(localVersion) : undefined;
+	let plan, release;
+	// 只记住已完成核对的提交。失败、取消或本地冲突后下轮仍然重试。
+	function rememberRelease() {
+		if (!job.manual) checkedRelease = {
+			ref: release.ref, text: release.text, onlyCode, localVersion, plan: planText(), status: updateStatus,
+		};
+	}
+	if (!pending) {
+		if (!isOnline()) throw new Error("网络未连接，恢复网络后可继续检查");
+		updateStatus = "正在检查仓库更新…";
+		const commit = await getCommit(job.controller.signal);
+		checkJob(job);
+		// 常规轮询连待安装清单也不重新解析。范围改变、暂存记录改变或手动检查均需重新核对。
+		const last = job.periodic && !job.manual && checkedRelease?.localVersion === localVersion &&
+			checkedRelease.onlyCode === onlyCode && checkedRelease.plan === planText() ? checkedRelease : null;
+		if (commit && last?.ref === commit) {
+			updateStatus = last.status;
+			return;
+		}
+		checkedRelease = undefined;
+		const primary = MIRRORS[Number(lib.config.extension_朔夜_update_source)] ?? "";
+		release = await getRelease(primary, !job.manual, job.controller.signal, commit, last?.text);
+		checkJob(job);
+		if (!release.manifest) {
+			if (!job.manual && last.plan === planText()) {
+				checkedRelease = { ...last, ref: release.ref };
+				updateStatus = last.status;
+				return;
+			}
+			// 读取期间加入手动检查或暂存记录变化，继续使用上次已验证过的相同正文。
+			release.manifest = JSON.parse(release.text);
+		}
+		pending = readPlan(localVersion);
+	}
 	pendingVersion = pending?.manifest.version;
 	const current = pendingVersion || localVersion;
-	const onlyCode = !!lib.config.extension_朔夜_update_method;
-	let plan, release;
-	// 只记住已核对一致或已完整暂存的提交。失败、取消或本地冲突后下轮仍然重试。
-	function rememberRelease() {
-		if (!job.manual) checkedRelease = { ref: release.ref, onlyCode, pendingVersion };
-	}
-	if (job.manual && pending) {
+	if (!release) {
 		if (!canInstall(job)) {
 			if (!pending.approved && lib.config.extension_朔夜_auto_update === false &&
 				confirm("已下载 v" + pendingVersion + "，是否在下次重启时安装？")) {
@@ -963,22 +1089,10 @@ async function performUpdate(localVersion, job) {
 		}
 		plan = pending;
 	} else {
-		if (!isOnline()) throw new Error("网络未连接，恢复网络后可继续检查");
-		updateStatus = "正在检查仓库更新…";
-		const commit = await getCommit(job.controller.signal);
-		checkJob(job);
-		if (job.periodic && !job.manual && commit && checkedRelease?.ref === commit &&
-			checkedRelease.onlyCode === onlyCode && checkedRelease.pendingVersion === pendingVersion) {
-			updateStatus = pending ? planMessage(pending) : "已经是最新版本，无需更新";
-			return;
-		}
-		checkedRelease = undefined;
-		const primary = MIRRORS[Number(lib.config.extension_朔夜_update_source)] ?? "";
-		release = await getRelease(primary, !job.manual, job.controller.signal, commit);
-		checkJob(job);
 		const version = release.manifest.version;
 		if (checkVersion(current, version) > 0) {
 			updateStatus = pending ? planMessage(pending) : "本地版本 " + localVersion + " 高于仓库版本 " + version + "，已跳过更新";
+			rememberRelease();
 			if (job.manual) alert(updateStatus);
 			return;
 		}
@@ -999,18 +1113,20 @@ async function performUpdate(localVersion, job) {
 		// 手动确认过的修复按确认时的范围保留，切换极速模式不能撤销这些修复。
 		if (pending && checkVersion(current, manifest.version) === 0 && (pending.approved || !pending.onlyCode || onlyCode) &&
 			sameFiles(pending.manifest, manifest, pending.onlyCode)) {
-			rememberRelease();
 			updateStatus = planMessage(pending);
+			rememberRelease();
 			if (job.manual) alert(updateStatus);
 			return;
 		}
 		const base = previous && checkVersion(previous.version, localVersion) === 0 ? previous : null;
+		const sameVersion = checkVersion(localVersion, manifest.version) === 0;
+		// 手机缺少可信的本地基准时，不能在后台退回到通读整包影音并覆盖未知改动。
+		if (!job.manual && !base && (sameVersion || onMobile())) {
+			updateStatus = "缺少当前版本的有效清单，无法区分本地改动。已保留原文件，请手动检查更新。";
+			return;
+		}
 		let identical = false;
-		if (!job.manual && checkVersion(localVersion, manifest.version) === 0) {
-			if (!base) {
-				updateStatus = "缺少当前版本的有效清单，无法区分本地改动。已保留原文件，请手动检查更新。";
-				return;
-			}
+		if (!job.manual && sameVersion) {
 			identical = sameFiles(base, manifest, onlyCode);
 			// 仓库撤回同版修复时取消旧计划，仍可复用其中已校验的补缺文件。
 			if (identical && pending) clearPlan();
@@ -1040,8 +1156,8 @@ async function performUpdate(localVersion, job) {
 			// 新版全部校验并保存成功后再清理上版。下载被取消或失败时，上版仍可重启安装。
 			localStorage.setItem(PLAN_KEY, JSON.stringify(plan));
 			pendingVersion = plan.manifest.version;
-			rememberRelease();
 			updateStatus = planMessage(plan);
+			rememberRelease();
 			await pruneCache(rows);
 		}
 	} catch (error) {

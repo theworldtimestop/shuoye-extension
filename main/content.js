@@ -3,6 +3,13 @@ import { startAutoUpdate } from "../update.js";
 import { EXTENSION_VERSION } from "../version.js";
 import { registerShuoyeTaotaiMode } from "./taotai.js";
 
+function scheduleShuoyeUpdate() {
+    // 本体在 onfree 时才解除载入超时检测。首次联网和文件核对放到这之后，避免与其他扩展抢占启动时间。
+    const check = () => startAutoUpdate(EXTENSION_VERSION);
+    if (Array.isArray(lib.onfree)) lib.onfree.push(check);
+    else check();
+}
+
 export async function content(config, pack) {
 
     // 【淘汰赛】content 阶段补注册模式（引擎在本阶段前已清空 lib.init.setMode_*）
@@ -1030,5 +1037,5 @@ export async function content(config, pack) {
     } catch (e) {}
 
     // 各端独立检查。后台只预下载，安装在下一次页面重载、导入技能之前完成。
-    startAutoUpdate(EXTENSION_VERSION);
+    scheduleShuoyeUpdate();
 }

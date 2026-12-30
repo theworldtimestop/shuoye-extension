@@ -37,21 +37,20 @@ const CSS = `
 }
 /* transition:none：全局 div{transition:all .5s} 会把 margin 抖动缓动掉，抖动就没了 */
 .${ROOT_CLASS}{animation:shjIzayoiShake .95s cubic-bezier(.22,.9,.2,1) 1 both;transition:none !important;}
-/* 全屏色散：照搬一中杀蕾塞那套（静态 backdrop-filter + 青蓝色底 + opacity 驱动关键帧），
-   之前的版本把 backdrop-filter 从头到尾放在关键帧里插值，Chromium 不渲染，等于没效果。 */
+/* 色散只动画透明度。静态背景由独立图层合成；视频等动态背景保留一层实时滤镜。 */
 .${OVERLAY_CLASS}{
 	position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;
 	z-index:2147481900;
 	background:rgba(150,210,255,.12);
-	backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);
+	-webkit-backdrop-filter:blur(12px) hue-rotate(150deg);backdrop-filter:blur(12px) hue-rotate(150deg);
 	opacity:0;
 	animation:shjIzayoiDisperse 2s ease-out 1 forwards;
 }
 @keyframes shjIzayoiDisperse{
 	0%{opacity:0;}
-	3%{opacity:1;backdrop-filter:blur(10px) hue-rotate(180deg);-webkit-backdrop-filter:blur(30px) hue-rotate(180deg);filter:blur(30px) hue-rotate(180deg);}
-	60%{opacity:.6;backdrop-filter:blur(8px) hue-rotate(90deg);-webkit-backdrop-filter:blur(15px) hue-rotate(90deg);filter:blur(15px) hue-rotate(90deg);}
-	100%{opacity:0;backdrop-filter:blur(0) hue-rotate(0deg);-webkit-backdrop-filter:blur(0) hue-rotate(0deg);filter:blur(0) hue-rotate(0deg);transform:scale(1);}
+	3%{opacity:1;}
+	60%{opacity:.6;}
+	100%{opacity:0;}
 }
 /* 【时间操控】三选一：竖排满宽按钮（像 mockup 那样一条一条往下排）*/
 /* 【时间操控】三选一：飞刀要“出框”就在行左边外面（行 margin-left 40px，刀 left:-40px），
@@ -85,6 +84,18 @@ const CSS = `
 .shj-izayoi-burst{position:fixed;pointer-events:none;z-index:2147481940;mix-blend-mode:screen;animation:shjIzayoiBurst 2s ease-out 1 both;}
 .shj-izayoi-burst img{display:block;width:100%;height:100%;}
 .shj-izayoi-gray{position:fixed;inset:0;pointer-events:none;z-index:2147481930;backdrop-filter:grayscale(1) brightness(.92);-webkit-backdrop-filter:grayscale(1) brightness(.92);animation:shjIzayoiGrayIn .22s ease-out 1 both;}
+.shj-izayoi-still{backdrop-filter:none;-webkit-backdrop-filter:none;overflow:hidden;will-change:opacity;}
+.shj-izayoi-still::before{content:"";position:absolute;inset:0;background:var(--shj-table) center/cover no-repeat;}
+.${OVERLAY_CLASS}.shj-izayoi-still::before{inset:-4%;filter:blur(16px) hue-rotate(150deg);opacity:.88;}
+.shj-izayoi-gray.shj-izayoi-still::before{filter:grayscale(1) brightness(.92);}
+/* 选项①只有一层实时取景。静态桌布按灰幕、色散、时钟的顺序合成。 */
+.${OVERLAY_CLASS}.shj-izayoi-muted{-webkit-backdrop-filter:none;backdrop-filter:none;}
+.${OVERLAY_CLASS}.shj-izayoi-muted.shj-izayoi-still::before{filter:blur(16px) grayscale(1) brightness(.92);}
+.shj-izayoi-gray.shj-izayoi-live{animation:shjIzayoiGrayIn .22s ease-out both,shjIzayoiGrayBlur 2s ease-out;}
+@keyframes shjIzayoiGrayBlur{
+	from{backdrop-filter:blur(12px) grayscale(1) brightness(.92);}
+	to{backdrop-filter:blur(0) grayscale(1) brightness(.92);}
+}
 @keyframes shjIzayoiGrayIn{from{opacity:0;}to{opacity:1;}}
 .shj-izayoi-clock{position:fixed;inset:0;pointer-events:none;z-index:2147481931;mix-blend-mode:screen;opacity:.38;animation:shjIzayoiGrayIn .3s ease-out 1 both;}
 .shj-izayoi-clock img{display:block;width:100%;height:100%;object-fit:cover;}
@@ -175,6 +186,59 @@ function appendBackdrop(node) {
 	return false;
 }
 
+function behindTable(canvas) {
+	const style = getComputedStyle(canvas);
+	return Number(style.zIndex) < 0 && style.display !== "none" && style.visibility !== "hidden";
+}
+// 本体桌布和默认主题都是居中铺满的背景图。沿用浏览器已经加载的图，只给临时层套滤镜。
+// 地形、视频、动态桌布和非标准排版不能被静态图盖住，仍从背后取景。
+function tableImage() {
+	const bg = ui.background;
+	if (!bg?.isConnected || bg.childElementCount || document.querySelector("body > .background.upper,body > .background.land,body > video")) return;
+	for (const canvas of document.querySelectorAll("body > canvas")) if (behindTable(canvas)) return;
+	// 十周年 UI 进场淡入结束后仍保留 animation-name，按实际播放状态判断。
+	if (bg.getAnimations?.().some(a => a.playState === "running")) return;
+	let css = getComputedStyle(bg);
+	if (css.backgroundImage === "none") {
+		if (css.backgroundColor !== "rgba(0, 0, 0, 0)" || getComputedStyle(document.body).backgroundImage !== "none") return;
+		css = getComputedStyle(document.documentElement);
+		if (css.backgroundImage === "none" && css.backgroundColor.startsWith("rgb("))
+			return "linear-gradient(" + css.backgroundColor + "," + css.backgroundColor + ")";
+	}
+	if (css.backgroundSize !== "cover" || css.backgroundPosition !== "50% 50%" ||
+		css.filter !== "none" || css.opacity !== "1" ||
+		!/^url\("[^"]+"\)$/.test(css.backgroundImage) || /\.gif([?#]|")/i.test(css.backgroundImage)) return;
+	return css.backgroundImage;
+}
+function shadeBackdrop(node, image) {
+	if (image) {
+		node.style.setProperty("--shj-table", image);
+		node.classList.add("shj-izayoi-still");
+	}
+	appendBackdrop(node);
+}
+
+// 时停选牌期间可能换场地。只监听当前桌布及 body 直属层的增删，换景即退回实时取景。
+// 临时层一起移除后停止监听；后一次时停的层由它自己管理。
+function followTable() {
+	const layers = Array.from(document.querySelectorAll(".shj-izayoi-still"));
+	if (!layers.length || !ui.background || typeof MutationObserver !== "function") return;
+	const bg = ui.background;
+	const watcher = new MutationObserver(changes => {
+		if (!layers.some(layer => layer.isConnected)) return watcher.disconnect();
+		if (changes.every(change => change.target === document.body &&
+			![...change.addedNodes, ...change.removedNodes].some(n => n === bg || n.matches?.(".background,video") ||
+				(n.tagName === "CANVAS" && n.isConnected && behindTable(n))))) return;
+		watcher.disconnect();
+		for (const layer of layers) {
+			layer.classList.remove("shj-izayoi-still");
+			layer.style.removeProperty("--shj-table");
+		}
+	});
+	watcher.observe(bg, { attributes: true, attributeFilter: ["style", "class"], childList: true });
+	watcher.observe(document.body, { childList: true });
+}
+
 function removeAll(selector) {
 	try {
 		const list = document.querySelectorAll(selector);
@@ -244,11 +308,8 @@ function ringShiftX(rect) {
 // 武将牌外侧旋转光圈：以头像（= 武将牌牌面）的中心为中心，旋转 1s。
 // boost 是「画布尺寸 / 牌面尺寸」的倍数——gif 里光圈只占画布 62%/80%，
 // 所以要比“看起来的倍数”再大不少；extraClass 用来挂 gif 内容偏移补偿。
-function ringFx(pid, src, boost, extraClass) {
+function ringFx(rect, src, boost, extraClass) {
 	try {
-		const node = findNode(pid);
-		const avatar = (node && (node.avatar || node)) || null;
-		const rect = rectOf(avatar) || rectOf(node);
 		const host = hostRoot();
 		if (!host || !rect) {
 			return;
@@ -276,11 +337,8 @@ function ringFx(pid, src, boost, extraClass) {
 }
 
 // 从咲夜身上中心点发出、扩散到屏幕外的光圈
-function burstFx(pid, src) {
+function burstFx(rect, src) {
 	try {
-		const node = findNode(pid);
-		const avatar = (node && (node.avatar || node)) || null;
-		const rect = rectOf(avatar);
 		const host = hostRoot();
 		if (!host) {
 			return;
@@ -312,7 +370,7 @@ function burstFx(pid, src) {
 
 // 全场变灰 + 全屏时钟背景（时停期间常驻，由 timeStopEnd 清掉）。
 // ！这两层要垫在武将牌下面（appendBackdrop），否则会把武将牌盖住/一起变灰。
-function grayFx() {
+function grayFx(image) {
 	try {
 		removeAll(".shj-izayoi-gray");
 		removeAll(".shj-izayoi-clock");
@@ -321,7 +379,10 @@ function grayFx() {
 		}
 		const gray = document.createElement("div");
 		gray.className = "shj-izayoi-gray";
-		appendBackdrop(gray);
+		if (!image) gray.classList.add("shj-izayoi-live");
+		shadeBackdrop(gray, image);
+		const veil = document.querySelector("." + OVERLAY_CLASS);
+		if (image && veil && veil.parentNode === gray.parentNode) veil.before(gray);
 		const clock = document.createElement("div");
 		clock.className = "shj-izayoi-clock";
 		const img = document.createElement("img");
@@ -356,6 +417,11 @@ function enterFx(src) {
 // pid 用来定位「哪张武将牌」；opts: { duration, first }
 function timeStop(pid, opts) {
 	ensureStyle();
+	let image;
+	try { image = tableImage(); } catch (e) {}
+	// 先读取中心，再插入各层。避免每个光圈都等一次整桌布局和滤镜合成。
+	const seat = findNode(pid);
+	const rect = rectOf(seat?.avatar) || rectOf(seat);
 	const options = opts && typeof opts === "object" ? opts : { duration: opts };
 	const dur = typeof options.duration === "number" && options.duration > 0 ? options.duration : 1000;
 	// 1) 屏幕抖动：margin 版（动画类，无 transform，见 CSS 顶部的说明）。
@@ -393,7 +459,8 @@ function timeStop(pid, opts) {
 		removeAll("." + OVERLAY_CLASS);
 		const node = document.createElement("div");
 		node.className = OVERLAY_CLASS;
-		appendBackdrop(node);
+		if (options.grey) node.classList.add("shj-izayoi-muted");
+		shadeBackdrop(node, image);
 		setTimeout(function () {
 			try {
 				node.remove();
@@ -416,13 +483,14 @@ function timeStop(pid, opts) {
 	} catch (e) {}
 	// 4) 全场变灰 + 全屏时钟背景（常驻到 timeStopEnd）——只有选项①才开
 	if (options.grey) {
-		grayFx();
+		grayFx(image);
 	}
+	if (image) followTable();
 	// 5) 武将牌外侧旋转光圈 ×2（1s 转一圈，不放大）——可见光圈直径约为牌面的 1.3 / 1.55 倍
-	ringFx(pid, GIF.ring2, 2.0, "shj-izayoi-ring2");
-	ringFx(pid, GIF.ring3, 1.92, "shj-izayoi-ring3");
+	ringFx(rect, GIF.ring2, 2.0, "shj-izayoi-ring2");
+	ringFx(rect, GIF.ring3, 1.92, "shj-izayoi-ring3");
 	// 6) 从咲夜中心扩散到屏幕外的光圈
-	burstFx(pid, GIF.burst);
+	burstFx(rect, GIF.burst);
 	// 7) 每轮首次时停：从屏幕左侧滑入
 	if (options.first) {
 		enterFx(GIF.enter);
