@@ -3,6 +3,47 @@ import { startAutoUpdate } from "../update.js";
 import { EXTENSION_VERSION } from "../version.js";
 import { registerShuoyeTaotaiMode } from "./taotai.js";
 
+// 部分 UI 的离开按钮直接调用 location.reload()，浏览器也会把它标为脚本导航。
+// 只放行真实输入正在分发时的同步操作，不把之后几秒内的自动刷新算作手动操作。
+let shuoyeDeathInput;
+function rememberShuoyeDeathInput(event) {
+    if (event.isTrusted && game.online && game.dead?.includes(game.me) && lib.configOL?.mode === "versus") {
+        shuoyeDeathInput = new WeakRef(event);
+    }
+}
+
+// 仅在本机处理导航。客户端阵亡后仍在收牌局广播，直接刷新会让它提前离开房间。
+function guardShuoyeDeathNavigation(event) {
+    if (!event.cancelable || event.defaultPrevented || event.userInitiated !== false) return;
+    if (event.navigationType !== "reload" && event.navigationType !== "replace") return;
+    if (event.hashChange || event.sourceElement || event.formData || event.downloadRequest != null) return;
+    if (event.destination?.url !== window.location.href || event.destination.sameDocument) return;
+    if (shuoyeDeathInput?.deref()?.eventPhase) return;
+
+    // 本体的主动退出、重启和切换房间走 game.reload()，在导航前已设置 reloading。
+    if (_status.reloading || _status.waitingToReload || _status.over || _status.video) return;
+    if (!_status.connectMode || !_status.gameStarted || !game.online || game.observe || game.ws?.readyState !== 1) return;
+    if (lib.configOL?.mode !== "versus" || (lib.configOL.versus_mode || _status.mode) !== "2v2") return;
+    const me = game.me;
+    if (me?.side == null || !me.isDead?.() || !game.dead?.includes(me)) return;
+    if (game.onlineID != null && String(game.onlineID) !== String(me.playerid)) return;
+    const inPlay = player => player !== me && player?.side != null && player.isIn?.() &&
+        !player.storage?.shuoye_summon && player.name1 !== "shuoye_liixiang" && player.name2 !== "shuoye_liixiang";
+    const remaining = game.players?.filter(inPlay);
+    if (!remaining?.some(p => p.side === me.side) || !remaining.some(p => p.side !== me.side)) return;
+
+    event.preventDefault();
+    console.trace?.("朔夜：已拦截联机 2V2 阵亡观战时的脚本刷新");
+}
+
+function installShuoyeDeathNavigationGuard() {
+    if (typeof window === "undefined" || typeof window.navigation?.addEventListener !== "function" || typeof WeakRef !== "function") return;
+    for (const type of ["click", "touchend", "keydown"]) {
+        window.addEventListener(type, rememberShuoyeDeathInput, { capture: true, passive: true });
+    }
+    window.navigation.addEventListener("navigate", guardShuoyeDeathNavigation);
+}
+
 function scheduleShuoyeUpdate() {
     // 本体在 onfree 时才解除载入超时检测。首次联网和文件核对放到这之后，避免与其他扩展抢占启动时间。
     const check = () => startAutoUpdate(EXTENSION_VERSION);
@@ -11,6 +52,7 @@ function scheduleShuoyeUpdate() {
 }
 
 export async function content(config, pack) {
+    installShuoyeDeathNavigationGuard();
 
     // 【淘汰赛】content 阶段补注册模式（引擎在本阶段前已清空 lib.init.setMode_*）
     try {

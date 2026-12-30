@@ -1319,7 +1319,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 const baseAddSkill = proto.addSkill;
                 const patchedAddSkill = function (skill, checkConflict, nobroadcast, addToSkills) {
                     // 万我只在主机的单次同步调用中传入第五参。绝不按技能名、事件名或玩家名字放行。
-                    const access = typeof skill === "string" ? wanwoAccess(this, skill, arguments[4]) : undefined;
+                    const access = typeof skill === "string" ? wanwoAccess(this, skill, arguments[4], addToSkills === true) : undefined;
                     if (access === false) {
                         refreshSkillDisplay(this);
                         wjLogOnce(this, "no-skill:" + skill, [this, "无法获得技能", "#y【" + get.translation(skill) + "】"]);
@@ -1370,8 +1370,8 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 skillGuardPrototypes.add(proto);
             }
             // 附加、隐藏和临时技能在 addSkill 之前或之外记账，事后拒绝仍会被 getSkills 读到。
-            const canAttach = (player, id, source) => {
-                const access = wanwoAccess(player, id);
+            const canAttach = (player, id, source, group) => {
+                const access = wanwoAccess(player, id, undefined, source === "shuoye_wanhuang" ? group : undefined);
                 if (access !== undefined) return access;
                 if (!lib.skill[id]?.shuoyeXujie) return true;
                 // 真身会先写入封印顺序，再挂附加技，holy() 在实际 addSkill 时才可用。
@@ -1388,7 +1388,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                     const value = args[index];
                     const source = index === 1 ? args[0] : undefined;
                     if (Array.isArray(value)) {
-                        const allowed = value.filter(id => canAttach(this, id, source));
+                        const allowed = value.filter(id => canAttach(this, id, source, value));
                         if (value.length && !allowed.length) return this;
                         if (allowed.length !== value.length) args[index] = allowed;
                     } else if (!canAttach(this, value, source)) return this;

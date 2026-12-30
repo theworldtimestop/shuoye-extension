@@ -1,9 +1,11 @@
 import { lib, game, get, _status } from "noname";
-import { consumeShuoyeBranch } from "./skill.js";
+import { allowWanhuangForm, consumeShuoyeBranch, wanhuangPair } from "./skill.js";
 import { clearSourceCache, prepareSource, showSource, setMoon, sourceName } from "./wanwoFx.js";
 
 const SP = "shuoye_sp_shuoye", WANWO = "shuoye_wanwo";
 const skip = "只获得卡牌";
+const yangSingleSkills = new Set(["shuoye_zuosha", "shuoye_wanhuang", "shuoye_tianheshengmangzhan"]);
+export const wanwoYangNote = "抽到单技能武将时，仅可获得〖坐杀博徒〗、〖万煌〗或〖天河圣芒斩〗。";
 
 // 两个池只在导入时取本包的定义。专属牌数量、衍生归属和已经学过的技能都不改变武将权重。
 const cards = [], sources = [], definitions = new Map();
@@ -25,16 +27,18 @@ const priority = {
     shuoye_weijier: ["shuoye_wj_nashou", "shuoye_wj_jizhong", "shuoye_wj_shijie"],
 };
 
-function sourceSkills(pack, hero) {
+function sourceEntry(pack, hero) {
     const character = pack.character[hero];
     const stock = forms[hero] || character?.skills || character?.[3] || [];
-    return [...new Set([...(priority[hero] || []), ...stock])].filter(id => {
+    const skills = [...new Set([...(priority[hero] || []), ...stock])].filter(id => {
         const info = pack.skill[id];
         if (!stock.includes(id) || !info || !pack.translate[id + "_info"] || id === WANWO || opening.has(id)) return false;
         // 刻魂、噬辉等是明文列在武将牌上的本体技能。辅助标记、音效及隐藏技不参与。
         return !info.hiddenSkill && !info.equipSkill && !info.cardSkill && !info.ruleSkill && !info.sub &&
             (!info.charlotte || id === "shuoye_ht_kehun" || id === "shuoye_ht_shihui");
     });
+    // 按武将牌原有技能数判断。多技能武将扣除开局技、已学技能后可能也只剩一个选项。
+    return { hero, skills, single: stock.length === 1 };
 }
 const owners = new WeakMap();
 const branches = new Map(), derived = new Map();
@@ -177,13 +181,17 @@ export function wanwoXujie(player) {
 
 // true 只放行原生、受保护或本次点选的技能，false 拒绝，undefined 交给原虚界守卫。
 // 凭据按对象引用匹配，只存活于一次同步调用中，在引擎执行 init、钩子与广播前消费。
-export function wanwoAccess(player, id, ticket) {
+export function wanwoAccess(player, id, ticket, attachment) {
     const state = owners.get(player);
     if (!state) return id === WANWO ? false : undefined;
     if (ticket && state.pending?.ticket === ticket && state.pending.id === id) {
-        delete state.pending;
+        // 凭据立即失效，技能名保留到 init 完成，供万煌首次挂载形态时核对来源。
+        delete state.pending.ticket;
         return true;
     }
+    if (attachment && player.skills.includes("shuoye_wanhuang") &&
+        (state.pending?.id === "shuoye_wanhuang" || state.learned.includes("shuoye_wanhuang") || state.stock.includes("shuoye_wanhuang")) &&
+        allowWanhuangForm(player, id, attachment)) return true;
     if (ticket && derived.has(id) && acceptDerived(state, player, id, ticket)) return true;
     if (state.fixed.includes(id) || state.stock.includes(id)) return true;
     const info = lib.skill[id];
@@ -196,6 +204,7 @@ export function wanwoAccess(player, id, ticket) {
 
 function options(entry, player, known) {
     return entry.skills.filter(id => {
+        if (entry.single && lib.shuoyeIf.qumoshi() && !yangSingleSkills.has(id)) return false;
         if (known.has(id) || !lib.skill[id] || lib.skill[id] !== definitions.get(id)) return false;
         if (lib.skill[id].zhuSkill && !player.isZhu) return false;
         if (id === "shuoye_weitelumu_shoudao" && lib.shuoyeIf.qumoshi()) return false;
@@ -264,11 +273,15 @@ async function choose(player, entry, cardName, choices) {
 
 const spentSkills = ["shuoye_zhengfu", "shuoye_chanliuzi_yiti_shijiu"];
 function snapshot(player, state) {
-    return {
+    const data = {
         ids: state.learned.concat(state.derived),
         spent: player.awakenedSkills.filter(id => spentSkills.includes(id) || state.learned.includes(id) || state.derived.includes(id)),
         double: player.skills.includes("shuoye_zhongzhan_effect"),
     };
+    if (state.learned.includes("shuoye_wanhuang")) {
+        data.wanhuang = { yin: !!player.storage.shuoye_wanhuang, hp: player.storage.shuoye_wanhuang_hp };
+    }
+    return data;
 }
 
 function remember(player, state) {
@@ -325,10 +338,19 @@ const wanwo = {
         markcount: (storage, player) => owners.get(player)?.learned.length || 0,
         content(storage, player) {
             const { learned = [], derived = [] } = owners.get(player) || {};
-            return "专属牌与武将分开随机抽取。可选择一个未获得的技能，也可只获得卡牌。<br>已获得：" +
+            return "专属牌与武将分开随机抽取。可选择一个未获得的技能，也可只获得卡牌。" +
+                (lib.shuoyeIf.qumoshi() ? wanwoYangNote : "") + "<br>已获得：" +
                 (learned.map(id => "【" + plain(id) + "】").join("、") || "无") +
                 (derived.length ? "<br>衍生技：" + derived.map(id => "【" + plain(id) + "】").join("、") : "");
         },
+    },
+    syncLearned(player, id) {
+        if (!_status.connectMode || game.online) return;
+        const state = owners.get(player);
+        if (!state?.learned.includes(id)) return;
+        // 万煌切换已由原技能广播，只更新重连数据。坐杀博徒的使用和刷新还要同步给在线客机。
+        if (id === "shuoye_wanhuang") lib.shuoyeRememberSeat(player, WANWO, snapshot(player, state));
+        else if (id === "shuoye_zuosha") remember(player, state);
     },
     // 本体重连只重建武将自带技能。客机只补公开显示，不重新触发技能或抽取。
     shuoyeRestore(player, data) {
@@ -346,6 +368,17 @@ const wanwo = {
         for (const id of learned) if (lib.skill[id]?.shuoyeXujie) state.fixed.add(id);
         player.skills.addArray([WANWO, ...learned, ...state.derived]);
         if (double) player.skills.add("shuoye_zhongzhan_effect");
+        if (learned.includes("shuoye_zuosha")) {
+            player.skills.addArray(["shuoye_zuosha_refresh", "shuoye_zuosha_bufftimer"]);
+            if (!spent.includes("shuoye_zuosha") && player.awakenedSkills.includes("shuoye_zuosha")) player.restoreSkill("shuoye_zuosha", true);
+        }
+        if (learned.includes("shuoye_wanhuang") && data.wanhuang) {
+            const { yin, hp } = data.wanhuang;
+            player.storage.shuoye_wanhuang = yin;
+            player.storage.shuoye_wanhuang_hp = hp;
+            player.additionalSkills.shuoye_wanhuang = wanhuangPair(yin);
+            player.markSkill("shuoye_wanhuang", null, null, true);
+        }
         // 本体 awakenSkill 只修改本机，客机不能把已结束的使命显示成仍可发动。
         for (const id of spent) {
             if ((spentSkills.includes(id) || learned.includes(id) || state.derived.includes(id)) &&
@@ -414,9 +447,9 @@ export function installWanwo(pack) {
     }
     for (const hero of new Set([...Object.keys(pack.character), ...Object.keys(forms)])) {
         if (hero === SP) continue;
-        const skills = sourceSkills(pack, hero);
-        for (const id of skills) definitions.set(id, pack.skill[id]);
-        sources.push({ hero, skills });
+        const entry = sourceEntry(pack, hero);
+        for (const id of entry.skills) definitions.set(id, pack.skill[id]);
+        sources.push(entry);
     }
     watchCharacters(lib.element.Player.prototype);
 }

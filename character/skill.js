@@ -22,6 +22,28 @@ export function consumeShuoyeBranch(receipt, player, id) {
     return true;
 }
 
+// 万煌在初始化和切换形态时通过 addAdditionalSkill 换掉整组技能。
+// 本体先登记数组，再逐个 addSkill(..., true) 启用。授权只覆盖这次同步调用。
+const wanhuangForms = new WeakMap();
+export function wanhuangPair(yin) {
+    return yin ? ["shuoye_huanyu", "shuoye_lieqing"] : ["shuoye_poye", "shuoye_xinghuo"];
+}
+function applyWanhuangForm(player, yin) {
+    const pair = wanhuangPair(yin);
+    wanhuangForms.set(player, { pair, pending: new Set(pair) });
+    try {
+        player.addAdditionalSkill("shuoye_wanhuang", pair);
+    } finally {
+        wanhuangForms.delete(player);
+    }
+}
+export function allowWanhuangForm(player, id, attachment) {
+    const form = wanhuangForms.get(player);
+    if (!form || !form.pending.has(id)) return false;
+    if (attachment === form.pair) return true;
+    return attachment === true && player.additionalSkills?.shuoye_wanhuang?.at(-1) === id && form.pending.delete(id);
+}
+
 function clearShuoyeStorage(player, skill) {
     if (_status.postReconnect?.shuoyeSeat) lib.shuoyeRememberSeat(player, skill, null);
     if (!player.hasStorage(skill)) return;
@@ -21131,6 +21153,7 @@ shuoye_diedai: {
             player.logSkill("shuoye_zuosha");
             player.awakenSkill("shuoye_zuosha");
             player.storage.shuoye_zuosha_countdown = 7;
+            lib.skill.shuoye_wanwo?.syncLearned(player, "shuoye_zuosha");
             await S.lottery(player);
         },
         shouldGamble(player, trigger) {
@@ -21392,6 +21415,7 @@ shuoye_diedai: {
             if (data.tier3.length >= 2) {
                 delete player.storage.shuoye_zuosha_countdown;
                 player.restoreSkill("shuoye_zuosha");
+                lib.skill.shuoye_wanwo?.syncLearned(player, "shuoye_zuosha");
                 player.popup("坐杀博徒");
                 game.log(player, "触发了至少两个「3」效果，", "#g坐杀博徒", "已刷新");
             }
@@ -21849,6 +21873,7 @@ shuoye_diedai: {
             if (left <= 0) {
                 delete player.storage.shuoye_zuosha_countdown;
                 player.restoreSkill("shuoye_zuosha");
+                lib.skill.shuoye_wanwo?.syncLearned(player, "shuoye_zuosha");
                 lib.shuoyeScene(player, "pulse");
                 player.popup("坐杀博徒");
                 game.log(player, "的", "#g坐杀博徒", "已刷新");
@@ -33727,8 +33752,9 @@ shuoye_shanxian: {
             } catch (e) {}
             // 形态技能组
             try {
-                player.addAdditionalSkill(skill, yin ? ["shuoye_huanyu", "shuoye_lieqing"] : ["shuoye_poye", "shuoye_xinghuo"]);
+                applyWanhuangForm(player, yin);
             } catch (e) {}
+            lib.skill.shuoye_wanwo?.syncLearned(player, "shuoye_wanhuang");
             // 体力上限与体力都换成目标形态记录的数值
             try {
                 game.broadcastAll(function (p, hp, maxHp) {
@@ -33807,7 +33833,7 @@ shuoye_shanxian: {
             }
             player.storage[skill] = !!player.storage[skill];
             try {
-                player.addAdditionalSkill(skill, player.storage[skill] ? ["shuoye_huanyu", "shuoye_lieqing"] : ["shuoye_poye", "shuoye_xinghuo"]);
+                applyWanhuangForm(player, player.storage[skill]);
             } catch (e) {}
             // 标记由 addSkill 根据 mark:true 自动挂载，这里不再重复 markSkill（init 时节点可能未就绪）
         },
