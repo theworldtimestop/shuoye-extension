@@ -1,19 +1,35 @@
 import { PI, TAU, sin, cos, mix, frac, smooth, tint, stage } from "./painter.js";
 const gold="#ffc85c",cream="#fff1c7",blue="#8ae9ff",fire="#ff5030",white="#fffcfc";
+// 助械、装备联动和集才共用齿形。只存矢量轮廓，金属渐变、旋转和缩放仍按当帧合成。
+const gears=new Map();
+function gearOutline(teeth){
+    if(gears.has(teeth))return gears.get(teeth);
+    const edge=new Path2D(),marks=new Path2D();
+    edge.moveTo(87,0);
+    for(let j=0;j<teeth;j++){
+        for(const [s,r] of [[.12,87],[.19,99],[.55,99],[.65,87],[1,87]]){
+            const a=TAU*(j+s)/teeth;
+            edge.lineTo(cos(a)*r,sin(a)*r);
+        }
+    }
+    edge.closePath();
+    for(let i=0;i<teeth*2;i++){
+        const a=i*PI/teeth;
+        marks.moveTo(cos(a)*80,sin(a)*80);
+        marks.lineTo(cos(a)*84,sin(a)*84);
+    }
+    const shape={edge,marks};
+    gears.set(teeth,shape);
+    return shape;
+}
 function cog(d,x,y,r,teeth,rotation,bevel=false){
-    const {c,at,ring,gradient,poly,line,dot,glow,star,low}=d;
+    const {at,ring,gradient,glyph,line,dot,glow,star,low}=d;
     at(x,y,rotation,r/100,()=>{
         const metal=gradient(-85,-75,85,65,"#542b15",gold,cream,"#ae551d","#ffe1a2","#77401a");
         const face=gradient(0,-94,0,91,"#191c36","#365264","#1e1c31","#35262a");
-        const contour=[];
-        for(let j=0;j<teeth;j++){
-            for(const [s,r] of [[0,87],[.12,87],[.19,99],[.55,99],[.65,87]]){
-                const a=TAU*(j+s)/teeth;
-                contour.push(cos(a)*r,sin(a)*r);
-            }
-        }
-        poly(contour,metal,"#27131d",3.8);
-        poly(contour,null,cream,1.28);
+        const {edge,marks}=gearOutline(teeth);
+        glyph(edge,metal,"#27131d",3.8);
+        glyph(edge,null,cream,1.28);
         dot(0,0,77,face);ring(0,0,78,"#5b3217",3);
         ring(0,0,73,gold,1.32);ring(0,0,65,"#4f8299",1.1);
         for(let i=0;i<6;i++){
@@ -23,9 +39,7 @@ function cog(d,x,y,r,teeth,rotation,bevel=false){
                 line(61,-4,28,14,cream,1.1);dot(71,-3,3,"#1b1e33");dot(71,-3,1.4,cream);
             });
         }
-        if(!low)for(let i=0;i<teeth*2;i++){
-            const a=i*PI/teeth;line(cos(a)*80,sin(a)*80,cos(a)*84,sin(a)*84,"#a25f27",.9);
-        }
+        if(!low)glyph(marks,null,"#a25f27",.9);
         dot(0,0,28,metal);dot(0,0,21,"#1a2543");
         ring(0,0,15,blue,1.9);
         glow(0,0,41,blue,.83);star(0,0,14,white);

@@ -20,11 +20,10 @@ function particle(i){
 }
 const pearl='#fffce9',ice='#ccffff',gold='#ffd376',ink='#090c28',white='#ffffff';
 const contours=new Map(),glows=new Map(),registry=new Map();
-// 这批矢量画面在部分 Chromium 环境合成时会同时丢失上下文。
-// 主画布和光晕贴图都在本地栅格化，避免 drawImage 又引入加速纹理。
+// 牌面技能的画布很小。主画布与预绘光晕使用同一后端，避免首播才提交大量矢量笔画。
 const rasterKeys=new Set(['infinity','sunLance','sunWings','moonWings','plume','ivoryDragon']);
 const rasterGlows=new Map();
-export function localRaster(key){return rasterKeys.has(key)}
+export function localRaster(key){return rasterKeys.has(key)||typeof key==='string'&&key.startsWith('sy:')}
 function register(times,draw,glowCache=glows){
     for(const [key,duration] of Object.entries(times))
         registry.set(key,{duration,draw,glowCache:localRaster(key)?rasterGlows:glowCache});

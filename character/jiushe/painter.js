@@ -10,22 +10,22 @@ export const frac=x=>x-Math.floor(x);
 export const tint=(hex,a)=>hex+Math.round(clamp(a)*255).toString(16).padStart(2,"0");
 const paths=new Map();
 function shape(d){
+    if(typeof d!=="string")return d;
     let p=paths.get(d);
     if(!p){p=new Path2D(d);if(paths.size<240)paths.set(d,p);}
     return p;
 }
-// 万我的小画布走本地栅格，光晕也留在同一种画布上，避免首次跨设备拷贝。
-const bulbs=new Map(),giftBulbs=new Map();
-function bulb(color,raster){
-    const cache=raster?giftBulbs:bulbs;
-    if(cache.has(color))return cache.get(color);
+// 贴图只画一次。预绘、局部演出和万我共用本地光晕，不从加速画布同步回读。
+const bulbs=new Map();
+function bulb(color){
+    if(bulbs.has(color))return bulbs.get(color);
     const node=document.createElement("canvas");
     node.width=node.height=160;
-    const c=node.getContext("2d",raster?{willReadFrequently:true}:undefined),g=c.createRadialGradient(80,80,0,80,80,80);
+    const c=node.getContext("2d",{willReadFrequently:true}),g=c.createRadialGradient(80,80,0,80,80,80);
     for(const [s,k] of [[0,1],[.07,.91],[.2,.56],[.42,.23],[.68,.06],[1,0]])g.addColorStop(s,tint(color,k));
     c.fillStyle=g;c.fillRect(0,0,160,160);
-    if(raster&&cache.size>=24)cache.delete(cache.keys().next().value);
-    if(cache.size<110)cache.set(color,node);
+    if(bulbs.size>=110)bulbs.delete(bulbs.keys().next().value);
+    bulbs.set(color,node);
     return node;
 }
 // 按曲线法线计算笔锋。正向立即画，逆向复用一份坐标，避免每一笔都反转和拼接数组。
@@ -97,7 +97,7 @@ export function stage(c,o){
         if(k<.005||r<.1||ry<.1)return;
         const a=c.globalAlpha,b=c.globalCompositeOperation;
         c.globalAlpha=a*clamp(k);c.globalCompositeOperation=blend;
-        c.drawImage(bulb(col,o.raster),x-r,y-ry,r*2,ry*2);
+        c.drawImage(bulb(col),x-r,y-ry,r*2,ry*2);
         c.globalCompositeOperation=b;c.globalAlpha=a;
     }
     function star(x,y,r,col,a=0,narrow=1){

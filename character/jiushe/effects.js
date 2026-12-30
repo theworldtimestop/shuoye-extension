@@ -7,7 +7,7 @@ import { purpleStamp, purpleImpact } from "./arcana.js";
 import { meteorImpact, primeMeteor, flashMeteor, warmMeteor } from "./celestial.js";
 
 // 只广播角色和可序列化的数值，由每台机器根据自己的座次和缩放定位。
-let layer, surface, raf, frameTime=0;
+let layer, surface, raf, mountedView, frameTime=0;
 const shots=[];
 // 与灭霸的宝石一样，只等飞行的 440ms。尾光沿用原来的时长，不占用结算。
 const meteorFlight=440;
@@ -96,6 +96,53 @@ function anchor(p,box){
     if(!seen(el))return [box.width*.5,box.height*.45];
     const rect=el.getBoundingClientRect();
     return [rect.left+rect.width*.5-box.left,rect.top+rect.height*.48-box.top];
+}
+// 同灭霸的宝石一样，按实际落点分配画布。半径用画笔的 960×560 坐标，包含尾光。
+// 只缩小需要合成的矩形。画笔仍使用整桌坐标，跨座位的轨迹和角色大小不变。
+const aroundSource={
+    genius:228,swap:214,trust:260,block:260,morph:305,flood:250,u:268,ascend:346,
+    limit:416,infinity:416,octet:375,return:375,together:390,restore:390,dream:306,
+    paradise:368,dawn:405,
+};
+const aroundTarget={craft:242,adapt:240,grudge:278,tears:313,reflect:305,petal:385,eye:314,summon:485};
+const acrossSeats={
+    equal:232,grotto:242,machine:298,seal:274,river:302,yin:285,wind:296,luo:306,
+    before:266,after:266,winter:392,border:385,
+};
+const remoteSparks=new Set(["swap","river","grudge","wind","luo","dream","reflect","octet","return",
+    "together","restore","winter","petal","border","summon","paradise"]);
+function seatFrame(s,box){
+    const key=s.key,r=aroundSource[key]||aroundTarget[key]||acrossSeats[key];
+    if(!r)return;
+    const {width:w,height:h}=box;
+    const old=s.view;
+    // 交换座位时重取落点，平时只看座号，避免逐帧触发布局计算。
+    if(old&&old.box.width===w&&old.box.height===h&&old.source===position(s.p)&&
+        s.ts.every((p,i)=>old.seats[i]===position(p)))return old;
+    const a=anchor(s.p,box),targets=s.ts.map(p=>p===s.p?a:anchor(p,box)),b=targets[0]||a;
+    const z=Math.min(1.8,Math.max(.48,Math.min(w/960,h/560)));
+    let left=w,right=0,top=h,bottom=0;
+    function include([x,y],radius){
+        const d=Math.ceil(radius*z)+2;
+        left=Math.min(left,x-d);right=Math.max(right,x+d);
+        top=Math.min(top,y-d);bottom=Math.max(bottom,y+d);
+    }
+    if(key==="equal"){
+        // 墨录的墨圈和玉衡只在两人中点，两端只有半径 63 的光环和弯曲的连线。
+        include(a,74);include(b,74);
+        include([(a[0]+b[0])/2,(a[1]+b[1])/2],r);
+    }else{
+        if(!aroundTarget[key])include(a,r);
+        if(!aroundSource[key])include(b,r);
+    }
+    // 符蛊逐个送符。水镜、星翼等在其他目标处另有火花。
+    if(key==="seal"||remoteSparks.has(key)){
+        for(let i=1;i<targets.length;i++)include(targets[i],key==="seal"?160:112);
+    }
+    left=Math.max(0,Math.floor(left));top=Math.max(0,Math.floor(top));
+    const width=Math.min(w,Math.ceil(right))-left,height=Math.min(h,Math.ceil(bottom))-top;
+    if(width<=0||height<=0)return;
+    return s.view={a,targets,box,left,top,width,height,source:position(s.p),seats:s.ts.map(position)};
 }
 // 孙悟空的近景共用一块画布，连播时不在头像和全屏之间反复更换尺寸。
 function staffBox(s,mount=true){
@@ -206,7 +253,7 @@ function clearStage(){
     if(raf)cancelAnimationFrame(raf);
     raf=0;shots.length=0;frameTime=0;lateFrames=0;thin=false;
     layer?.remove();
-    layer=surface=null;
+    layer=surface=mountedView=null;
 }
 function tick(now){
     raf=0;
@@ -235,26 +282,32 @@ function tick(now){
     }
     frameTime=now;
     const local=first.local&&(shots.length===1||monkey&&shots.every(s=>s.local&&s.p===first.p))&&staffBox(first);
-    if(!local&&layer.style.transform){
-        layer.style.width="100vw";layer.style.height="100vh";layer.style.transform="";
-    }
     // 命中时血条、标记和震动都在变化。沿用飞行末帧的坐标，不追着震动中的立绘跑。
     const fixed=shots.length===1&&first.landed&&first.frame;
-    const box=local?null:fixed?.box||layer.getBoundingClientRect(),w=local?960:box.width,h=local?560:box.height;
+    const box=local?null:fixed?.box||{left:0,top:0,width:innerWidth,height:innerHeight};
+    const w=local?960:box.width,h=local?560:box.height;
     if(!w||!h){clearStage();return;}
+    const view=!local&&shots.length===1&&seatFrame(first,box);
+    if(!local&&mountedView!==view){
+        layer.style.width=view?view.width+"px":"100vw";
+        layer.style.height=view?view.height+"px":"100vh";
+        layer.style.transform=view?"translate("+view.left+"px,"+view.top+"px)":"";
+    }
+    mountedView=local||view;
     // 限制高分辨率机器的总像素。连触发只复用一个画布和一条 RAF。
     // 跨座位的棍影仍按桌面坐标命中，限制实际分配的像素。降档时只减细节，不再重建画布。
     const limit=meteor ? (low?500000:1080000) : monkey ? (low?480000:860000)
         : purple||thin ? (low||thin?620000:1080000) : (low?940000:2750000);
-    const width=local?local.width:w,height=local?local.height:h;
+    const width=local?local.width:view?view.width:w,height=local?local.height:view?view.height:h;
     const density=local ? local.size*Math.min(window.devicePixelRatio||1,low?1:1.25)
         : Math.min(window.devicePixelRatio||1,low||thin&&!monkey?1:1.5);
     const d=Math.min(density,Math.sqrt(limit/(width*height)));
     const wi=Math.round(width*d),hi=Math.round(height*d);
     if(layer.width!==wi)layer.width=wi;
     if(layer.height!==hi)layer.height=hi;
-    surface.setTransform(d,0,0,d,local?(wi-w*d)/2:0,local?(hi-h*d)/2:0);
-    surface.clearRect(0,0,w,h);
+    surface.setTransform(1,0,0,1,0,0);
+    surface.clearRect(0,0,wi,hi);
+    surface.setTransform(d,0,0,d,local?(wi-w*d)/2:view?-view.left*d:0,local?(hi-h*d)/2:view?-view.top*d:0);
     // 自身引爆时，上下家可能也是下一处引爆点。每帧对同一座位只读取一次布局。
     const points=new Map();
     const point=p=>{
@@ -271,7 +324,7 @@ function tick(now){
             t=s.landed?Math.max(meteorImpact,t):Math.min(approach,t);
         }
         if(t>0){
-            const cached=s.landed&&s.frame;
+            const cached=view||s.landed&&s.frame;
             const a=cached?cached.a:point(s.p),targets=cached?cached.targets:s.ts.map(point);
             if(s.cue&&!cached)s.frame={box,a,targets};
             surface.save();
@@ -389,7 +442,8 @@ function queueShot(key,p,ts,n,wave,compose=true){
         layer.style.cssText="position:fixed;inset:0;width:100vw;height:100vh;z-index:11000;pointer-events:none;background:transparent!important;contain:strict;visibility:hidden";
         // 本体可给 body 单独缩放。以视口为根，与武将的 getBoundingClientRect 坐标一致。
         document.documentElement.appendChild(layer);
-        surface=layer.getContext("2d",{alpha:true});
+        const near=!!(aroundSource[key]||aroundTarget[key]||acrossSeats[key]);
+        surface=layer.getContext("2d",{alpha:true,willReadFrequently:near});
         if(!surface){clearStage();return;}
     }
     const now=performance.now(), targets=ts.filter(Boolean);
@@ -407,6 +461,7 @@ function queueShot(key,p,ts,n,wave,compose=true){
     }
     if(dupe){
         dupe.ts=[...new Set([...dupe.ts,...targets])];dupe.n=n;
+        dupe.view=null;
         return;
     }
     const seed=seedOf(key);

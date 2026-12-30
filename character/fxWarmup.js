@@ -63,7 +63,8 @@ function surface(w, h) {
     const canvas = document.createElement("canvas");
     canvas.width = w;
     canvas.height = h;
-    return canvas.getContext("2d");
+    // 小样只供本机预绘。避免首次把离屏图送往显卡时与桌面发牌争用合成队列。
+    return canvas.getContext("2d", { willReadFrequently: true });
 }
 
 // 和无限手套一样，将建图、字形和贴图合成拆给不同的空闲帧。用同样的笔刷、画质和缓存。
@@ -88,7 +89,7 @@ function* prepare(id, custom) {
         sample.drawImage(sheet.canvas, 0, 0, 32, 32);
         yield;
     }
-    if (hero === "yuji" || hero === "ink") yield* primeInk(light);
+    if (hero === "yuji" || hero === "ink") yield* primeInk(light, hero === "ink" ? sheet : null);
     if (hero === "satoru") {
         purpleStamp();
         yield;
@@ -97,7 +98,9 @@ function* prepare(id, custom) {
         primeMeteor();
         yield;
     }
-    for (const key of icon || tracks[hero]) {
+    // 集才可由场上第一张基本牌触发，早于自己的出牌阶段。
+    const scenes = icon || tracks[hero];
+    for (const key of hero === "moon" ? new Set(["genius", ...scenes]) : scenes) {
         // 孙悟空的开局领牌和变牌已有专门预绘，近景棍端共用同一份贴图。
         if (hero === "wukong" && key !== "sky" && key !== "sage") continue;
         if (icon) {
@@ -124,9 +127,9 @@ function schedule() {
         document.addEventListener("visibilitychange", resume, { once: true });
         cancel = () => document.removeEventListener("visibilitychange", resume);
     } else if (typeof requestIdleCallback === "function" && typeof cancelIdleCallback === "function") {
-        // 繁忙的桌面可能每次都只剩一两毫秒。让出当前帧时不能反复重置同一批的超时。
+        // 高刷新率的桌面每帧可能只剩一两毫秒。不要反复重置同一批的超时。
         const now = performance.now();
-        if (!due) due = now + 160;
+        if (!due) due = now + 48;
         const token = requestIdleCallback(step, { timeout: Math.max(1, Math.ceil(due - now)) });
         cancel = () => cancelIdleCallback(token);
     } else {
@@ -144,7 +147,7 @@ function step(deadline) {
     if (!pending.size) return;
     if (document.hidden) return schedule();
     const forced = !deadline || deadline.didTimeout || performance.now() >= due;
-    if (!forced && deadline.timeRemaining() < 3) return schedule();
+    if (!forced && deadline.timeRemaining() < 1.5) return schedule();
     due = 0;
     const until = performance.now() + 2;
     // 多人同时上场时轮流准备，不让一个角色占满整个队列。
@@ -161,7 +164,7 @@ function step(deadline) {
         } catch (err) {
             console.warn("[朔夜] 特效预绘失败，保留实时绘制", id, err);
         }
-    } while (pending.size && performance.now() < until && (forced || deadline.timeRemaining() > 3));
+    } while (pending.size && !forced && performance.now() < until && deadline.timeRemaining() > 2);
     if (pending.size) schedule();
     else sheet = sample = null;
 }
@@ -182,7 +185,30 @@ export function queueSeatFx(id, custom) {
 }
 function stillPresent(id) {
     if (Object.hasOwn(skillScenes, id)) return game.players.some(p => p.hasSkill?.(id));
+    if (id.startsWith("art:")) id = id.slice(4);
     return game.players.some(p => p.name === id || p.name1 === id || p.name2 === id);
+}
+// 普通牌面特效只查该武将的固有技能。与同一武将的视频、专属演出分开去重。
+function primeSkillArt(id) {
+    const job = "art:" + id;
+    if (!enabled(id) || _status.over || finished.has(job) || pending.has(job)) return;
+    const hero = lib.character?.[id], skills = hero?.skills || hero?.[3];
+    if (!Array.isArray(skills) || !skills.length) return;
+    const ready = () => {
+        const art = lib.shuoyeArt;
+        if (!art?.duration || !stillPresent(job)) return;
+        const keys = skills.map(skill => "sy:" + skill).filter(key => art.duration(key));
+        if (!keys.length) return;
+        queueSeatFx(job, function* (ctx, sample, light) {
+            for (const key of keys) {
+                art.paint(ctx, key, .46, { light, lean: light, raster: true, ticks: 1, angle: -.55 });
+                sample.drawImage(ctx.canvas, 0, 0, 32, 32);
+                yield;
+            }
+        });
+    };
+    const loaded = lib.shuoyeSkillArtReady || lib.shuoyeHeroModule?.then(() => lib.shuoyeSkillArtReady);
+    Promise.resolve(loaded).then(ready).catch(err => console.warn("[朔夜] 技能画法预绘未就绪", id, err));
 }
 function primeScene(player, id) {
     if (typeof document === "undefined" || !game.players.includes(player) || !enabled(id)) return;
@@ -194,6 +220,7 @@ function primeSeat(player) {
     for (const id of new Set([player.name, player.name1, player.name2])) {
         if (typeof id !== "string") continue;
         if (id.startsWith("syjs_") && Object.hasOwn(tracks, id.slice(5))) queueSeatFx(id);
+        if (id.startsWith("shuoye_")) primeSkillArt(id);
         if (Object.hasOwn(special, id)) primeScene(player, id);
     }
 }
@@ -209,6 +236,12 @@ export function installFxWarmup(pack) {
         if (info && !info.init && !info.limited) info.init = primeSeat;
     }
     if (!lib.onover.includes(reset)) lib.onover.push(reset);
+    // 客机还原座位时可能只执行 Player.init，不执行技能的 init。两个入口共用去重队列。
+    const proto = lib.element?.Player?.prototype;
+    if (proto) {
+        const inits = proto.inits ??= [];
+        if (!inits.includes(primeSeat)) inits.push(primeSeat);
+    }
     const hooks = lib.hooks?.addSkillCheck;
     if (hooks && !hooks.includes(primeVideoSeat)) hooks.push(primeVideoSeat);
 }

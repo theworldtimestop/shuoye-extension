@@ -203,7 +203,14 @@ function inkBand(low,dir,i){
     }
     return lines[i];
 }
-export function* primeInk(low){
+export function* primeInk(low,pen){
+    // 墨录可能在第一张锦囊时发动。先栅格化“衡”，不用等两套墨圈全部就绪。
+    if(pen){
+        pen.setTransform(1,0,0,1,0,0);
+        const d=stage(pen,{w:960,h:560,t:.5,a:[0,0],b:[0,0]});
+        d.text("衡",96,56,25,paper);
+        yield;
+    }
     for(let i=0;i<(low?6:11);i++){
         inkBand(low,-1,i);
         inkBand(low,1,i);
