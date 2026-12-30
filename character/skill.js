@@ -23791,7 +23791,12 @@ shuoye_diedai: {
                 const pos = get.position(card);
                 if (pos === "e" || pos === "j") return;
                 const color = get.color(card, false);
-                if (color === "red" || color === "black") range[1] = 1;
+                if (color !== "red" && color !== "black") return;
+                const info = get.info(card);
+                if (info?.notarget || info?.toself) return;
+                // 万箭、南蛮的默认范围为 [-1, -1]。只改上限会允许不选目标就确认。
+                if (range[0] === -1) range[0] = 1;
+                range[1] = 1;
             },
         },
         ai: {
@@ -42643,6 +42648,42 @@ function shuoyeLantianInstallView() {
 shuoyeSgjInstallPrefix();
 shuoyeLantianInstallView();
 
+// 十周年 UI 的自动选择与本体确认在同一次检查里执行。等人点选，检查结束后恢复其他选择。
+function shuoyeLongqiWaitForClick(event) {
+    if (event.noAutoSelect !== undefined) return;
+    event.noAutoSelect = true;
+    queueMicrotask(() => { delete event.noAutoSelect; });
+}
+
+// 龙契只在本人主动点牌或点人时省略确认。出牌、救援仍由引擎检查牌和目标是否合法。
+function shuoyeLongqiQuickUse(event, check) {
+    if (!check?.auto || event !== _status.event || _status.auto || event.name !== "chooseToUse" ||
+        (event.type !== "phase" && event.type !== "dying") || event.skill || event.manualConfirm || !event.isMine()) return false;
+    const { cards, targets } = ui.selected;
+    const player = event.player;
+    if (!cards.length && event.type === "dying") {
+        // 救援提示刚打开时还没暂停，不让 UI 抢先替玩家选定第一张桃。
+        if (!player.storage.shuoye_longqi && player.hasSkill("shuoye_longqi") &&
+            player.getCards("h").some(c => c.classList.contains("selectable") && get.name(c, player) === "tao")) {
+            shuoyeLongqiWaitForClick(event);
+        }
+        return false;
+    }
+    if (cards.length !== 1 || targets.length > 1 || !player.hasSkill("shuoye_longqi")) return false;
+    const card = cards[0];
+    if (get.position(card) !== "h") return false;
+    const name = lib.skill.shuoye_longqi.mod.cardname(card, player);
+    if (!name || name !== get.name(card, player) || lib.card[name]?.manualConfirm) return false;
+    const single = event.type === "phase" && (name === "wanjian" || name === "nanman");
+    if (single && !targets.length) {
+        shuoyeLongqiWaitForClick(event);
+        return false;
+    }
+    if (!check.ok || !_status.paused || !_status.clicked || targets.length !== 1) return false;
+    if (name === "tao") return targets[0] === (event.type === "dying" ? event.dying : player);
+    return single && targets[0] !== player;
+}
+
 // ===== 【宁论】所有选择框都要保留“确定”按钮 =====
 // 本体 checkEnd 的 autoConfirm（library/hooks/index.js:185-203）在「单选」时会自动确认：
 // 只要有 ok && auto && auto_confirm 就 ui.click.ok()，而 auto 只在 range[0]!=range[1] 或 >1 时才为 false
@@ -42668,6 +42709,10 @@ function shuoyeInstallNoAutoConfirm() {
         list[index] = function autoConfirm(event, ...args) {
             if (event && event.noAutoConfirm) {
                 return;
+            }
+            if (shuoyeLongqiQuickUse(event, args[0])) {
+                // 仅覆盖本次原版确认钩子的参数，保留拖拽、触屏保护和全局设置。
+                args[0] = { ...args[0], autoConfirm: true, auto_confirm: true };
             }
             return old.call(this, event, ...args);
         };

@@ -275,6 +275,12 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             delete player._shuoyeXujie;
             return lib.shuoyeWj.isXujie(player);
         },
+        // 与引擎 filterCard 一样按当前牌名判断。龙契能把实体闪变成万箭，也能把杀变成闪。
+        // 响应时引擎已核对所需牌名，forceEnable 允许带禁用标记的闪正常响应。
+        xujieCardEnabled(card, player, event) {
+            if (!player || !lib.shuoyeWj.isXujie(player)) return;
+            if (event === "forceEnable" || !get.info(card)?.notarget) return true;
+        },
         // damage() 已解析显式及隐式来源，尚未进入 damageBefore。
         protectDamage(evt) {
             if (!evt || evt.name !== "damage" || evt._wjProtected || !this.isXujie(evt.source)) return;
@@ -590,7 +596,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 // 但放进【能】等于把【阎魔刀】这些锁在武将牌上（离区回手、不计手牌上限全部失效）
                 if (lib.shuoyeWj.isMarkedEquip(card) || lib.shuoyeWj.equipOrder.includes(get.name(card))) return false;
                 try {
-                    const info = get.info(card, false);
+                    const info = get.info(card);
                     if (!info) return false;
                     if (info.notarget) return true;
                     return typeof player.hasUseTarget == "function" ? player.hasUseTarget(card) : true;
@@ -1132,11 +1138,7 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
                 const baseEnabled = lib.filter.cardEnabled;
                 const patchedEnabled = function (card, player, event) {
                     try {
-                        if (player && W.isXujie(player)) {
-                            const info = get.info(card, false);
-                            // 与 mod 层保持一致：无需目标的牌（闪、无懈…）不定向放行
-                            if (!info || !info.notarget) return true;
-                        }
+                        if (W.xujieCardEnabled(card, player, event)) return true;
                     } catch (e) {}
                     return baseEnabled.apply(this, arguments);
                 };
@@ -2178,18 +2180,8 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
         // 保留引擎自身规则，否则会出现“出牌阶段能点闪”“桃能给别人”这类怪事；
         // 出杀次数（cardUsable）也不在本层，与规则一致。
         mod: {
-            cardEnabled(card, player, event) {
-                if (!lib.shuoyeWj.isXujie(player)) return;
-                const info = get.info(card, false);
-                if (info && info.notarget) return;
-                return true;
-            },
-            cardEnabled2(card, player, event) {
-                if (!lib.shuoyeWj.isXujie(player)) return;
-                const info = get.info(card, false);
-                if (info && info.notarget) return;
-                return true;
-            },
+            cardEnabled: lib.shuoyeWj.xujieCardEnabled,
+            cardEnabled2: lib.shuoyeWj.xujieCardEnabled,
             // 濒死救援（绕过完杀这类“他人不能用桃救”的封锁）
             cardSavable(card, player, target) {
                 if (lib.shuoyeWj.isXujie(player)) return true;
@@ -2209,8 +2201,8 @@ if (!lib.shuoyeWj) lib.shuoyeWj = {};
             // 所以桃/酒/桃园结义/五谷丰登/铁索连环这类本来就能包含自己的牌不受影响。
             targetEnabled(card, player, target) {
                 if (!lib.shuoyeWj.isXujie(player)) return;
-                const info = get.info(card, false);
-                if (info && info.toself) return;
+                const info = get.info(card);
+                if (info?.toself || info?.notarget) return;
                 if (target && target === player) return;
                 return true;
             },
