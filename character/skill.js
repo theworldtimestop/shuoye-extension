@@ -7306,6 +7306,9 @@ function shuoyeDressSlots(machine) {
     sheet.addEventListener("error", reveal);
     timer = setTimeout(reveal, 88);
 }
+// 此身即无间只需本回合、持有技能期间的弃牌。不要把实体牌挂进会被同步的玩家 storage。
+const wujianDiscards = new WeakMap();
+const wujianTypes = ["basic", "trick", "equip"];
 const skills = {
     //怒涛沧岚
 //#noname-kit-begin skill:shuoye_canghai
@@ -25380,40 +25383,47 @@ shuoye_diedai: {
         nobracket: true,
         forced: true,
         popup: false,
-        group: ["shuoye_cishenjiwujian_reset"],
+        usable: 1,
+        onremove(player) {
+            // 高羽等临时获得者到期时，引擎只调用主技能的 onremove。
+            wujianDiscards.delete(player);
+        },
         trigger: {
             global: ["cardsDiscardAfter", "loseAfter", "loseAsyncAfter"],
         },
         filter(event, player) {
-            if (player.storage["shuoye_cishenjiwujian_done"]) {
-                return false;
+            // 引擎在 filter 之后才检查次数、禁技和禁止触发的角色，先排除这些情况再记牌。
+            if (!event.cards?.length || player.getStat("triggerSkill")?.shuoye_cishenjiwujian ||
+                event._notrigger?.includes(player) || player.isTempBanned("shuoye_cishenjiwujian")) return false;
+            const turn = player.getHistory();
+            let record = wujianDiscards.get(player);
+            let entered = false;
+            for (const card of event.cards) {
+                // true 区分处理区和弃牌堆。牌离堆后仍算进过，但不能再被获得。
+                if (get.position(card, true) !== "d") continue;
+                const type = get.type2(card, false);
+                if (!wujianTypes.includes(type)) continue;
+                if (record?.turn !== turn) {
+                    record = { turn, byType: new Map() };
+                    wujianDiscards.set(player, record);
+                }
+                // 同一批牌可能经过多次筛选，或同时上报 lose 和 loseAsync。按实体去重并保留入堆顺序。
+                if (!record.byType.has(type)) record.byType.set(type, new Set());
+                record.byType.get(type).add(card);
+                entered = true;
             }
-            // 必须真正在弃牌堆（d）；处理区/使用区传 true 会返回 o，不会把「使用中的牌」误判为进弃牌堆
-            return (event.cards || []).some(card => get.position(card, true) == "d");
+            return entered && record.byType.size === wujianTypes.length;
         },
         async content(event, trigger, player) {
-            // 相当于本回合的「进弃牌堆记录」，延时锦囊按锦囊计
-            const cardType = card => {
-                const type = get.type(card);
-                return type == "delay" ? "trick" : type;
-            };
-            const store = player.getStorage("shuoye_cishenjiwujian_cards", []).slice(0);
-            for (const card of trigger.cards) {
-                if (get.position(card, true) == "d" && !store.includes(card)) {
-                    store.push(card);
-                }
-            }
-            player.setStorage("shuoye_cishenjiwujian_cards", store);
-            const types = ["basic", "trick", "equip"].filter(type => store.some(card => cardType(card) == type));
-            if (types.length < 3) {
-                return;
-            }
-            player.setStorage("shuoye_cishenjiwujian_done", true);
+            const record = wujianDiscards.get(player);
+            if (!record || record.turn !== player.getHistory()) return;
+            wujianDiscards.delete(player);
             const chosen = [];
-            for (const type of types) {
-                const card = store.find(card => cardType(card) == type && get.position(card, true) == "d" && !chosen.includes(card));
-                if (card) {
+            for (const type of wujianTypes) {
+                for (const card of record.byType.get(type)) {
+                    if (get.position(card, true) !== "d" || chosen.includes(card)) continue;
                     chosen.push(card);
+                    break;
                 }
             }
             if (!chosen.length) {
@@ -25442,9 +25452,9 @@ shuoye_diedai: {
             // 不用 logSkill：那会给技能名套【】；这里直接上带色的名字
             game.log(player, "对", target == player ? "#b自己" : target, "发动了", lib.translate["shuoye_cishenjiwujian"]);
             game.logv(player, "shuoye_cishenjiwujian", target);
-            const before = new Set(target.getCards("h").map(card => cardType(card))).size;
+            const before = new Set(target.getCards("h").map(card => get.type2(card))).size;
             await target.gain(chosen, "gain2");
-            const after = new Set(target.getCards("h").map(card => cardType(card))).size;
+            const after = new Set(target.getCards("h").map(card => get.type2(card))).size;
             const damage = Math.min(2, Math.max(0, after - before));
             let hurt = false;
             if (damage > 0) {
@@ -25471,28 +25481,6 @@ shuoye_diedai: {
         },
     },
 //#noname-kit-end skill:shuoye_cishenjiwujian
-//#noname-kit-begin skill:shuoye_cishenjiwujian_reset
-    shuoye_cishenjiwujian_reset: {
-        charlotte: true,
-        silent: true,
-        popup: false,
-        forced: true,
-        trigger: {
-            global: "phaseBegin",
-        },
-        filter(event, player) {
-            return !!player.storage["shuoye_cishenjiwujian_done"] || player.getStorage("shuoye_cishenjiwujian_cards", []).length > 0;
-        },
-        async content(event, trigger, player) {
-            delete player.storage["shuoye_cishenjiwujian_done"];
-            player.setStorage("shuoye_cishenjiwujian_cards", []);
-        },
-        onremove(player) {
-            delete player.storage["shuoye_cishenjiwujian_done"];
-            delete player.storage["shuoye_cishenjiwujian_cards"];
-        },
-    },
-//#noname-kit-end skill:shuoye_cishenjiwujian_reset
 //#noname-kit-begin skill:shuoye_shengxie_ban
     shuoye_shengxie_ban: {
         // 禁技载体：走 skillBlocker（同【封印】），技能栅/武将详情的「变暗」都是读这个或 getSkills 过滤

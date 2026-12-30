@@ -9,6 +9,10 @@ const special = {
     shuoye_lusijian: ["paper-seal", "paper-army"],
     shuoye_taikongyishitaer: ["ishMark", "ishWard", "ishRay", "ishCore"],
 };
+// 这些演出跟随技能。高羽等角色临时借到时不会更改武将名。
+const skillScenes = {
+    shuoye_cishenjiwujian: ["abyss", "eclipse"],
+};
 // 仅为有本地视频的出场武将初始化一次解码器。取本人的一个片段，绝不遍历加载整个目录。
 const clips = {
     shuoye_chanliuzi: "video/shuoye_chanliuzi_wupaizi.mp4",
@@ -76,7 +80,7 @@ function* prepare(id, custom) {
         yield* custom(sheet, sample, light);
         return;
     }
-    const icon = special[id];
+    const icon = special[id] || skillScenes[id];
     const hero = id.slice(5);
     if (id === "shuoye_taikongyishitaer" && lib.shuoyeArt.primeStarChart) yield* lib.shuoyeArt.primeStarChart(light);
     if (hero === "yuji") {
@@ -97,7 +101,8 @@ function* prepare(id, custom) {
         // 孙悟空的开局领牌和变牌已有专门预绘，近景棍端共用同一份贴图。
         if (hero === "wukong" && key !== "sky" && key !== "sage") continue;
         if (icon) {
-            lib.shuoyeArt.paint(sheet, key, .46, { light, ticks: key === "ishRay" ? 10 : 3, angle: -.55, glyph: "福" });
+            // 无间的双剑轨迹和收尾闪光只在 65.3% 到 70% 之间同时出现。
+            lib.shuoyeArt.paint(sheet, key, key === "abyss" ? .67 : .46, { light, ticks: key === "ishRay" ? 10 : 3, angle: -.55, glyph: "福" });
         } else {
             sheet.setTransform(1, 0, 0, 1, 0, 0);
             sheet.clearRect(0, 0, 192, 192);
@@ -146,7 +151,7 @@ function step(deadline) {
     do {
         const id = pending.keys().next().value, work = pending.get(id);
         pending.delete(id);
-        if (!enabled(id) || !game.players.some(p => p.name === id || p.name1 === id || p.name2 === id)) {
+        if (!enabled(id) || !stillPresent(id)) {
             work.return();
             continue;
         }
@@ -175,19 +180,29 @@ export function queueSeatFx(id, custom) {
     pending.set(id, prepare(id, custom));
     schedule();
 }
+function stillPresent(id) {
+    if (Object.hasOwn(skillScenes, id)) return game.players.some(p => p.hasSkill?.(id));
+    return game.players.some(p => p.name === id || p.name1 === id || p.name2 === id);
+}
+function primeScene(player, id) {
+    if (typeof document === "undefined" || !game.players.includes(player) || !enabled(id)) return;
+    if (lib.shuoyeArt) queueSeatFx(id);
+    else lib.shuoyeArtReady?.then(() => { if (lib.shuoyeArt && game.players.includes(player)) queueSeatFx(id); });
+}
 function primeSeat(player) {
     if (typeof document === "undefined" || !game.players.includes(player)) return;
     for (const id of new Set([player.name, player.name1, player.name2])) {
         if (typeof id !== "string") continue;
         if (id.startsWith("syjs_") && Object.hasOwn(tracks, id.slice(5))) queueSeatFx(id);
-        if (Object.hasOwn(special, id) && enabled(id)) {
-            if (lib.shuoyeArt) queueSeatFx(id);
-            else lib.shuoyeArtReady?.then(() => { if (lib.shuoyeArt && game.players.includes(player)) queueSeatFx(id); });
-        }
+        if (Object.hasOwn(special, id)) primeScene(player, id);
     }
 }
 
 export function installFxWarmup(pack) {
+    for (const id of Object.keys(skillScenes)) {
+        const info = pack.skill[id];
+        if (info && !info.init && !info.limited) info.init = player => primeScene(player, id);
+    }
     for (const id of [...Object.keys(tracks).map(key => "syjs_" + key), ...Object.keys(special)]) {
         const first = pack.character[id]?.skills?.[0];
         const info = pack.skill[first];

@@ -12,32 +12,75 @@ function rememberShuoyeDeathInput(event) {
     }
 }
 
+function isShuoyeDeathSpectator() {
+    if (!_status.connectMode || !_status.gameStarted || _status.over || _status.video || game.observe) return false;
+    if (!game.online && !(game.onlineID != null && _status.reloading)) return false;
+    if (lib.configOL?.mode !== "versus" || (lib.configOL.versus_mode || _status.mode) !== "2v2") return false;
+    const me = game.me;
+    if (me?.side == null || !me.isDead?.() || !game.dead?.includes(me)) return false;
+    if (game.onlineID != null && String(game.onlineID) !== String(me.playerid)) return false;
+    // 对决 2V2 按 game.players 中的存活队友判胜负。被【辛之契】暂时驱逐者仍在名单内，
+    // 此时 isIn() 为 false，但其阵营并未被淘汰。
+    const livingSeat = player => player !== me && player?.side != null && !player.removed && player.isAlive?.() &&
+        !player.storage?.shuoye_summon && player.name1 !== "shuoye_liixiang" && player.name2 !== "shuoye_liixiang";
+    const remaining = game.players?.filter(livingSeat);
+    return remaining?.some(p => p.side === me.side) && remaining.some(p => p.side !== me.side);
+}
+
+// 只在导航时提取调用位置。不要把地址、房间信息、原始堆栈或联机消息写入记录。
+function shuoyeDeathCaller(stack) {
+    for (const frame of stack.split("\n")) {
+        if (/guardShuoyeDeathNavigation|Game\.reload\b/.test(frame)) continue;
+        const match = frame.match(/\/extension\/([^/?#\s]+)\/(?:[^/?#\s]+\/)*([^/?#\s]+\.js)(?:[?#][^\s)]*)?:(\d+):\d+/)
+            || frame.match(/\/(noname\/\w+|game|mode)\/(?:[^/?#\s]+\/)*([^/?#\s]+\.js)(?:[?#][^\s)]*)?:(\d+):\d+/);
+        if (!match) continue;
+        try {
+            const folder = decodeURIComponent(match[1]);
+            const file = decodeURIComponent(match[2]);
+            if (!/^(?:noname\/)?[\w\u4e00-\u9fff.·～-]{1,48}$/.test(folder) || !/^[\w\u4e00-\u9fff.-]{1,64}$/.test(file)) continue;
+            return " · " + folder + "/" + file + " 第" + match[3] + "行";
+        } catch {} // 跳过损坏的路径编码。
+    }
+    return "";
+}
+
+function recordShuoyeDeathNavigation(action, stack) {
+    try {
+        const state = ["连接中", "连接正常", "连接关闭中", "连接已关闭"][game.ws?.readyState] || "无连接";
+        const where = stack ? shuoyeDeathCaller(stack) : "";
+        const entry = new Date().toLocaleString() + "\n" + action + " · " + state + where;
+        window.sessionStorage.setItem("shuoye_2v2_death_navigation", entry);
+    } catch {} // WebView 禁止会话存储时也不影响拦截或正常退出。
+}
+
 // 仅在本机处理导航。客户端阵亡后仍在收牌局广播，直接刷新会让它提前离开房间。
 function guardShuoyeDeathNavigation(event) {
-    if (!event.cancelable || event.defaultPrevented || event.userInitiated !== false) return;
+    if (event.defaultPrevented || event.userInitiated !== false) return;
     if (event.navigationType !== "reload" && event.navigationType !== "replace") return;
     if (event.hashChange || event.sourceElement || event.formData || event.downloadRequest != null) return;
     if (event.destination?.url !== window.location.href || event.destination.sameDocument) return;
-    if (shuoyeDeathInput?.deref()?.eventPhase) return;
+    if (shuoyeDeathInput?.deref()?.eventPhase || !isShuoyeDeathSpectator()) return;
 
-    // 本体的主动退出、重启和切换房间走 game.reload()，在导航前已设置 reloading。
-    if (_status.reloading || _status.waitingToReload || _status.over || _status.video) return;
-    if (!_status.connectMode || !_status.gameStarted || !game.online || game.observe || game.ws?.readyState !== 1) return;
-    if (lib.configOL?.mode !== "versus" || (lib.configOL.versus_mode || _status.mode) !== "2v2") return;
-    const me = game.me;
-    if (me?.side == null || !me.isDead?.() || !game.dead?.includes(me)) return;
-    if (game.onlineID != null && String(game.onlineID) !== String(me.playerid)) return;
-    const inPlay = player => player !== me && player?.side != null && player.isIn?.() &&
-        !player.storage?.shuoye_summon && player.name1 !== "shuoye_liixiang" && player.name2 !== "shuoye_liixiang";
-    const remaining = game.players?.filter(inPlay);
-    if (!remaining?.some(p => p.side === me.side) || !remaining.some(p => p.side !== me.side)) return;
+    // 主动退出、重启和断线重连走 game.reload()，只记录，不改变本体流程。
+    const reloading = _status.reloading || _status.waitingToReload;
+    if (!reloading && game.online && game.ws?.readyState === 1 && event.cancelable) {
+        event.preventDefault();
+        console.trace?.("朔夜：已拦截联机 2V2 阵亡观战时的脚本刷新");
+    }
+    const action = event.defaultPrevented ? "已拦截脚本刷新" : reloading ? "游戏发起重启" : "页面请求刷新";
+    recordShuoyeDeathNavigation(action, new Error().stack);
+}
 
-    event.preventDefault();
-    console.trace?.("朔夜：已拦截联机 2V2 阵亡观战时的脚本刷新");
+function onShuoyeDeathPageHide() {
+    if (isShuoyeDeathSpectator()) recordShuoyeDeathNavigation(_status.reloading ? "游戏发起重启" : "页面离开");
 }
 
 function installShuoyeDeathNavigationGuard() {
-    if (typeof window === "undefined" || typeof window.navigation?.addEventListener !== "function" || typeof WeakRef !== "function") return;
+    if (typeof window === "undefined") return;
+    if (typeof window.navigation?.addEventListener !== "function" || typeof WeakRef !== "function") {
+        window.addEventListener("pagehide", onShuoyeDeathPageHide);
+        return;
+    }
     for (const type of ["click", "touchend", "keydown"]) {
         window.addEventListener(type, rememberShuoyeDeathInput, { capture: true, passive: true });
     }

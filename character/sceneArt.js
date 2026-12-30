@@ -172,7 +172,7 @@ export function paint(c,key,t,opt={}){
         }
         if(t<=0||t>=1)return true;
         c.lineCap='round';c.lineJoin='round';c.shadowBlur=0;
-        const b=new Brush(c,!!opt.light,item.glowCache);
+        const b=new Brush(c,!!opt.light,opt.raster?rasterGlows:item.glowCache);
         b.lean=!!opt.lean;
         if(opt.stageMs){
             const ms=t*opt.stageMs;

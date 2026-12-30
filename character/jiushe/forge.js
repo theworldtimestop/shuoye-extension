@@ -290,23 +290,34 @@ function charms(){
 }
 function rod(d,x,y,a,len,r){
     const {at,line,gradient}=d;
-    endCap??=stamp(94,44,p=>p.at(84,22,0,1,()=>cap(p)));
+    // 万我入手只生成一次棒身，直接画棍端，避免从孙悟空的加速贴图回读。
+    if(!d.raster)endCap??=stamp(94,44,p=>p.at(84,22,0,1,()=>cap(p)));
     at(x,y,a,r,()=>{
         const body=gradient(0,-14,0,14,"#220816","#9f160e","#ff7450","#9e160d","#30071d");
         d.c.fillStyle=body;d.c.fillRect(-len,-14,len,28);
         line(-len,-14,0,-14,gold,.9);line(-len,14,0,14,gold,.86);
         if(r<.5)d.c.imageSmoothingQuality="medium";
         for(let i=0;i<2;i++)at(i?-len:0,0,i?PI:0,1,()=>{
-            if(endCap)d.c.drawImage(endCap,-84,-22,94,44);
+            if(!d.raster&&endCap)d.c.drawImage(endCap,-84,-22,94,44);
             else cap(d);
         });
     });
 }
-// 定海、如意与万我共用同一根棍身。棍端沿轨迹运动，分影各自落到实际座位。
-function staffArt(d){
-    const {key,t,ax,ay,targets,n,charge,impact,tail,fire:f,low,at,alpha,glow,ring,star,flare,silk,gradient}=d;
-    const gain=key==="staffGain",back=key==="staffReturn",split=key==="staffSplit";
-    const moving=split||key==="staffFocus";
+// 万我把牌框和金箍棒分层合成。其余场景继续沿用同一套笔画逐帧绘制。
+export function staffPlate(d){
+    const {t,ring,at,fire:f,gradient}=d,vermilion="#ed4320";
+    // 万我的月轮与牌框随棒一同收进手牌。
+    ring(0,0,113,"#fff2bb9e",2);
+    ring(0,0,108,cream,3,t*3,t*3+3.41);
+    at(0,0,.11*(1-f),1,()=>{
+        d.poly([-63,-107,63,-107,74,-96,74,96,63,107,-63,107,-74,96,-74,-96],
+            gradient(0,-96,0,96,"#261c48ec","#863230ec","#27122af2"),gold,2);
+        d.glyph("M-68 -59 V-87 L-53 -101 H-29 M68 59 V87 L53 101 H29 M-68 59 V87 L-53 101 H-29 M68 -59 V-87 L53 -101 H29",null,cream,2);
+        d.poly([-34,-74,-23,-63,-34,-52,-45,-63],vermilion,cream,1.4);
+    });
+}
+export function staffShaft(d,angle){
+    const {t,at,low,silk,gradient,impact,star,flare}=d;
     const ink="#641224", vermilion="#ed4320";
     function ribbon(x,y,r,a,s){
         at(x,y,a,s,()=>{
@@ -315,6 +326,24 @@ function staffArt(d){
             star(r,0,10,cream);
         });
     }
+    ribbon(0,0,155,angle+.7,1);
+    if(!low)ribbon(0,0,147,angle+.7,-1);
+    cloud(d,-67,-57,.68,-.12);
+    at(0,0,angle,1,()=>{
+        const streamer=q=>[88-147*q,-9-47*q+sin(q*6+t*8)*q*27];
+        silk(streamer,q=>17*(1-q)+1,gradient(88,0,-75,-67,"#ff692a","#d6161b","#840e26"),24,gold);
+        rod(d,165,0,0,330,1);
+        for(const x of [75,80])d.line(x-3,-13,x+4,13,vermilion,3.2);
+        for(const k of [-1,1])flare(k*144,-9,.43+.48*impact,gold,-angle-.16);
+    });
+    cloud(d,64,65,.81,-.12);
+}
+// 定海、如意与万我共用同一根棍身。棍端沿轨迹运动，分影各自落到实际座位。
+function staffArt(d){
+    const {key,t,ax,ay,targets,n,charge,impact,tail,fire:f,low,at,alpha,glow,star,flare,silk,gradient}=d;
+    const gain=key==="staffGain",back=key==="staffReturn",split=key==="staffSplit";
+    const moving=split||key==="staffFocus";
+    const vermilion="#ed4320";
     if(moving){
         glow(ax,ay,109,gold,.7);
         targets.forEach(([x,y],i)=>{
@@ -364,28 +393,8 @@ function staffArt(d){
     d.haze(x,y,164,"#762515",.32);
     glow(x,y,139,"#ff862a",.79);
     at(x,y,0,scale,()=>{
-        if(gain){
-            // 万我的月轮与牌框随棒一同收进手牌。
-            ring(0,0,113,"#fff2bb9e",2);
-            ring(0,0,108,cream,3,t*3,t*3+3.41);
-            at(0,0,.11*(1-f),1,()=>{
-                d.poly([-63,-107,63,-107,74,-96,74,96,63,107,-63,107,-74,96,-74,-96],
-                    gradient(0,-96,0,96,"#261c48ec","#863230ec","#27122af2"),gold,2);
-                d.glyph("M-68 -59 V-87 L-53 -101 H-29 M68 59 V87 L53 101 H29 M-68 59 V87 L-53 101 H-29 M68 -59 V-87 L53 -101 H29",null,cream,2);
-                d.poly([-34,-74,-23,-63,-34,-52,-45,-63],vermilion,cream,1.4);
-            });
-        }
-        ribbon(0,0,155,angle+.7,1);
-        if(!low)ribbon(0,0,147,angle+.7,-1);
-        cloud(d,-67,-57,.68,-.12);
-        at(0,0,angle,1,()=>{
-            const streamer=q=>[88-147*q,-9-47*q+sin(q*6+t*8)*q*27];
-            silk(streamer,q=>17*(1-q)+1,gradient(88,0,-75,-67,"#ff692a","#d6161b","#840e26"),24,gold);
-            rod(d,165,0,0,330,1);
-            for(const x of [75,80])d.line(x-3,-13,x+4,13,vermilion,3.2);
-            for(const k of [-1,1])flare(k*144,-9,.43+.48*impact,gold,-angle-.16);
-        });
-        cloud(d,64,65,.81,-.12);
+        if(gain)staffPlate(d);
+        staffShaft(d,angle);
     });
     d.shock(ax,ay,128,gold,tail,.47);
     d.sparks(x,y,156,gold,32,back?1-f:tail,.91,t);

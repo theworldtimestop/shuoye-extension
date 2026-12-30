@@ -1,7 +1,7 @@
 import { lib, game, _status } from "noname";
 import { track } from "./state.js";
 import { render, duration, tracks } from "./art.js";
-import { cardGifts } from "./gifts.js";
+import { cardGifts, composeGift } from "./gifts.js";
 import { queueSeatFx } from "../fxWarmup.js";
 import { purpleStamp, purpleImpact } from "./arcana.js";
 import { meteorImpact, primeMeteor, flashMeteor, warmMeteor } from "./celestial.js";
@@ -79,6 +79,8 @@ function* primeGifts(pen,thumb,low){
     }
 }
 export function primeStaff(modern=false){
+    // 支持合成动画的客户端只构建实际抽中的牌，不在首轮排队预绘整个牌池。
+    if(modern&&canFly())return;
     const wave=modern?{modern:true}:0;
     primeCard("staffGain",wave);
     if(!modern)return primeCard("transform",wave);
@@ -111,11 +113,96 @@ function staffBox(s,mount=true){
     }
     return {a,size,width,height};
 }
+
+// 万我的领牌和桌上的技能可以同时出现。每个持有者最多保留一份，
+// 不进全屏技能画布，也不因别人的技能收尾而被一起清掉。
+const flights=new Map();
+let filmEpoch=0;
+const canFly=()=>typeof document.documentElement?.animate==="function";
+const seedOf=key=>[...key].reduce((a,c)=>(a*31+c.charCodeAt(0))&65535,71);
+function flyGift(key,p,wave,fallback){
+    const style=wave.style,ms=wave.ms||duration(key),queued=performance.now();
+    const previous=flights.get(p);
+    if(previous?.style===style&&queued-previous.queued<170)return;
+    previous?.remove();
+    let root,raf,timer,cancel,yielded=false;
+    function remove(){
+        cancelAnimationFrame(raf);
+        clearTimeout(timer);
+        document.removeEventListener("visibilitychange",remove);
+        cancel?.();
+        root?.remove();
+        if(flights.get(p)?.remove===remove)flights.delete(p);
+    }
+    function mountGift(frame){
+        if(!active(wave)||!p.isConnected)return remove();
+        // 有时开局的发牌仍在同一刷新周期内，帧时间戳甚至早于抽牌。只让出这一帧，结算照常。
+        if(!yielded&&frame<queued){
+            yielded=true;
+            raf=requestAnimationFrame(mountGift);
+            return;
+        }
+        try{
+            // 游戏刚发起手牌时，等这一批 DOM 变更完成，再读一次座位。飞行期间不读布局。
+            const face=p.node?.avatar;
+            let rect=face?.getBoundingClientRect();
+            if(!rect?.width||!rect.height)rect=p.getBoundingClientRect();
+            if(!rect.width||!rect.height){remove();fallback();return;}
+            const x=rect.left+rect.width*.5,y=rect.top+rect.height*.48;
+            const size=Math.min(1.2,Math.max(.48,rect.width/160));
+            const low=slow(),density=Math.max(.75,size*Math.min(window.devicePixelRatio||1,low?1:1.5));
+            root=document.createElement("div");
+            root.className="syjs-film";
+            root.dataset.syGift=style;
+            root.setAttribute("aria-hidden","true");
+            root.style.cssText="position:fixed;z-index:11000;pointer-events:none;overflow:visible;transition:none;"+
+                "width:0;height:0;left:"+x+"px;top:"+y+"px;transform-origin:0 0;transform:scale("+size+")";
+            const view=composeGift(root,{
+                style,ms,low,density,side:x<innerWidth/2?1:-1,vertical:y<innerHeight/2?1:-1,
+                seed:seedOf(key),paint:lib.shuoyeArt?.paint,
+            });
+            const {flight,update}=view;
+            cancel=view.cancel;
+            document.documentElement.appendChild(root);
+            flight.onfinish=remove;
+            timer=setTimeout(remove,ms+300);
+            if(!update)return;
+            // 只更新展示阶段的局部画心。收牌期间完全交给合成器，不追赶漏帧。
+            let last=0;
+            const refreshGift=()=>{
+                if(!active(wave)||!root.isConnected||!p.isConnected)return remove();
+                const elapsed=flight.currentTime||0;
+                if(elapsed>=ms*.61)return;
+                if(elapsed-last>=(low?50:32)){
+                    last=elapsed;
+                    try{update(elapsed/ms);}
+                    catch(error){console.warn("[朔夜] 万我牌面绘制失败",style,error);return;}
+                }
+                raf=requestAnimationFrame(refreshGift);
+            };
+            raf=requestAnimationFrame(refreshGift);
+        }catch(error){
+            remove();
+            console.warn("[朔夜] 万我改用逐帧绘制",error);
+            fallback();
+        }
+    }
+    flights.set(p,{style,queued,remove});
+    document.addEventListener("visibilitychange",remove);
+    raf=requestAnimationFrame(mountGift);
+}
 export function stop(archiveOnly=false){
+    if(!archiveOnly){
+        filmEpoch++;
+        for(const flight of flights.values())flight.remove();
+    }
     if(archiveOnly){
         for(let i=shots.length-1;i>=0;i--)if(!shots[i].wave?.modern)shots.splice(i,1);
         if(shots.length)return;
     }
+    clearStage();
+}
+function clearStage(){
     if(raf)cancelAnimationFrame(raf);
     raf=0;shots.length=0;frameTime=0;lateFrames=0;thin=false;
     layer?.remove();
@@ -123,13 +210,13 @@ export function stop(archiveOnly=false){
 }
 function tick(now){
     raf=0;
-    if(!shots.length || document.hidden || !layer?.isConnected || surface.isContextLost?.()){stop();return;}
+    if(!shots.length || document.hidden || !layer?.isConnected || surface.isContextLost?.()){clearStage();return;}
     for(let i=shots.length-1;i>=0;i--){
         const s=shots[i];
         const limit=s.cue&&!s.landed?3600:s.ms;
         if(now-s.start>=limit||!active(s.wave))shots.splice(i,1);
     }
-    if(!shots.length){stop();return;}
+    if(!shots.length){clearStage();return;}
     const low=slow(),purple=shots.some(s=>s.key==="burst"),gap=now-frameTime;
     const first=shots[0],monkey=shots.every(s=>s.monkey);
     const crowded=monkey&&shots.length>1;
@@ -154,7 +241,7 @@ function tick(now){
     // 命中时血条、标记和震动都在变化。沿用飞行末帧的坐标，不追着震动中的立绘跑。
     const fixed=shots.length===1&&first.landed&&first.frame;
     const box=local?null:fixed?.box||layer.getBoundingClientRect(),w=local?960:box.width,h=local?560:box.height;
-    if(!w||!h){stop();return;}
+    if(!w||!h){clearStage();return;}
     // 限制高分辨率机器的总像素。连触发只复用一个画布和一条 RAF。
     // 跨座位的棍影仍按桌面坐标命中，限制实际分配的像素。降档时只减细节，不再重建画布。
     const limit=meteor ? (low?500000:1080000) : monkey ? (low?480000:860000)
@@ -212,7 +299,7 @@ function tick(now){
         i++;
     }
     if(shots.length)raf=requestAnimationFrame(tick);
-    else stop();
+    else clearStage();
 }
 // 一次广播给出所有座位。每项是 [自身的原始引爆值, 来自五条悟的余波]。
 // 蓄力只等一次，计时与绘制帧、设备性能及客机回执无关。关闭特效的单机不额外等待。
@@ -246,7 +333,7 @@ function settleMeteor(cue,landed,p,ts,n){
     if(i<0||shots[i].landed)return;
     if(!landed){
         shots.splice(i,1);
-        if(!shots.length)stop();
+        if(!shots.length)clearStage();
         return;
     }
     // 血条刷新时只贴预绘的光核。下一次刷新跳过限帧，由命中帧接着画冲击环。
@@ -274,13 +361,20 @@ export function play(key,p,ts=[],n=1,wave=0){
     }
     // 第一轮可能早于技能画笔注册。只让该段演出等本端画笔，发牌不等待。
     if(key==="wanwoCard"&&lib.shuoyeSkillArtReady){
-        lib.shuoyeSkillArtReady.then(()=>queueShot(key,p,ts,n,wave));
+        const epoch=filmEpoch;
+        lib.shuoyeSkillArtReady.then(()=>{
+            if(epoch===filmEpoch)queueShot(key,p,ts,n,wave);
+        });
         return;
     }
     queueShot(key,p,ts,n,wave);
 }
-function queueShot(key,p,ts,n,wave){
+function queueShot(key,p,ts,n,wave,compose=true){
     if(!active(wave)||!p||!document.body)return;
+    if(compose&&wave?.modern&&(key==="wanwoCard"||key==="staffGain")&&cardGifts[wave.style]&&canFly()){
+        flyGift(key,p,wave,()=>queueShot(key,p,ts,n,wave,false));
+        return;
+    }
     // 客机未必执行武将的技能 init，收到开局装备时也可预绘下一次煞变。
     if(key==="staffEquip"&&!wave?.modern)primeCard("transform",wave);
     const warmKey=key.startsWith("staff")?"staffGain":(key==="wanwoCard"||key==="transform"?key:null);
@@ -296,7 +390,7 @@ function queueShot(key,p,ts,n,wave){
         // 本体可给 body 单独缩放。以视口为根，与武将的 getBoundingClientRect 坐标一致。
         document.documentElement.appendChild(layer);
         surface=layer.getContext("2d",{alpha:true});
-        if(!surface){stop();return;}
+        if(!surface){clearStage();return;}
     }
     const now=performance.now(), targets=ts.filter(Boolean);
     const purple=key==="burst";
@@ -315,7 +409,7 @@ function queueShot(key,p,ts,n,wave){
         dupe.ts=[...new Set([...dupe.ts,...targets])];dupe.n=n;
         return;
     }
-    const seed=[...key].reduce((a,c)=>(a*31+c.charCodeAt(0))&65535,71);
+    const seed=seedOf(key);
     const pulses=purple?pulseList(targets,n,wave):undefined;
     const ms=wave?.ms||duration(key)*(reduced() ? .55 : 1);
     const monkey=tracks.wukong.includes(key);

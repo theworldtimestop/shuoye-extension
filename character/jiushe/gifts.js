@@ -1,4 +1,5 @@
-import {PI,TAU,sin,cos,smooth,out,tint} from "./painter.js";
+import {PI,TAU,sin,cos,smooth,out,tint,stage} from "./painter.js";
+import {staffPlate,staffShaft} from "./forge.js";
 
 // 按实际发出的牌名选图。owner 供回放检索，绝不参与万我的武将抽取。
 function gift(label,owner,color,theme,scene,scale=.67){
@@ -165,7 +166,7 @@ function inlay(d,f,paint){
     if(scene==="blade"||scene==="armor"||scene==="glove")return titan(d,f);
     const q=smooth(.1,.41,t),u=Math.min(.84,t*1.08);
     const flood=scene==="balance",siege=scene==="orbitred";
-    at(0,flood||siege?-11:0,0,f.scale,()=>paint?.(d.c,scene,u,{inline:true,light:d.low,lean:d.low,angle:-.55}));
+    at(0,flood||siege?-11:0,0,f.scale,()=>paint?.(d.c,scene,u,{inline:true,raster:d.raster,light:d.low,lean:d.low,angle:-.55}));
     // 专属牌补上原技能画面中没有的实物。借用图案不会触发技能、音效或结算。
     if(flood){
         for(let i=0;i<2;i++)at(0,53-q*21+i*11,i ? .08 : -.09,i?-1:1,()=>{
@@ -200,38 +201,147 @@ function inlay(d,f,paint){
         });
     }
 }
+function rim(d,color,a){
+    const {ring,star}=d;
+    for(let j=0;j<2;j++){
+        const start=a+PI*j;
+        ring(0,0,105,color,1.4,start,start+1.65);
+        ring(0,0,110,"#ffe4a685",1,start+.42,start+2.3);
+        star(105*cos(start),105*sin(start),7,ivory,a);
+    }
+}
+function edging(d,color){
+    return d.gradient(-54,-98,55,98,ivory,"#a47343",ivory,color,gold);
+}
+function frame(d,color){
+    const {at,poly,gradient,line,glyph,star}=d,edge=edging(d,color);
+    glyph("M-55 -102H55L72 -85V85L55 102H-55L-72 85V-85Z",gradient(0,-98,0,98,"#17172efa","#0c1027f9","#21203dfa"),edge,2.6);
+    glyph("M-52 -96H52L66 -82V82L52 96H-52L-66 82V-82Z",d.radial(0,-10,94,tint(color,.37),tint(color,.01)),tint(color,.55),1);
+    for(const sign of [-1,1])at(0,0,0,sign,()=>{
+        glyph("M21 -92H49L63 -78V-56M-1 -84L49 -89 60 -77",null,edge,1.6);
+        poly([57,-87,63,-80,57,-73,51,-80],color,ivory,1);
+        line(67,-56,67,53,tint(color,.57),1.5);
+    },1);
+    glyph("M-14 -94Q0 -82 14 -94Q0 -71 -14 -94Z",gold);
+    star(0,-93,6,ivory);
+}
+function title(d,{color,label}){
+    const {glyph,gradient,star}=d,edge=edging(d,color);
+    glyph("M-76 77L-56 62H56L76 77 56 92H-56Z",gradient(-68,0,68,0,"#403245","#101124","#131328","#423245"),edge,1.7);
+    for(const j of [-1,1])star(j*62,77,5,color);
+    if(!d.raster)d.text(label,0,78,Math.min(21,109/label.length),ivory);
+}
+function pose(t,side,vertical,staff){
+    const pull=smooth(staff?.55:.61,.95,t),reveal=out((t-.01)/.32);
+    const x=side*168*(1-pull),y=vertical*(staff?168*.29:42)*(1-pull)-sin(pull*PI)*(staff?73:68);
+    const size=staff?.56*(.52+.48*smooth(.03,.38,t))*(1-.86*pull):(.48+.47*reveal)*(1-.87*pull);
+    const angle=staff?0:-side*(.38*(1-reveal)+.19*pull);
+    return {t,x,y,size,angle,pull};
+}
 export function giftArt(d,_pulses,card,paint){
     const f=cardGifts[card];
     if(!f)return;
-    const {ax,ay,t,at,poly,gradient,line,ring,glyph,star,glow,sparks}=d,{color,label}=f;
-    const pull=smooth(.61,.95,t),reveal=out((t-.01)/.32),side=ax<d.w/2?1:-1;
-    const x=ax+side*168*(1-pull),y=ay+(ay<d.h/2?1:-1)*42*(1-pull)-sin(pull*PI)*68;
-    const size=(.48+.47*reveal)*(1-.87*pull);
+    const {ax,ay,t,at}=d,side=ax<d.w/2?1:-1;
+    const p=pose(t,side,ay<d.h/2?1:-1,false),x=ax+p.x,y=ay+p.y;
     d.haze(x,y,155,"#17132e",.94);
-    glow(x,y,147,color,.57,163);
-    at(x,y,-side*(.38*(1-reveal)+.19*pull),size,()=>{
-        const edge=gradient(-54,-98,55,98,ivory,"#a47343",ivory,color,gold);
-        const a=t*3.6;
-        for(let j=0;j<2;j++){
-            const start=a+PI*j;
-            ring(0,0,105,color,1.4,start,start+1.65);
-            ring(0,0,110,"#ffe4a685",1,start+.42,start+2.3);
-            star(105*cos(start),105*sin(start),7,ivory,a);
-        }
-        glyph("M-55 -102H55L72 -85V85L55 102H-55L-72 85V-85Z",gradient(0,-98,0,98,"#17172efa","#0c1027f9","#21203dfa"),edge,2.6);
-        glyph("M-52 -96H52L66 -82V82L52 96H-52L-66 82V-82Z",d.radial(0,-10,94,tint(color,.37),tint(color,.01)),tint(color,.55),1);
-        for(const sign of [-1,1])at(0,0,0,sign,()=>{
-            glyph("M21 -92H49L63 -78V-56M-1 -84L49 -89 60 -77",null,edge,1.6);
-            poly([57,-87,63,-80,57,-73,51,-80],color,ivory,1);
-            line(67,-56,67,53,tint(color,.57),1.5);
-        },1);
-        glyph("M-14 -94Q0 -82 14 -94Q0 -71 -14 -94Z",gold);
-        star(0,-93,6,ivory);
+    d.glow(x,y,147,f.color,.57,163);
+    at(x,y,p.angle,p.size,()=>{
+        rim(d,f.color,t*3.6);
+        frame(d,f.color);
         at(0,-10,0,.92,()=>inlay(d,f,paint));
-        glyph("M-76 77L-56 62H56L76 77 56 92H-56Z",gradient(-68,0,68,0,"#403245","#101124","#131328","#423245"),edge,1.7);
-        for(const j of [-1,1])star(j*62,77,5,color);
-        d.text(label,0,78,Math.min(21,109/label.length),ivory);
-        sparks(0,0,149,color,24,out((t-.14)/.7),.94,a);
+        title(d,f);
+        d.sparks(0,0,149,f.color,24,out((t-.14)/.7),.94,t*3.6);
     });
-    if(pull>0)d.trail(x,y,ax+side*166,ay-38,color,5*(1-pull));
+    if(p.pull>0)d.trail(x,y,ax+side*166,ay-38,f.color,5*(1-p.pull));
+}
+
+// 实战只给抽中的牌建立小图层。位移、翻转、星环和淡出交给合成器，
+// 选择框打开或发牌占用主线程时，已经启动的飞行仍按原轨迹继续。
+export function composeGift(root,{style,ms,side,vertical,density,low,seed,paint}){
+    const f=cardGifts[style],staff=f.scene==="staff",key=staff?"staffGain":"wanwoCard";
+    const {color}=f,origin=[0,0],options={duration:ms,fill:"both"};
+    const path=Array.from({length:41},(_,i)=>pose(i/40,side,vertical,staff));
+    const css="position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;transition:none;transform-origin:0 0;";
+    const group=parent=>{
+        const el=document.createElement("div");
+        el.style.cssText=css;
+        parent.appendChild(el);
+        return el;
+    };
+    const animations=[];
+    const animate=(el,fn)=>{
+        const animation=el.animate(typeof fn==="function"?path.map(fn):fn,options);
+        animations.push(animation);
+        return animation;
+    };
+    // 每块画布只覆盖自己的图案，不按视口大小分配。避免首次创建加速画布时同步提交所有笔画。
+    function tile(parent,w,h,draw,cy=0,rate=density,start=.46){
+        const el=document.createElement("canvas");
+        el.width=Math.ceil(w*rate);el.height=Math.ceil(h*rate);
+        el.style.cssText=css+"transform-origin:center;width:"+w+"px;height:"+h+"px;left:"+(-w/2)+"px;top:"+(cy-h/2)+"px;";
+        const c=el.getContext("2d",{alpha:true,willReadFrequently:true});
+        const redraw=t=>{
+            c.setTransform(1,0,0,1,0,0);
+            c.clearRect(0,0,el.width,el.height);
+            c.setTransform(el.width/w,0,0,el.height/h,el.width/2,el.height*(.5-cy/h));
+            const d=stage(c,{w:960,h:560,key,t,seed,low,raster:true,a:origin,b:origin});
+            c.globalAlpha=1; // 整体透明度由外层动画统一处理
+            draw(d);
+        };
+        redraw(start);
+        parent.appendChild(el);
+        return {el,redraw};
+    }
+    const move=group(root);
+    const flight=animate(move,({x,y,t})=>({
+        transform:"translate3d("+x+"px,"+y+"px,0)",
+        opacity:smooth(0,.145,t)*(1-smooth(.76,.95,t)),
+    }));
+    const soft=Math.min(1,density);
+    tile(move,332,332,d=>{
+        if(staff){
+            d.haze(0,0,164,"#762515",.32);
+            d.glow(0,0,139,"#ff862a",.79);
+        }else{
+            d.haze(0,0,155,"#17132e",.94);
+            d.glow(0,0,147,color,.57,163);
+        }
+    },0,soft);
+    const body=group(move);
+    animate(body,({size,angle})=>({transform:"rotate("+angle+"rad) scale("+size+")"}));
+    let update;
+    if(staff){
+        tile(body,232,232,staffPlate);
+        const shaft=tile(body,426,360,d=>staffShaft(d,0),0,Math.min(density,1.14));
+        animate(shaft.el,({t})=>({transform:"rotate("+(-.93+(1-smooth(.03,.38,t))*PI*1.2+.23*out((t-.49)/.5))+"rad)"}));
+        const pulse=tile(root,268,158,d=>{d.shock(0,0,128,"#ffc85c",.93,.47);d.flare(0,0,.74,"#ffc85c");},0,soft);
+        animate(pulse.el,({t,pull})=>({opacity:smooth(.49,.71,t)*(1-smooth(.76,.95,t)),transform:"scale("+(.22+.78*pull)+")"}));
+    }else{
+        const ring=tile(body,232,232,d=>rim(d,color,0));
+        animate(ring.el,[{transform:"rotate(0rad)"},{transform:"rotate(3.6rad)"}]);
+        tile(body,154,208,d=>frame(d,color));
+        const icon=tile(body,252,252,d=>d.at(0,-10,0,.92,()=>inlay(d,f,paint)),-10,density,.055);
+        update=icon.redraw;
+        tile(body,160,38,d=>title(d,f),77);
+        // 使用桌面已经加载的字体，首张牌不在画布中同步解析中文字体。
+        const name=group(body);
+        name.style.cssText+="left:-65px;top:63px;width:130px;height:30px;text-align:center;white-space:nowrap;"+
+            "font:bold "+Math.min(21,109/f.label.length)+"px/30px xinwei,KaiTi,serif;color:"+ivory;
+        name.textContent=f.label;
+        const streak=tile(move,188,14,d=>d.trail(-94,0,94,0,color,5),0,soft);
+        streak.el.style.left="0";streak.el.style.transformOrigin="0 50%";
+        animate(streak.el,({t,x,y,pull})=>{
+            const dx=166-side*x,dy=-38-y;
+            return {opacity:smooth(.61,.68,t),transform:"scaleX("+side+") rotate("+Math.atan2(dy,dx)+"rad) scale("+Math.hypot(dx,dy)/188+","+(1-pull)+")"};
+        });
+    }
+    const grit=tile(staff?move:body,340,340,d=>d.sparks(0,0,staff?156:149,color,staff?32:24,1,.94,1.5),0,soft);
+    animate(grit.el,({t})=>{
+        const q=staff?out((t-.49)/.5):out((t-.14)/.7);
+        return {opacity:smooth(0,.38,q),transform:"rotate("+((t-.46)*(staff?1:2.4))+"rad) scale("+q+")"};
+    });
+    return {flight,update,cancel(){
+        flight.onfinish=null;
+        for(const animation of animations)animation.cancel();
+    }};
 }

@@ -29,6 +29,23 @@ for(const [k,v] of Object.entries(lines)) v.forEach((line,i)=>{
     translates["#ext:朔夜/audio/skill/syd_"+k+(i+1)]=line;
     translates["#syd_"+k+(i+1)]=line;
 });
+
+// 客机重连时 init 会重设隐匿。引擎按快照移除 unseen，却保留了绘制血条用的 *_show。
+// 双将共用血条，逐张按亮将状态清理。不要再调用 showCharacter 或重算主机同步的体力。
+if (lib.hooks?.checkUpdate && !lib.hooks.checkUpdate.some(fn => fn.name === "shuoyeSydReveal")) {
+    lib.hooks.checkUpdate.push(function shuoyeSydReveal(p) {
+        if (!game.online || _status.video) return;
+        if (p.name1 !== "shuoye_sp_diyabolo" && p.name2 !== "shuoye_sp_diyabolo") return;
+        if (p.classList.contains("unseen_show") && !p.isUnseen(0)) {
+            p.classList.remove("unseen_show");
+            if (p.name === "unknown") p.name = p.name1;
+        }
+        if (p.name2 && p.classList.contains("unseen2_show") && !p.isUnseen(1)) {
+            p.classList.remove("unseen2_show");
+        }
+    });
+}
+
 const silent={forced:true,popup:false};
 const RECORD_LIMIT=15;
 const eyeTargets=new WeakMap();

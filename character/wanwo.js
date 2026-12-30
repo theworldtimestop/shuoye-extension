@@ -320,6 +320,13 @@ function ready(player) {
         state.round !== game.roundNumber && !player.storage.shuoye_summon && !player.storage.shuoyeBossMinion;
 }
 
+// 领牌已经有一次独立的公开演出。沿用本体的 gain 事件、记录和同步，省掉叠在它后面的第二次 $gain2。
+function wanwoGain(event) {
+    if (event.log) game.log(event.player, "获得了", event.cards);
+    // 引擎按游戏速度折算这段时长。十周年 UI 的入手动画为 400ms 加 66ms 收尾。
+    return globalThis.decadeUI ? 466 : event.player === game.me ? 500 : 300;
+}
+
 const wanwo = {
     shuoyeXujie: true, fixed: true, persevereSkill: true, unique: true,
     forced: true, locked: true, trigger: { global: "roundStart" },
@@ -407,7 +414,12 @@ const wanwo = {
         // 领牌与选将分开播。只取牌、没有可选技能时，也能看见这张牌自己的入手演出。
         const effect = card.name === "syjs_jingubang" ? "staffGain" : "wanwoCard";
         lib.syjs.fx(effect, player, player, 1, {modern:true, style:card.name});
-        await player.gain(makeCard(card.name), "gain2");
+        const gain = player.gain(makeCard(card.name), "gain2");
+        if (gain?.animate === "gain2") {
+            gain.visible = true;
+            gain.animate = wanwoGain;
+        }
+        await gain;
         if (!entry || owners.get(player) !== state || !player.isIn() || _status.over) return;
         game.log(player, "的【万我】抽到了", "#g" + sourceName(entry.hero));
         const choices = options(entry, player, knownSkills(player));
@@ -424,6 +436,22 @@ const wanwo = {
 };
 const resolveRound = wanwo.content;
 
+// 原版进入选将时已有座位，选完可能在同一帧发第一张牌。趁加载或选将空闲时
+// 只初始化一次离屏小画布，不生成牌、不加载卡图，已开局则跳过。
+function prepareGiftCanvas() {
+    if (typeof document === "undefined" || !document.documentElement?.animate ||
+        typeof requestIdleCallback !== "function" || _status.gameStarted) return;
+    requestIdleCallback(() => {
+        if (document.hidden || _status.gameStarted || _status.over || game.phaseNumber > 0 ||
+            lib.config.animation === false || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
+        const sheet = document.createElement("canvas");
+        sheet.width = sheet.height = 8;
+        const pen = sheet.getContext("2d", { willReadFrequently: true });
+        pen?.setTransform(1, 0, 0, 1, 4, 4);
+        pen?.fillRect(0, 0, 1, 1);
+    });
+}
+
 export function installWanwo(pack) {
     pack.character[SP] = {
         sex: "none", group: "devil", hp: 3, maxHp: 3, hujia: 0,
@@ -438,6 +466,7 @@ export function installWanwo(pack) {
     pack.translate[WANWO] = "万我";
     pack.translate[WANWO + "_info"] = get.poptip("shuoye_wj_xujie_term") + "，每轮开始时，你获得一张朔夜扩展专属卡牌，并可获得随机朔夜武将一个技能。";
     if (cards.length) return;
+    prepareGiftCanvas();
     lib.onover?.push(clearSourceCache);
     registerBranches(pack.skill);
     for (const [name, card] of Object.entries(pack.card)) {

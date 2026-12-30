@@ -8,7 +8,10 @@ export const config = {
         clear: true,
         onclick: function () {
             const info = pendingVersion && !updateStatus.startsWith("v" + pendingVersion + " ") ? `\n已下载并保留 v${pendingVersion}` : "";
-            alert(`《朔夜》当前版本 v${EXTENSION_VERSION}${info}\n${updateStatus}`);
+            let last = "";
+            try { last = window.sessionStorage.getItem("shuoye_2v2_death_navigation") || ""; } catch {}
+            const note = last ? "\n\n最近一次 2V2 阵亡观战页面记录\n" + last : "";
+            alert(`《朔夜》当前版本 v${EXTENSION_VERSION}${info}\n${updateStatus}${note}`);
         },
     },
     update_source: {
