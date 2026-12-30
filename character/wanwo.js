@@ -5,7 +5,6 @@ import { clearSourceCache, prepareSource, showSource, setMoon, sourceName } from
 const SP = "shuoye_sp_shuoye", WANWO = "shuoye_wanwo";
 const skip = "只获得卡牌";
 const yangSingleSkills = new Set(["shuoye_zuosha", "shuoye_wanhuang", "shuoye_tianheshengmangzhan"]);
-export const wanwoYangNote = "抽到单技能武将时，仅可获得〖坐杀博徒〗、〖万煌〗或〖天河圣芒斩〗。";
 
 // 两个池只在导入时取本包的定义。专属牌数量、衍生归属和已经学过的技能都不改变武将权重。
 const cards = [], sources = [], definitions = new Map();
@@ -338,8 +337,7 @@ const wanwo = {
         markcount: (storage, player) => owners.get(player)?.learned.length || 0,
         content(storage, player) {
             const { learned = [], derived = [] } = owners.get(player) || {};
-            return "专属牌与武将分开随机抽取。可选择一个未获得的技能，也可只获得卡牌。" +
-                (lib.shuoyeIf.qumoshi() ? wanwoYangNote : "") + "<br>已获得：" +
+            return "专属牌与武将分开随机抽取。可选择一个未获得的技能，也可只获得卡牌。<br>已获得：" +
                 (learned.map(id => "【" + plain(id) + "】").join("、") || "无") +
                 (derived.length ? "<br>衍生技：" + derived.map(id => "【" + plain(id) + "】").join("、") : "");
         },

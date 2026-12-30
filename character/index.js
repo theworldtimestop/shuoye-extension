@@ -11,7 +11,7 @@ import cards from "./card.js";
 import pinyins from "./pinyin.js";
 import skills from "./skill.js";
 import { installArchive } from "./jiushe/index.js";
-import { installWanwo, wanwoYangNote } from "./wanwo.js";
+import { installWanwo } from "./wanwo.js";
 import translates from "./translate.js";
 import characterIntros from "./intro.js";
 import characterFilters from "./characterFilter.js";
@@ -97,7 +97,6 @@ export const characterReady = game.import("character", function () {
     installArchive(shuoye);
     installFxWarmup(shuoye);
     installWanwo(shuoye);
-    const wanwoBaseInfo = shuoye.translate.shuoye_wanwo_info;
     // 卡牌页的只读分类。只提供已有牌名，不注册牌堆清单，原有技能仍自行生成或洗入实体牌。
     const catalog = Object.keys(shuoye.card).filter(id => id !== "syjs_cover");
     shuoye.cardPack = { mode_shuoye: catalog };
@@ -166,7 +165,6 @@ export const characterReady = game.import("character", function () {
     };
     lib.shuoyeIf.refreshYangHeroes = function (pack = lib) {
         const yang = lib.shuoyeIf.qumoshi();
-        pack.translate.shuoye_wanwo_info = yang ? wanwoBaseInfo + wanwoYangNote : wanwoBaseInfo;
         for (const key of Object.keys(yangInfo)) {
             pack.translate[key] = yang ? yangInfo[key] : translates[key];
         }
