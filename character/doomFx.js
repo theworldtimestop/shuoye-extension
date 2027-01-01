@@ -35,6 +35,11 @@ function style() {
     }
 
     .sy-doom-definition .sy-doom-title{cursor:default}
+    #window>.dialog.popped.sy-doom-hint{
+        width:132px!important;min-width:0!important;z-index:2147483000!important;
+        background:#071d16!important;border:1px solid #4cc28588;box-shadow:0 4px 18px #0008;
+    }
+    .sy-doom-hint .caption{text-align:center!important;white-space:nowrap}
     .dialog .skill:has(+div noname-poptip[poptip="shuoye_doom_term"]){font-size:16px!important;white-space:nowrap}
     .skillitem[data-id^="shuoye_doom_"],.skillitem[data-id^="shuoye_doom_"]>.skillitem-child{font-size:16px!important;letter-spacing:0!important;white-space:nowrap!important}
     .trigger>.skillitem[data-id^="shuoye_doom_"]{min-width:64px!important}
@@ -262,6 +267,11 @@ function denyUnlock() {
 
 function paint(button) {
     style();
+    // 原版 touchstart 会在 500ms 后弹简介，符文接管 touchend 后原版无法取消计时。
+    // 仅解绑这个按钮的长按，保留菜单的触屏滚动和其余武将的简介。
+    button.removeEventListener("touchstart", ui.click.longpressdown);
+    button._nopup = true;
+    button._customintro = () => false;
     button.classList.add("sy-doom-lock");
     button.setAttribute("aria-label", "神秘符文");
     if (button.querySelector(".sy-doom-rune")) return;
@@ -271,6 +281,7 @@ function paint(button) {
     button.appendChild(rune);
 }
 // 选项二只对当前打开的面板有效，返回武将栏后再次点击要重选。
+let viewingButton;
 function portal(button, confirmed = false) {
     document.querySelector(".sy-doom-modal")?.remove();
     document.querySelector(".sy-doom-denied")?.remove();
@@ -304,7 +315,14 @@ function portal(button, confirmed = false) {
             lib.shuoyeDoom.arm();
             portal(button, true);
         });
-        option("查看武将", () => ui.click.charactercard(id, button, true));
+        option("查看武将", () => {
+            viewingButton = button;
+            try {
+                ui.click.charactercard(id, button, true);
+            } finally {
+                viewingButton = undefined;
+            }
+        });
         option("返回");
     }
     document.body.appendChild(panel);
@@ -316,7 +334,8 @@ export function installPortal() {
     const create = ui.create.buttons;
     if (create.syDoom) return;
     const show = ui.click.charactercard;
-    ui.click.charactercard = function (name) {
+    ui.click.charactercard = function (name, source) {
+        if (name === id && source?.classList?.contains("sy-doom-lock") && source !== viewingButton) return;
         const previous = ui.window?.lastElementChild;
         const result = show.apply(this,arguments);
         if (name === id && ui.window?.lastElementChild !== previous) {
@@ -327,16 +346,19 @@ export function installPortal() {
     };
     ui.create.buttons = function (list, type, position) {
         const buttons = create.apply(this, arguments);
-        if (type !== "character" || position?.node?.mode !== "shuoye" || !list.includes(id)) return buttons;
+        if (type !== "character" || !["shuoye","mode_favourite","mode_banned"].includes(position?.node?.mode) || !list.includes(id)) return buttons;
         for (const button of buttons) {
             if (button.link !== id) continue;
             paint(button);
             button.tabIndex = 0;
             const open = e => {
                 if (e.type === "keydown" && !["Enter", " "].includes(e.key)) return;
-                if (e.type === "touchend" && _status.dragged) return;
                 e.stopImmediatePropagation();
                 e.preventDefault();
+                if (e.type === "touchend") {
+                    ui.click.longpresscancel?.call(button);
+                    if (_status.dragged) return;
+                }
                 portal(button);
             };
             for (const k of ["click", "contextmenu", "keydown", "touchend"]) button.addEventListener(k, open, true);
