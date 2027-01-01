@@ -26,6 +26,22 @@ const zones = "hejsx";
 const blockedLimit = 99;
 // 不接受牌、伤害事件或广播中自行填入的技能名作为授权。
 const retaliation = Symbol("无尽黑雾"), verdict = Symbol("天狱反转");
+// 有些独立结算没有伤害类型，直接改体力、记受伤或再创建伤害。提前识别这些副作用，
+// 避免空放动画、安装后续监听。这里只用于提前拦截，真正的扣血权限不依赖源码可读性。
+const damageEffects = new WeakMap();
+function damageEffect(content) {
+    if (typeof content === "string") content = lib.element.content[content] ?? lib.element.contents?.[content];
+    if (content && content === lib.element.content.damage) return true;
+    if (Array.isArray(content)) return content.some(damageEffect);
+    if (typeof content !== "function") return false;
+    if (!damageEffects.has(content)) {
+        const body = Function.prototype.toString.call(content);
+        const hit = /\bplayer\s*\.\s*(?:\$?damage(?:pop)?|loseHp)\s*\(/;
+        const reduce = /\.\s*\w*hp\s*(?:--|-=)|\.\s*changeHp\s*\(\s*-/i;
+        damageEffects.set(content, hit.test(body) || reduce.test(body));
+    }
+    return damageEffects.get(content);
+}
 const all = () => game.players.concat(game.dead);
 const byId = id => lib.playerOL?.[id] || game.playerMap?.[id] || all().find(p => p.playerid === id);
 function initialRow(p, team) {
@@ -35,22 +51,62 @@ function initialRow(p, team) {
 }
 const readClass = p => Object.getOwnPropertyDescriptor(Element.prototype, "classList").get.call(p);
 const descriptor = (o, k) => Object.getOwnPropertyDescriptor(o, k);
+const restoreProperty = Object.defineProperty;
+// 即使其他扩展在开局前缓存了原生 defineProperty，也不能把受保护的数值换成永久常量。
+// 访问器跟随座位，绑定只持续一局。离场后只保留普通数值，不能引用上一局的行或规则。
+const vitalSlots = new WeakMap();
+const vitalFields = {hp:"hp", maxHp:"max", hujia:"armor"};
+function installVitalSlots(p) {
+    const slot = {row:null, values:Object.create(null)};
+    const ownUninit = descriptor(p,"uninit")?.value;
+    for (const [key,field] of Object.entries(vitalFields)) {
+        const prev = descriptor(p,key);
+        if (prev && !prev.configurable) continue;
+        restoreProperty(p,key,{
+            configurable:false, enumerable:prev?.enumerable ?? true,
+            get() { return slot.row ? slot.row[field] : slot.values[key]; },
+            set(value) {
+                if (!slot.row) slot.values[key] = value;
+                else if (key === "hp") slot.writeHp?.(value);
+            },
+        });
+    }
+    // 本机 Player.uninit 在严格模式下 delete 三个数值。只在这个座位执行 uninit 时
+    // 让删除操作清空备用值，其余读写和方法仍由真实 Player 执行（包括 DOM 和广播）。
+    restoreProperty(p,"uninit",{configurable:true,writable:true,value:function (...args) {
+        const original = ownUninit || Object.getPrototypeOf(p).uninit;
+        if (this !== p) return original.apply(this,args);
+        if (slot.row) return p;
+        const view = new Proxy(Object.create(null),{
+            get(_,k) {
+                const v = p[k];
+                return typeof v === "function" ? v.bind(p) : v;
+            },
+            set(_,k,v) { return Reflect.set(p,k,v); },
+            deleteProperty(_,k) {
+                if (Object.hasOwn(vitalFields,k)) return delete slot.values[k];
+                return Reflect.deleteProperty(p,k);
+            },
+        });
+        const result = original.apply(view,args);
+        return result === view ? p : result;
+    }});
+    vitalSlots.set(p,slot);
+    return slot;
+}
 const packet = r => ({id:r.id, team:r.team, hp:r.hp, max:r.max, armor:r.armor,
     fog:r.fog, sha:r.sha, cards:r.cards, skills:r.skills, ban:r.ban, dead:r.dead, ash:r.ash});
 
 // game.over 本身也由引擎 send 给客机。这里、重连和所有广播入口仅访问各端已有的全局量。
 function finishGame() {
-    const d = lib.shuoyeDoom;
-    // 塔防允许只造机关、全程不招募。没有实际出战者时不能拦截模式的正常终局。
-    if (d?.ready && !d.live && !game.online && _status.gameStarted && get.mode() === "tafang" &&
-        !game.players.includes(game.me) && !d.seat()) d.clear();
-    if (game.online || !d?.ready) {
-        const result = (d?.baseOver || game.constructor.prototype.over).apply(game, arguments);
-        if (_status.over && d?.ready) d.clear();
-        return result;
-    }
-    if (!d.live || (d.winner() === null && !d.hold)) d.notice();
-    if (d.live) return d.settle();
+    if (lib.shuoyeDoom) return lib.shuoyeDoom.finish(...arguments);
+    return game.constructor.prototype.over.apply(game, arguments);
+}
+async function resolveDoomSkill(event,trigger,player) {
+    await lib.shuoyeDoom?.resolveSkill(event,trigger,player);
+}
+async function resolveDoomTask(event) {
+    await lib.shuoyeDoom?.resolveTask(event);
 }
 function restoreDoom(data) {
     queueMicrotask(() => lib.shuoyeDoom?.receive(data, true));
@@ -79,17 +135,25 @@ function prepareShabu(player) {
 // 虚界技（超）只为实际出战的杜姆建立一份规则状态。选将时先保护座位和胜负，
 // 入场后再接管行动、体力和结算。五个技能及各模式的入口共用这份状态。
 class SuperXujieRules {
-    constructor(skills) {
-        this.native = new Set(skills);
+    constructor(effects) {
+        this.effects = effects;
+        this.native = new Set(effects.keys());
     }
     ready = false;
     live = false;
     undo = [];
     seals = [];
-    rows = new Map();
+    #rows = new Map();
+    #client = false;
+    #skillAllowed = null;
     clocks = new Map();
-    #ownDamage = new WeakSet();
-    #normalDamage = new WeakSet();
+    #declaredDamage = new WeakMap();
+    #activeDamage = new WeakMap();
+    #skills = new WeakMap();
+    #tasks = new WeakMap();
+    #timings = new WeakMap();
+    #phases = new WeakMap();
+    #resolvingOwned = new WeakSet();
     #plays = new WeakMap();
     #inUse = new Map();
     actions = new WeakSet();
@@ -97,21 +161,108 @@ class SuperXujieRules {
     resolutions = new WeakMap();
     triggered = new WeakMap();
     resolving = new WeakMap();
-    declaredDamage = new WeakMap();
     forcedLoss = new WeakSet();
     turns = new Set();
     play = play;
-    row(p) { return this.rows.get(p); }
+    row(p) { return this.#rows.get(p); }
     isOwner(p) { return this.live && !!p && this.owner === p; }
     enemy(p) { return this.live && this.row(p)?.team > 0 && !this.row(p).dead; }
     off(p) { return this.enemy(p) && this.current() !== p; }
     current() { return game.online ? _status.currentPhase : this.turn?.player; }
-    replace(o, key, value) {
+    // 公开接口不给出真实行、撤销函数、技能实现或结算权限。外部修改快照不影响本局。
+    interface() {
+        const d = this;
+        const api = {
+            get live() { return d.live; },
+            get ready() { return d.ready; },
+            get owner() { return d.owner; },
+            get native() { return new Set(d.native); },
+            get turn() { const t = d.turn; return t && {player:t.player,asked:t.asked,used:t.used,end:t.end}; },
+            get rows() { return new Map(Array.from(d.#rows, ([p,r]) => [p,packet(r)])); },
+            row(p) { const r = d.row(p); return r && packet(r); },
+            arm() { d.arm(); },
+            observe(p) { d.observe(p); },
+            isOwner(p) { return d.isOwner(p); },
+            enemy(p) { return d.enemy(p); },
+            off(p) { return d.off(p); },
+            current() { return d.current(); },
+            canPrison(e) { return d.canPrison(e); },
+            winner() { return d.winner(); },
+            drawCount() { return d.drawCount(); },
+            notice() { d.notice(); },
+            repair() { d.repair(); },
+            play,
+            finish(...args) { return d.finish(...args); },
+            clear() { if (!d.live || d.won || _status.over) d.clear(); },
+            prepare() { if (game.online) d.prepare(); },
+            receive(data,rejoin) { if (game.online && (!d.live || d.#client)) d.receive(data,rejoin); },
+            apply(data) { if (game.online && d.#client) d.apply(data); },
+            remove(p) { if (game.online && d.#client) d.remove(p); },
+            resolveSkill(e,trigger,p) { return d.#resolveSkill(e,trigger,p); },
+            resolveTask(e) { return d.#resolveTask(e); },
+        };
+        // 老脚本直接调用结算入口时安全返回，不能借此伪造杜姆的伤害、代价或处决。
+        for (const key of ["hit","exchange","pay","sentence","execute"]) api[key] = () => false;
+        return Object.freeze(api);
+    }
+    finish(...args) {
+        // 塔防允许只造机关、全程不招募。没有实际出战者时不能拦截模式的正常终局。
+        if (this.ready && !this.live && !game.online && _status.gameStarted && get.mode() === "tafang" &&
+            !game.players.includes(game.me) && !this.seat()) this.clear();
+        if (game.online || !this.ready) {
+            const result = (this.baseOver || game.constructor.prototype.over).apply(game,args);
+            if (_status.over && this.ready) this.clear();
+            return result;
+        }
+        if (!this.live || (this.winner() === null && !this.hold)) this.notice();
+        if (this.live) return this.settle();
+    }
+    async #resolveSkill(e,trigger,p) {
+        const grant = this.#skills.get(e);
+        if (!grant || _status.event !== e || trigger !== grant.trigger || p !== this.owner) return;
+        this.#skills.delete(e);
+        const valid = () => !game.online && !this.#client && !this.won && !_status.over && this.isOwner(p) &&
+            !this.row(p)?.dead && _status.event === e && this.turn === grant.turn && e.name === grant.skill &&
+            e._trigger === trigger && e.triggername === grant.timing && grant.actor === trigger.player && this.naturalTrigger(e);
+        if (!valid()) return;
+        // 选择框可能跨越多个子事件。只给原技能一次提交机会，并在实际扣血/扣上限前再次核验。
+        let spent = false;
+        const commit = async value => {
+            if (spent || !valid()) return false;
+            spent = true;
+            const actor = grant.actor;
+            switch (grant.skill) {
+                case "shuoye_doom_fog":
+                    if (!this.enemy(actor) || !this.row(actor).fog || !actor.isIn()) return false;
+                    return this.#exchange(actor,value);
+                case "shuoye_doom_thief":
+                    if (!this.row(actor) || this.row(actor).dead || !actor.isIn()) return false;
+                    await this.#pay(actor === p ? [p] : [actor,p]);
+                    return true;
+                case "shuoye_doom_prison":
+                    if (this.turn.used || !this.row(value) || !value.isIn()) return false;
+                    this.turn.used = true;
+                    await this.#sentence(value);
+                    return true;
+                default: return false;
+            }
+        };
+        this.#resolvingOwned.add(e);
+        try { await this.effects.get(grant.skill).content(e,trigger,p,this,commit); }
+        finally { this.#resolvingOwned.delete(e); }
+    }
+    async #resolveTask(e) {
+        const task = this.#tasks.get(e);
+        if (!task || game.online || _status.event !== e) return;
+        this.#tasks.delete(e);
+        await task();
+    }
+    replace(o, key, value, undo = this.undo) {
         if (!o) return;
         const prev = descriptor(o, key);
-        if (prev && !prev.configurable) return;
+        if (prev ? !prev.configurable : !Object.isExtensible(o)) return;
         Object.defineProperty(o, key, { configurable:true, enumerable:prev?.enumerable ?? false, writable:true, value });
-        this.undo.push(() => {
+        undo.push(() => {
             if (o[key] !== value) return;
             if (prev) Object.defineProperty(o, key, prev);
             else delete o[key];
@@ -135,12 +286,13 @@ class SuperXujieRules {
     repair() {
         const p = this.owner, r = this.row(p);
         if (!this.live || !r || r.dead || this.won) return;
-        let changed = false;
+        let changed = false, refreshHp = false;
         for (const {o,key,seal} of this.seals) {
             const now = descriptor(o,key);
             if (now?.get === seal.get && now.set === seal.set) continue;
             if (now && !now.configurable) continue;
-            Object.defineProperty(o,key,seal);
+            restoreProperty(o,key,seal);
+            if (o === p && key === "hp") refreshHp = true;
             changed = true;
         }
         for (const id of this.native) {
@@ -167,6 +319,7 @@ class SuperXujieRules {
             this.home.appendChild(p);
             changed = true;
         }
+        if (refreshHp) p.update();
         if (changed) this.notice();
     }
     // 预约只负责替换本地首发。检查真实座位，不能用 hasSkill 判定，图鉴、试算和盗技都不是出战。
@@ -346,7 +499,8 @@ class SuperXujieRules {
         const other = game.players.filter(x => x !== p).randomSort();
         // 洗牌只在主机上做，按座次映射，不以客机的显示顺序重算。
         const data = game.players.map(q => initialRow(q, q === p ? 0 : other.indexOf(q) % 3 + 1));
-        game.broadcastAll(startDoom, data);
+        game.broadcast(startDoom,data);
+        this.receive(data,false);
         if (!this.live) return;
         if (armed() && (this.reserved || !_status.gameStarted) && p === game.me) game.saveExtensionConfig("朔夜", "doom_next", false);
         this.pending = null;
@@ -385,6 +539,8 @@ class SuperXujieRules {
             owner.classList.remove("unseen", "unseen2");
             owner.node.hp.show();
         }
+        // 结算端身份在建局时确定，不能临时切换 game.online 取得客机同步写权限。
+        this.#client = !!game.online;
         this.live = true;
         this.owner = owner;
         this.home = owner.parentNode;
@@ -403,7 +559,7 @@ class SuperXujieRules {
             const p = byId(r.id);
             if (!p) continue;
             const row = {...r};
-            this.rows.set(p, row);
+            this.#rows.set(p, row);
             this.protect(p, row);
             this.paint(p, row);
             if (rejoin && row.ash) this.remove(p);
@@ -428,7 +584,7 @@ class SuperXujieRules {
     }
     snapshot() {
         if (!game.online && _status.connectMode && _status.postReconnect) {
-            _status.postReconnect.shuoyeDoom = [restoreDoom, Array.from(this.rows.values(), packet)];
+            _status.postReconnect.shuoyeDoom = [restoreDoom, Array.from(this.#rows.values(), packet)];
         }
     }
     sync(...players) {
@@ -455,8 +611,16 @@ class SuperXujieRules {
         for (const restore of this.undo.reverse()) restore();
         this.undo.length = this.seals.length = 0;
         this.home = null;
-        for (const p of this.rows.keys()) p.querySelector(".sy-doom-camp")?.remove();
-        this.rows.clear();
+        for (const p of this.#rows.keys()) p.querySelector(".sy-doom-camp")?.remove();
+        this.#rows.clear();
+        this.#client = false;
+        this.#declaredDamage = new WeakMap();
+        this.#activeDamage = new WeakMap();
+        this.#skills = new WeakMap();
+        this.#tasks = new WeakMap();
+        this.#timings = new WeakMap();
+        this.#phases = new WeakMap();
+        this.#resolvingOwned = new WeakSet();
         this.#inUse.clear();
         this.turns.clear();
         this.owner = this.turn = this.deck = null;
@@ -465,13 +629,13 @@ class SuperXujieRules {
     }
     winner() {
         const teams = new Set();
-        for (const r of this.rows.values()) if (!r.dead) teams.add(r.team);
+        for (const r of this.#rows.values()) if (!r.dead) teams.add(r.team);
         return teams.size > 1 ? null : (teams.values().next().value ?? -1);
     }
     settle() {
         if (!this.live || game.online || this.hold || _status.over || this.won) return;
         // 有的即死走包内独立流程，直接迁移到 game.dead，不触发原生 dieAfter。
-        for (const [p,r] of this.rows) {
+        for (const [p,r] of this.#rows) {
             if (r.team && !r.dead && !r.dying && game.dead.includes(p) && !game.players.includes(p) && readClass(p).contains("dead")) {
                 r.dead = true;
                 r.hp = 0;
@@ -499,15 +663,15 @@ class SuperXujieRules {
     }
     drawCount() {
         let sum = 0;
-        for (const [p,r] of this.rows) if (p !== this.owner && !r.dead) sum += Math.max(0, r.hp);
+        for (const [p,r] of this.#rows) if (p !== this.owner && !r.dead) sum += Math.max(0, r.hp);
         return Math.floor(sum);
     }
     canPrison(e) {
         if (!this.turn?.player || this.turn.used || this.won) return false;
-        if (e.name === "phase") return e === this.turn.event && e.player === this.owner;
+        if (e.name === "phase") return e === this.turn.event && this.turn.player === this.owner && e.player === this.owner;
         if (this.turn.asked || e.player !== this.owner) return false;
         let diff = 0;
-        for (const r of this.rows.values()) diff += r.team ? -r.cards : r.cards;
+        for (const r of this.#rows.values()) diff += r.team ? -r.cards : r.cards;
         return diff > 0;
     }
 
@@ -597,7 +761,8 @@ class SuperXujieRules {
             game.log(p, "因", "#g" + reason, "受到", "#g超绝毁即死");
             this.fx(p, "ash");
             if (!document.hidden) await new Promise(resolve => setTimeout(resolve, 970));
-            game.broadcastAll(annihilate, p);
+            game.broadcast(annihilate,p);
+            this.remove(p);
             if (get.mode() === "shuoye_taotai") game.shuoyeTaotaiDeath?.(p,source);
             this.sync(p);
             game.addVideo("diex", p);
@@ -623,22 +788,23 @@ class SuperXujieRules {
         if (!this.row(p) || this.row(p).dead || amount <= 0 || game.online) return;
         const before = this.row(p).hp;
         const evt = p.damage(source, amount, "nocard", "nohujia");
-        if (!evt) return this.execute(p, "伤害未生效");
-        this.#ownDamage.add(evt);
+        if (!(evt instanceof lib.element.GameEvent)) return this.execute(p, "伤害未生效");
+        // 反伤的权限只给本次实际创建的事件，连同目标、来源和伤害量一起封存。
+        this.#declaredDamage.set(evt,{player:p,source,num:amount,own:true});
         await evt;
         const row = this.row(p);
         if (row && !row.dead && row.hp > before - amount) await this.execute(p,"伤害未正常扣减",source);
     }
     // 黑雾是唯一以其他角色为来源的授权伤害。将两次伤害和死亡放在同一个判胜区间。
-    async exchange(p, n) {
-        if (!this.enemy(p) || !Number.isInteger(n) || n < 1 || n > this.row(p).hp || game.online) return;
+    async #exchange(p, n) {
+        if (!this.enemy(p) || !this.row(p).fog || !Number.isInteger(n) || n < 1 || n > this.row(p).hp || game.online) return;
         this.hold++;
         try {
             await this.hit(p,n);
             if (!this.row(this.owner).dead) await this.hit(this.owner,n,p,retaliation);
         } finally { this.hold--; this.settle(); }
     }
-    async pay(list) {
+    async #pay(list) {
         // 同时扣上限。若两人都降到零，不能在处理完第一人后提前清场。
         this.hold++;
         try {
@@ -653,23 +819,78 @@ class SuperXujieRules {
             for (const p of list) if (this.row(p).hp <= 0) await this.execute(p,"体力上限归零");
         } finally { this.hold--; this.settle(); }
     }
-    async sentence(p) {
+    async #sentence(p) {
         this.hold++;
         try {
-            await this.pay([this.owner]);
+            await this.#pay([this.owner]);
             await this.execute(p, "天狱反转", this.owner, verdict);
         } finally { this.hold--; this.settle(); }
     }
+    // 虚界技（超）：在场限制适用于全桌。死亡和移除本体的保护只属于杜姆。
+    protectPresence(p,r) {
+        const d = this, cl = readClass(p);
+        this.replace(p,"out",function () { if (!r.team) d.notice(); return this; });
+        // 有些技能在主客机上直接写 classList，完全不调用 player.out()。
+        const restrict = value => value === "out" || (!r.team && (value === "dead" || value === "removed"));
+        for (const key of ["add","toggle","replace"]) {
+            const op = cl[key];
+            this.replace(cl,key,function (...args) {
+                if (!r.dead) {
+                    if (key === "add" && args.some(restrict)) {
+                        if (!r.team) d.notice();
+                        args = args.filter(value => !restrict(value));
+                    } else if ((key === "toggle" && restrict(args[0]) && args[1] !== false) ||
+                               (key === "replace" && restrict(args[1]))) {
+                        if (!r.team) d.notice();
+                        return false;
+                    }
+                }
+                return op.apply(this,args);
+            });
+        }
+        // 兼容开局、重连时已带有 out 的座位，以及直接改写整个 class 属性的效果。
+        // 超绝毁先写 r.dead，普通死亡先写 dead 类，两者都不能被这里拉回场内。
+        const restore = () => {
+            if (r.dead || !cl.contains("out") || cl.contains("dead")) return;
+            cl.remove("out");
+            p.outCount = 0;
+            delete p.outSkills;
+        };
+        restore();
+        const observer = new MutationObserver(restore);
+        observer.observe(p,{attributes:true,attributeFilter:["class"]});
+        this.undo.push(() => observer.disconnect());
+        // 同一段结算内可能立刻检查目标，此时观察器尚未运行。
+        if (r.team) for (const key of ["isIn","isOut"]) {
+            const check = p[key];
+            this.replace(p,key,function () {
+                restore();
+                return check.apply(this,arguments);
+            });
+        }
+    }
     protect(p,r) {
         const d = this;
-        this.guard(p, "hp", () => r.hp, value => {
-            if (game.online || r.dead || !Number.isFinite(value) || value >= r.hp) return;
+        // 杜姆的合法扣血只由规则直接写入 r.hp。包括黑雾在内，外部赋值一律无权扣血。
+        const writeHp = value => {
+            if (!r.team || game.online || r.dead || !Number.isFinite(value) || value >= r.hp) return;
             const e = _status.event;
-            if (e?.name === "changeHp" && e.player === p && this.#normalDamage.has(e.parent) &&
-                e.parent.player === p && e.num < 0 && value === r.hp + e.num) r.hp = value;
-        });
-        this.guard(p, "maxHp", () => r.max);
-        this.guard(p, "hujia", () => r.armor);
+            if (e?.name === "changeHp" && e.player === p && this.#canChangeHp(e) && value === r.hp + e.num) r.hp = value;
+        };
+        const slot = vitalSlots.get(p) || (!r.team && installVitalSlots(p));
+        if (slot) {
+            slot.row = r;
+            slot.writeHp = r.team ? writeHp : null;
+            this.undo.push(() => {
+                for (const [key,field] of Object.entries(vitalFields)) slot.values[key] = r[field];
+                slot.row = slot.writeHp = null;
+            });
+        } else {
+            this.guard(p, "hp", () => r.hp, writeHp);
+            this.guard(p, "maxHp", () => r.max);
+            this.guard(p, "hujia", () => r.armor);
+        }
+        if (!r.team) this.#protectVitals(p);
         // 守卫剑阁在 gameStart 和发牌之间通过“魏方机关”确定唯一的行动起点。
         // 仅在编排首轮座次时保留这个模式标识，发牌后仍为杜姆本身的魔势力。
         const firstMech = !r.team && get.mode() === "versus" && _status.mode === "jiange" &&
@@ -692,7 +913,7 @@ class SuperXujieRules {
                     (r.team === d.row(q).team) === friend && (typeof filter !== "function" || filter(q)));
             });
         }
-        this.replace(p,"out",function () { if (!r.team) d.notice(); return this; });
+        this.protectPresence(p,r);
         for (const k of ["directgain", "directgains", "directequip", "directadd", "$addToExpansion"]) {
             const base = p[k];
             if (!base) continue;
@@ -722,12 +943,15 @@ class SuperXujieRules {
             }
         }
         if (!game.online) {
+            this.#protectDamageLog(p);
             const damage = p.damage;
             this.replace(p,"damage",function () {
+                const caller = _status.event;
                 const evt = damage.apply(this,arguments);
-                if (evt?.name === "damage") {
+                if (evt instanceof lib.element.GameEvent) {
                     // 声明时记录来源和受伤者。不能靠改写 source、num 或自填技能名取得杜姆伤害的权限。
-                    d.declaredDamage.set(evt, { player:p, source:evt.source, num:evt.num });
+                    d.#declaredDamage.set(evt, { player:this, source:evt.source, num:evt.num,
+                        origin:evt.source === d.owner && d.#ownedEffect(caller) ? caller : null });
                 }
                 return evt;
             });
@@ -755,8 +979,9 @@ class SuperXujieRules {
             for (const k of ["useCard","respond"]) {
                 const use = p[k];
                 this.replace(p,k,function () {
+                    const caller = _status.event;
                     const evt = use.apply(this,arguments);
-                    if (evt?.name === k) {
+                    if (evt?.name === k && this === p && d.#ownerPlay(caller)) {
                         d.#plays.set(evt, new Set(evt.cards || []));
                         d.protectAction(evt);
                     }
@@ -776,24 +1001,6 @@ class SuperXujieRules {
             if (!r.dead) d.notice();
             return die.apply(this,arguments);
         });
-        const cl = readClass(p);
-        for (const key of ["add","toggle","replace"]) {
-            const op = cl[key];
-            this.replace(cl,key,function (...args) {
-                if (!r.dead) {
-                    const restrict = value => value === "out" || value === "dead" || value === "removed";
-                    if (key === "add" && args.some(restrict)) {
-                        d.notice();
-                        args = args.filter(value => !restrict(value));
-                    } else if ((key === "toggle" && restrict(args[0]) && args[1] !== false) ||
-                               (key === "replace" && restrict(args[1]))) {
-                        d.notice();
-                        return false;
-                    }
-                }
-                return op.apply(this,args);
-            });
-        }
         for (const k of ["remove","delete"]) {
             const remove = p[k];
             if (remove) this.replace(p,k,function () {
@@ -813,6 +1020,26 @@ class SuperXujieRules {
         this.replace(p,"isIn",() => !r.dead);
     }
 
+    #protectVitals(p) {
+        // 常见的重定义尝试静默跳过，避免引擎因 TypeError 中断。真正的保护由座位访问器提供。
+        const define = Object.defineProperty, reflect = Reflect.defineProperty, many = Object.defineProperties;
+        const fields = new Set(Object.keys(vitalFields));
+        const locked = (o,k) => o === p && this.isOwner(p) && fields.has(String(k));
+        this.replace(Object,"defineProperty",function defineProperty(o,k,desc) {
+            return locked(o,k) ? o : define(o,k,desc);
+        });
+        this.replace(Reflect,"defineProperty",function defineProperty(o,k,desc) {
+            return !locked(o,k) && reflect(o,k,desc);
+        });
+        this.replace(Object,"defineProperties",function defineProperties(o,props) {
+            if (o !== p || props == null) return many(o,props);
+            const entries = Object.create(null);
+            for (const key of Reflect.ownKeys(Object(props))) {
+                if (!locked(o,key) && Object.prototype.propertyIsEnumerable.call(props,key)) entries[key] = props[key];
+            }
+            return many(o,entries);
+        });
+    }
     protectSkills(p) {
         const list = [...this.native];
         // 普通虚界技保护了 removeSkill，直接卸掉事件钩子却仍会留下一个无法触发的技能名。
@@ -822,58 +1049,148 @@ class SuperXujieRules {
             const rest = (Array.isArray(skills) ? skills : [skills]).filter(id => !list.includes(id));
             if (rest.length) return unhook.call(this,rest,only);
         });
-        // 按本局武将表收集一次。换将可能单独挂载组合技，不能只检查可见的技能名。
-        const foreign = new Set();
-        for (const info of Object.values(lib.character)) {
-            const ids = info?.skills ?? info?.[3];
-            if (!Array.isArray(ids)) continue;
-            for (const id of ids) foreign.add(id);
+        // 只接收杜姆本身及引擎的牌、装备和模式技能。状态技可以运行中创建，
+        // 不能根据武将表的快照或 charlotte、fixed 等标签推断是否允许获得。
+        const builtins = new Set([...list, "shuoye_doom_sha"]);
+        const mode = get.mode(), variant = _status.mode;
+        const modeSkills = lib.imported?.mode?.[mode]?.skill;
+        for (const [name,card] of Object.entries(lib.card)) {
+            if (lib.skill[name]) builtins.add(name);
+            if (Array.isArray(card?.skills)) for (const id of card.skills) builtins.add(id);
         }
-        for (const id of list) foreign.delete(id);
-        for (const id of foreign) {
+        for (const id of builtins) {
             const group = lib.skill[id]?.group;
-            if (typeof group === "string") foreign.add(group);
-            else if (Array.isArray(group)) for (const sub of group) foreign.add(sub);
+            if (typeof group === "string") builtins.add(group);
+            else if (Array.isArray(group)) for (const key of group) builtins.add(key);
         }
-        // 牌、装备、模式自身的状态仍照常工作。杜姆的五技和【众生皆盗】转杀不受影响。
-        for (const id of foreign) {
+        const system = id => {
+            if (typeof id !== "string") return false;
+            if (builtins.has(id)) return true;
             const info = lib.skill[id];
-            if (this.native.has(id) || id === "shuoye_doom_sha" || info?.ruleSkill || info?.cardSkill || info?.equipSkill) foreign.delete(id);
-        }
-        // 在 init 和触发器注册前拦截。直接调用引擎原型与调用座位方法效果相同。
-        for (const key of ["addSkill", "addSkillTrigger", "addInvisibleSkill", "addTempSkill", "addAdditionalSkill"]) {
+            return !!info && !!(info.ruleSkill || info.equipSkill || info.cardSkill ||
+                modeSkills?.[id] === info || id.startsWith(mode + "_") ||
+                (variant && variant !== "normal" && id.startsWith(variant + "_")));
+        };
+        const allowed = id => typeof id === "string" && (system(id) || system(lib.skill[id]?.sourceSkill));
+        const deniedState = id => typeof id === "string" && Object.hasOwn(lib.skill,id) && !allowed(id);
+        this.#skillAllowed = allowed;
+        this.undo.push(() => { this.#skillAllowed = null; });
+
+        // 在 init、广播和登记触发器之前过滤。changeSkills 要返回原引擎事件，
+        // 即使本次没有能添加的技能，调用者依旧可以 await 或继续 .set()。
+        const proto = lib.element.player;
+        for (const key of ["addSkill","addSkillTrigger","addInvisibleSkill","addTempSkill",
+            "addAdditionalSkill","addSkillLog","addSkillBlocker","changeSkills"]) {
             const index = key === "addAdditionalSkill" ? 1 : 0;
-            const proto = lib.element.player;
             for (const obj of descriptor(p,key) || p[key] !== proto[key] ? [p,proto] : [proto]) {
                 const add = obj[key];
                 if (typeof add !== "function") continue;
                 this.replace(obj, key, function (...args) {
                     if (this === p) {
                         const ids = args[index];
-                        if (Array.isArray(ids)) args[index] = ids.filter(id => !foreign.has(id));
-                        else if (foreign.has(ids)) return this;
+                        if (Array.isArray(ids)) {
+                            args[index] = ids.filter(allowed);
+                            if (!args[index].length && key !== "changeSkills") return this;
+                        } else if (ids != null && !allowed(ids)) return this;
                     }
                     return add.apply(this, args);
                 });
             }
         }
-        // 部分换将和广播直接合并 skills 或附加技能表，不经过 addSkill。
-        const active = p.skills;
-        const keep = skills => {
-            for (let i = skills.length - 1; i >= 0; i--) {
-                if (foreign.has(skills[i])) skills.splice(i, 1);
-            }
-            for (const s of list) if (!skills.includes(s)) skills.push(s);
+        for (const key of ["markSkill","markSkillCharacter","addMark","setMark","syncStorage","markAuto"]) {
+            const mark = p[key];
+            if (typeof mark === "function") this.replace(p,key,function (id) {
+                if (this === p && deniedState(id)) return this;
+                return mark.apply(this,arguments);
+            });
+        }
+        // skills 之外还会从临时表、附加表和暗置表收集技能。保留引擎使用的原始
+        // 数组和对象类型，客机 applySkills 整表覆盖后同样过滤，不传递本地回调。
+        const clean = skills => {
+            for (let i = skills.length-1; i >= 0; i--) if (!allowed(skills[i])) skills.splice(i,1);
             return skills;
         };
-        this.guard(p,"skills",() => keep(active));
+        const keep = skills => {
+            clean(skills);
+            for (const id of list) if (!skills.includes(id)) skills.push(id);
+            return skills;
+        };
+        for (const key of ["skills","hiddenSkills","invisibleSkills"]) {
+            let ids = Array.isArray(p[key]) ? p[key] : [];
+            const normalize = key === "skills" ? keep : clean;
+            this.guard(p,key,() => normalize(ids), value => {
+                if (Array.isArray(value) && (key !== "skills" || this.#client)) ids = normalize(value.slice());
+            });
+        }
+        for (const key of ["tempSkills","additionalSkills"]) {
+            let map = p[key] || {};
+            this.guard(p,key,() => {
+                for (const id in map) {
+                    if (key === "tempSkills") {
+                        if (!allowed(id)) delete map[id];
+                    } else if (Array.isArray(map[id])) {
+                        // 若扩展直接复用了另一座位的数组，不能反过来删掉对方的技能。
+                        if (map[id].some(k => !allowed(k))) map[id] = map[id].filter(allowed);
+                    } else if (typeof map[id] === "string" && !allowed(map[id])) delete map[id];
+                }
+                return map;
+            }, value => { if (value && typeof value === "object") map = value; });
+        }
         const getSkills = p.getSkills;
         this.replace(p,"getSkills",function (mode) {
             const skills = getSkills.apply(this,arguments);
             return mode === "e" ? skills : keep(skills);
         });
+
+        // 有的技能先写层数再赋技，或赋技失败后仍写层数。只隔离以技能为键的状态，
+        // 普通标记、牌堆和模式数据照常读写。临时容器允许同一事件继续 .push()，
+        // 不进入技能快照、录像或断线重连数据。清场后恢复普通 storage 对象。
+        const scratch = new WeakMap();
+        const wrap = data => {
+            for (const id of Object.keys(data)) if (deniedState(id)) delete data[id];
+            if (Array.isArray(data.skill_blocker)) data.skill_blocker = data.skill_blocker.filter(allowed);
+            return new Proxy(data,{
+                get(target,id) {
+                    if (deniedState(id)) return scratch.get(_status.event)?.[id];
+                    return target[id];
+                },
+                set(target,id,value) {
+                    if (!deniedState(id)) return Reflect.set(target,id,value);
+                    const event = _status.event;
+                    if (event && value && typeof value === "object") {
+                        if (!scratch.has(event)) scratch.set(event,Object.create(null));
+                        scratch.get(event)[id] = value;
+                    }
+                    return true;
+                },
+            });
+        };
+        let storage = p.storage, view = wrap(storage);
+        this.guard(p,"storage",() => this.live ? view : storage, value => {
+            if (value && typeof value === "object" && value !== view) {
+                storage = {...value};
+                view = wrap(storage);
+            }
+        });
+        for (const id of Object.keys(p.marks)) {
+            if (!deniedState(id)) continue;
+            p.marks[id]?.remove();
+            delete p.marks[id];
+        }
     }
 
+    // 既有显式 sourceSkill，也有以同名下划线技能注册的武将专属触发。
+    // 只对实际拥有该武将技的角色按个人技能处理，不拦截通用规则。
+    personalGlobal(p,skill) {
+        const info = lib.skill[skill];
+        if (info?.ruleSkill || info?.cardSkill || info?.equipSkill) return false;
+        return lib.skill.globalmap?.[skill]?.includes(p) || p.skills.includes(skill) ||
+            (info?.sourceSkill && p.skills.includes(info.sourceSkill)) ||
+            (skill.startsWith("_") && p.skills.includes(skill.slice(1)));
+    }
+    globalRule(p,skill) {
+        return lib.skill.global.includes(skill) && !this.personalGlobal(p,skill);
+    }
     install() {
         const d = this;
         // 本局玩家归属与座位映射固定；死亡与断线不重分阵营。
@@ -993,9 +1310,15 @@ class SuperXujieRules {
             }
             // 曲顾不能改写杜姆的牌，也不弹出无效的替换选择。
             if (skill === "月之透镜_ai" || (skill === "jlsg_qugu" && d.isOwner(evt?.player))) return false;
-            if (d.row(p)?.ash || (d.enemy(p) && d.row(p).skills >= 10 && !lib.skill.global.includes(skill))) return false;
+            const row = d.row(p);
+            if (row?.ash) return false;
+            if (d.isOwner(p) && !lib.skill.global.includes(skill) && !d.#skillAllowed(skill)) return false;
+            if (d.enemy(p) && !d.globalRule(p,skill)) {
+                // phaseBefore 和 roundStart 早于 phaseBeforeStart。只认引擎当前正在执行的真实回合。
+                const actor = name === "phaseBefore" || name === "roundStart" ? d.#phases.get(evt) : d.current();
+                if (actor !== p || row.skills >= 10) return false;
+            }
             if (skill.startsWith("shuoye_doom_") && !d.isOwner(p)) return false;
-            if (d.off(p) && !lib.skill.global.includes(skill)) return false;
             if (d.isOwner(evt?.player) && (skill === "shuoye_wj_xujie_damcap" || skill === "shuoye_wj_xujie_juehui")) return false;
             if (evt?.name === "damage" && d.isOwner(evt.source) && !skill.startsWith("shuoye_doom_")) return false;
             return fire.apply(this,arguments);
@@ -1005,6 +1328,8 @@ class SuperXujieRules {
         this.guard(game,"checkOnlineResult",() => this.onlineResult);
         const events = lib.element.GameEvent.prototype;
         const loop = events.loop;
+        // 引擎编译器缓存同一份 phase 内容。比较函数本身，不能靠伪造事件名或 original 冒充回合。
+        const phaseContent = new lib.element.GameEvent("phase",false).setContent("phase").content;
         let opening = true;
         this.replace(events,"loop",async function () {
             if (!d.live || _status.over) return loop.apply(this,arguments);
@@ -1013,12 +1338,19 @@ class SuperXujieRules {
                 opening = false;
                 await d.checkZones();
             }
-            return d.run(this, loop);
+            if (this.name === "phase" && this.content === phaseContent && d.row(this.player)) {
+                d.#phases.set(this,this.player);
+                try { return await d.run(this,loop); }
+                finally { d.#phases.delete(this); }
+            }
+            return d.run(this,loop);
         });
         const trigger = events.trigger;
         this.replace(events,"trigger",function (name) {
             if (name === "roundStart") d.newRound();
-            if (name === "phaseBeforeStart" && this.name === "phase" && !d.beginTurn(this)) return;
+            if (name === "phaseBeforeStart" && this.name === "phase") {
+                if (_status.event !== this || !this.player || d.#phases.get(this) !== this.player || !d.beginTurn(this)) return;
+            }
             if (name === "useCard0" && d.row(this.player)) d.beginCard(this);
             const rules = timing.get(name);
             if (rules && d.live) d.repair();
@@ -1030,7 +1362,11 @@ class SuperXujieRules {
                     if (!lib.hookmap[name] || !lib.hook[key]?.includes(skill)) d.owner.addSkillTrigger(skill,false,true);
                 }
             }
-            return trigger.apply(this,arguments);
+            const next = trigger.apply(this,arguments);
+            if (rules && next && _status.event === this) {
+                d.#timings.set(next,{event:this,name,actor:this.player,rules});
+            }
+            return next;
         });
         for (const [obj,key] of [[lib.shuoyeWj,"holyDeath"], [lib.shuoyeDihuang,"forceDeath"], [lib.shuoyeMB,"fadeTitanDead"]]) {
             const base = obj?.[key];
@@ -1064,7 +1400,7 @@ class SuperXujieRules {
                 const p = join.apply(this,arguments);
                 if (p && d.live && !d.won && !d.row(p) && game.players.includes(p)) {
                     const r = initialRow(p, [1,2,3].randomGet());
-                    d.rows.set(p,r);
+                    d.#rows.set(p,r);
                     d.protect(p,r);
                     d.paint(p,r);
                 }
@@ -1121,8 +1457,8 @@ class SuperXujieRules {
     newRound() {
         this.round = game.roundNumber;
         this.turns.clear();
-        for (const r of this.rows.values()) r.cards = r.skills = 0;
-        this.sync(...this.rows.keys());
+        for (const r of this.#rows.values()) r.cards = r.skills = 0;
+        this.sync(...this.#rows.keys());
     }
     beginTurn(e) {
         if (this.turn?.event === e) return true;
@@ -1197,9 +1533,8 @@ class SuperXujieRules {
     limit(p,e) {
         const task = game.createEvent("shuoyeDoomLimit",false,e);
         task.player = p;
-        task.setContent(async function (event, trigger, player) {
-            if (player.isIn()) await lib.shuoyeDoom.hit(player,player.maxHp);
-        });
+        this.#tasks.set(task, () => p.isIn() && this.hit(p,p.maxHp));
+        task.setContent(resolveDoomTask);
     }
     count(p,key,e) {
         const r = this.row(p);
@@ -1218,14 +1553,14 @@ class SuperXujieRules {
         }
         const logged = e.name === "logSkillBegin";
         const id = logged ? e.skill : e.name;
-        if (!id || id.startsWith("_")) return;
+        if (!id || (id.startsWith("_") && !this.personalGlobal(p,id))) return;
         const origin = logged && parent?.name === id ? parent.parent : parent;
         if (origin?.name === "useSkill" && origin.skill === id) return;
         if (logged && this.countedSkills.has(parent) && parent?.name === id) return;
         if (origin?.name === "trigger" && origin.skill === id && origin.player === p) {
             const info = lib.skill[id];
             // direct 的选择常写在正文里，取消不算发动。强制和已付费的无弹窗触发无需依赖日志。
-            if (!logged && ((info?.direct && !info.forced) || lib.skill.global.includes(id))) return;
+            if (!logged && ((info?.direct && !info.forced) || this.globalRule(p,id))) return;
             if (logged) {
                 if (this.countedSkills.has(origin)) return;
                 this.countedSkills.add(origin);
@@ -1247,9 +1582,8 @@ class SuperXujieRules {
         r.queued = true;
         const evt = game.createEvent("shuoyeDoomZone",false);
         evt.player = p;
-        evt.setContent(async function (event,trigger,player) {
-            await lib.shuoyeDoom.checkZones([player]);
-        });
+        this.#tasks.set(evt, () => this.checkZones([p]));
+        evt.setContent(resolveDoomTask);
     }
     async checkZones(list = game.players.slice()) {
         for (const p of list) {
@@ -1337,22 +1671,107 @@ class SuperXujieRules {
             e.hs = []; e.es = []; e.js = []; e.xs = []; e.ss = [];
         }
     }
-    // 在事件执行入口处理 _triggered=null 的神圣伤害，和重写 cancel、finish 的绝毁。
-    async damage(e, loop) {
-        const declared = this.declaredDamage.get(e), own = this.#ownDamage.has(e);
+    // 引擎每回合向 stat 和 actionHistory 追加一行。仅保护当前行，不改变过往数据。
+    #followTurn(rows, bind) {
+        if (!Array.isArray(rows)) return;
+        const undo = [], add = rows.push;
+        const attach = row => {
+            for (const reset of undo.splice(0)) reset();
+            if (row) bind(row,undo);
+        };
+        attach(rows.at(-1));
+        this.replace(rows,"push",function (...entries) {
+            const n = add.apply(this,entries);
+            if (entries.length) attach(this.at(-1));
+            return n;
+        });
+        this.undo.push(() => attach(null));
+    }
+    // 技能内联扣血或调用辅助函数时没有独立伤害事件，不能让免疫的伤害计入战报。
+    #protectDamageLog(p) {
+        const allowed = role => this.#damageRecord(_status.event)?.[role] === p;
+        this.#followTurn(p.actionHistory,(row,undo) => {
+            for (const [key,role] of [["damage","player"],["sourceDamage","source"]]) {
+                const list = row[key];
+                if (!Array.isArray(list)) continue;
+                const add = list.push;
+                this.replace(list,"push",function (...events) {
+                    if (!allowed(role)) return this.length;
+                    return add.apply(this,events.filter(e => e === _status.event));
+                },undo);
+            }
+        });
+        this.#followTurn(p.stat,(row,undo) => {
+            for (const [key,role] of [["damaged","player"],["damage","source"]]) {
+                const prev = descriptor(row,key);
+                if (prev ? !prev.configurable || !("value" in prev) : !Object.isExtensible(row)) continue;
+                let value = row[key];
+                const read = () => value;
+                Object.defineProperty(row,key,{configurable:true,enumerable:prev?.enumerable ?? false,get:read,
+                    set(n) {
+                        if (!allowed(role)) return;
+                        if (!prev && value === undefined) Object.defineProperty(row,key,{enumerable:true});
+                        value = n;
+                    }});
+                undo.push(() => {
+                    if (descriptor(row,key)?.get !== read) return;
+                    if (!prev && value === undefined) delete row[key];
+                    else Object.defineProperty(row,key,{configurable:true,enumerable:true,writable:true,...prev,value});
+                });
+            }
+        });
+        if (this.isOwner(p)) for (const key of ["$damage","$damagepop"]) {
+            const show = p[key];
+            if (typeof show !== "function") continue;
+            this.replace(p,key,function (amount) {
+                if (allowed("player") || (key === "$damagepop" && !(amount < 0))) return show.apply(this,arguments);
+            });
+        }
+    }
+    #blockedDamageEffect(e) {
+        const target = e.target || e.player;
+        if (!this.row(target) || (!this.isOwner(target) && !this.off(e.source))) return false;
+        // 技能、用牌和选择流程可能同时包含摸牌等效果。只拦独立的伤害结算，保留父事件。
+        if (e.type === "card" || e.type === "skill" || e._trigger || lib.skill[e.name] || lib.card[e.name]) return false;
+        if (e.type === "damage" || e.isDamage === true || e.damage === true) return true;
+        if (typeof e.num !== "number" || e.num <= 0) return false;
+        const content = e.content?.original ?? e.content;
+        // 注册的独立结算与任意内联的多效果函数不同，后者只在实际写入时检查。
+        const key = typeof content === "string" ? content : e.name;
+        if (typeof lib.element.player[key] !== "function") return false;
+        if (typeof content !== "string" && content !== lib.element.content[key] && content !== lib.element.contents?.[key]) return false;
+        return damageEffect(content);
+    }
+    #damageRecord(e) {
+        const active = this.#activeDamage.get(e);
+        // 伤害开始后，外部触发仍可能改目标或把来源伪装成杜姆。扣血和记账共用同一次核验。
+        if (active?.engine && (active.player !== e.player || e.source === this.owner || this.off(e.source))) return;
+        return active;
+    }
+    #canChangeHp(e) {
+        const active = this.#damageRecord(e.parent);
+        return active?.engine && active.player === e.player && e.player !== this.owner && e.num < 0;
+    }
+    // 先核对声明，再决定是否进入引擎结算。跳过触发、重写 cancel 或改名都不能获得授权。
+    async #damage(e, loop) {
+        if (this.#activeDamage.has(e)) return;
+        const declared = this.#declaredDamage.get(e), own = declared?.own;
+        // 历史记录中的事件可能被再次调用。一次声明只授权一次结算。
+        this.#declaredDamage.delete(e);
         const outgoing = declared?.source === this.owner;
         const p = outgoing || own ? (declared?.player || e.player) : e.player;
         const r = this.row(p), parent = e.parent;
         if (!r || r.dead) return this.block(e);
         if (!own && (p === this.owner || declared?.player === this.owner ||
             this.off(declared?.source) || (!outgoing && (this.off(e.source) || e.source === this.owner)))) return this.block(e);
-        if (!own && outgoing && this.enemy(parent?.player) && (lib.skill[parent.name] || parent.name === "useSkill")) return this.block(e);
+        // 声明者和真实结算必须是同一次杜姆行动。敌方多包几层匿名事件也不能借用来源。
+        if (!own && outgoing && (!declared.origin || declared.origin !== parent || !this.#ownedEffect(parent))) return this.block(e);
         if (!own && !outgoing) {
             const state = this.resolving.get(parent);
             if (state) state.blocked = 0;
-            this.#normalDamage.add(e);
+            this.#activeDamage.set(e,{player:p,source:e.source,engine:true});
             try { await loop.call(e); }
-            finally { this.#normalDamage.delete(e); this.sync(p); }
+            finally { this.#activeDamage.delete(e); this.sync(p); }
             return;
         }
         const n = Number(declared?.num ?? e.num);
@@ -1369,17 +1788,22 @@ class SuperXujieRules {
         e.nohujia = true;
         e.forceDie = true;
         e._triggered = null;
-        p.getHistory("damage").push(e);
-        p.getStat().damaged = (p.getStat().damaged || 0) + n;
-        if (source) {
-            source.getHistory("sourceDamage").push(e);
-            source.getStat().damage = (source.getStat().damage || 0) + n;
+        this.#activeDamage.set(e,{player:p,source});
+        try {
+            p.getHistory("damage").push(e);
+            p.getStat().damaged = (p.getStat().damaged || 0) + n;
+            if (source) {
+                source.getHistory("sourceDamage").push(e);
+                source.getStat().damage = (source.getStat().damage || 0) + n;
+            }
+            game.log(p,"受到了来自",source || "无来源","的",n,"点伤害");
+            r.hp -= n;
+            p.update();
+            this.sync(p);
+            if (e.animate !== false) { p.$damage(source); p.$damagepop(-n,"wood"); }
+        } finally {
+            this.#activeDamage.delete(e);
         }
-        game.log(p,"受到了来自",source || "无来源","的",n,"点伤害");
-        r.hp -= n;
-        p.update();
-        this.sync(p);
-        if (e.animate !== false) { p.$damage(source); p.$damagepop(-n,"wood"); }
         e.finished = true;
         if (r.hp <= 0 || p.hp > before-n) await this.execute(p, p === this.owner ? "无尽黑雾" : "虚界技（超）", source);
     }
@@ -1472,25 +1896,52 @@ class SuperXujieRules {
             }
         }
     }
+    #ownedEffect(e) {
+        return !!e && (this.#resolvingOwned.has(e) ||
+            (this.turn?.event === e && this.current() === this.owner && e.player === this.owner));
+    }
+    #ownerPlay(e) {
+        if (this.#ownedEffect(e)) return true;
+        if (e?.player !== this.owner) return false;
+        if (e.name === "phaseUse" && e.parent === this.turn?.event && this.current() === this.owner) return true;
+        if (!["chooseToUse","chooseToRespond","chooseUseTarget"].includes(e.name)) return false;
+        const content = e.content?.original;
+        return content === e.name || (content && content === lib.element.content[e.name]);
+    }
     naturalTrigger(e) {
         if (!this.isOwner(e.player) || e.parent?.name !== "trigger" || e.parent.skill !== e.name) return false;
         const trigger = e._trigger;
-        if (!trigger || e.parent._trigger !== trigger) return false;
-        if (e.triggername === "phaseBegin" || e.triggername === "phaseEnd") return trigger === this.turn?.event;
+        const queue = e.parent.parent, timing = this.#timings.get(queue);
+        if (!trigger || e.parent._trigger !== trigger || !queue || queue !== trigger._triggering ||
+            queue._trigger !== trigger || queue.current?.skill !== e.name || queue.current.player !== this.owner ||
+            queue.triggername !== e.triggername || e.parent.player !== this.owner) return false;
+        // gameStart 通知会在引擎组建首个触发队列的过程中才装入本规则。
+        if (e.triggername === "gameStart") return e.name === "shuoye_doom_world";
+        const rule = timing?.rules.get(e.name);
+        if (!rule || timing.event !== trigger || timing.name !== e.triggername || timing.actor !== trigger.player ||
+            e.parent.triggername !== timing.name || queue.parent !== trigger ||
+            (rule.role !== "global" && trigger[rule.role] !== this.owner)) return false;
+        if (e.triggername === "phaseBegin" || e.triggername === "phaseEnd") {
+            return trigger === this.turn?.event && trigger.name === "phase" && timing.actor === this.turn.player &&
+                timing.actor === this.#phases.get(trigger) && timing.actor === _status.currentPhase &&
+                (e.triggername !== "phaseEnd" || trigger._phaseEndTriggered === true);
+        }
         if (e.triggername === "useCardAfter") return trigger.name === "useCard" && this.actions.has(trigger) && trigger.player === this.owner;
         if (e.triggername === "phaseDrawBegin2") return trigger.name === "phaseDraw" && trigger.player === this.owner;
-        return e.triggername === "gameStart" && e.name === "shuoye_doom_world";
+        return false;
     }
     async run(e, loop) {
         const p = e.player, r = this.row(p), name = e.name;
+        if (this.#declaredDamage.has(e)) return this.#damage(e,loop);
         if (this.won && (phases.includes(name) || name === "chooseToUse" || name.startsWith("shuoye_doom_"))) return this.block(e);
         if (this.native.has(name)) {
-            if (!this.naturalTrigger(e)) return this.block(e);
+            if (!this.naturalTrigger(e) || !this.effects.get(name).filter(e._trigger,p,e.triggername)) return this.block(e);
             // 每个原始时机只准同一项杜姆技能结算一次。即使重新创建 trigger 也不重复询问或扣上限。
             const used = this.triggered.get(e._trigger) || new Set();
             if (used.has(name)) return this.block(e);
             used.add(name);
             this.triggered.set(e._trigger,used);
+            this.#skills.set(e,{skill:name,trigger:e._trigger,actor:e._trigger.player,timing:e.triggername,turn:this.turn});
             this.protectAction(e);
         }
         if (authorRule.test(name) || (name === "trigger" && authorRule.test(e.skill))) return this.block(e);
@@ -1501,9 +1952,8 @@ class SuperXujieRules {
             if (e.rawPairs) e.result.target = this.absentSummon(e.rawPairs[0]);
             return;
         }
-        if (r && ["cl_abdamage","cl_ssabdamage","soulDamage"].includes(name) &&
-            (this.isOwner(p) || this.off(e.source))) return this.block(e);
-        if (name === "damage" && (r || this.declaredDamage.has(e))) return this.damage(e,loop);
+        if (r && name === "damage") return this.#damage(e,loop);
+        if (this.#blockedDamageEffect(e)) return this.block(e);
         if (["cardsDiscard","cardsGotoOrdering","cardsGotoSpecial","cardsGotoPile"].includes(name) &&
             !this.#filterDirectMove(e)) return this.block(e);
         if (name === "jlsg_suhui" && this.enemy(p) && e.targets?.includes(this.owner)) return this.block(e);
@@ -1511,7 +1961,7 @@ class SuperXujieRules {
             if ([...(e.cards || []), ...(e.card?.cards || [])].some(c => this.#protectedCard(c)) ||
                 (e.skill?.startsWith("shuoye_doom_") && (e.skill !== "shuoye_doom_sha" || !r.sha))) return this.block(e);
         }
-        if (r && name === "changeHp" && !(this.#normalDamage.has(e.parent) && e.num < 0)) return this.block(e);
+        if (r && name === "changeHp" && !this.#canChangeHp(e)) return this.block(e);
         if (r && ["loseHp","loseMaxHp","gainMaxHp","recover","changeHujia","revive","rest","restEnd","changeGroup"].includes(name)) return this.block(e);
         if (this.isOwner(p)) {
             // 战棋和塔防在目标过滤器之前另有七格硬限制，单靠 targetInRange 不起作用。
@@ -1524,11 +1974,12 @@ class SuperXujieRules {
             if (name === "lose" && !this.forcedLoss.has(e) && !this.#canPay(e)) return this.block(e);
             if (name === "discard" || name === "loseToDiscardpile" || name === "recast") return this.block(e);
             if (name === "useCard" || name === "respond") {
-                if (this.enemy(e.parent?.player) && !["phase","chooseToUse","chooseToRespond","_wuxie"].includes(e.parent?.name)) return this.block(e);
+                if (!this.#plays.has(e)) return this.block(e);
                 this.protectAction(e);
             }
             if (e.parent?.name === "useCard" && (e.type === "card" || name.startsWith("useCardTo"))) this.protectAction(e);
-            if (name === "useSkill" && e.skill?.startsWith("shuoye_doom_") && e.skill !== "shuoye_doom_sha") return this.block(e);
+            if (name === "useSkill" && e.skill && (this.native.has(e.skill) ||
+                (!this.#skillAllowed(e.skill) && !lib.skill.global.includes(e.skill)))) return this.block(e);
             if (name === "phaseDraw") { e.num = this.drawCount(); e.numFixed = true; }
             if (phases.includes(name) && this.turn?.player === p && e.parent !== this.turn.event) return this.block(e);
         }
@@ -1582,10 +2033,15 @@ class SuperXujieRules {
         if (state) state.blocked = 0;
         if (this.enemy(p) && lib.skill[name] && !name.startsWith("_") && e.type !== "card") this.watchSkill(e);
         const materials = this.#plays.get(e);
-        if (materials?.size) {
-            this.#inUse.set(e, materials);
+        const ownedCard = materials || (p === this.owner && e.type === "card" && this.#resolvingOwned.has(e.parent));
+        if (ownedCard) {
+            this.#resolvingOwned.add(e);
+            if (materials?.size) this.#inUse.set(e, materials);
             try { await loop.call(e); }
-            finally { this.#inUse.delete(e); this.#plays.delete(e); }
+            finally { this.#resolvingOwned.delete(e); this.#inUse.delete(e); this.#plays.delete(e); }
+        } else if (this.native.has(name)) {
+            try { await loop.call(e); }
+            finally { this.#skills.delete(e); }
         } else await loop.call(e);
         if (!this.live || _status.over) return;
         if (name === "useSkill" || (lib.skill[name] && !this.native.has(name))) this.repair();
@@ -1620,7 +2076,7 @@ class SuperXujieRules {
             if (!d.clocks.get(game.me)?.online) d.stopClock(game.me);
             return resume.apply(this,arguments);
         });
-        for (const p of this.rows.keys()) {
+        for (const p of this.#rows.keys()) {
             const wait = p.wait, unwait = p.unwait;
             this.replace(p,"wait",function () {
                 const value = wait.apply(this,arguments);
@@ -1657,9 +2113,8 @@ class SuperXujieRules {
         next.player = p;
         next.reason = reason;
         next.forceDie = next.includeOut = true;
-        next.setContent(async function (event, trigger, player) {
-            await lib.shuoyeDoom.execute(player,event.reason);
-        });
+        this.#tasks.set(next, () => this.execute(p,reason));
+        next.setContent(resolveDoomTask);
         if (online) {
             p.send(function () {
                 const e = _status.event;
@@ -1699,10 +2154,16 @@ class SuperXujieRules {
 }
 
 export function installSuperXujie(pack) {
-    if (lib.shuoyeDoom) return;
     const skills = pack.character[hero].skills.filter(id => pack.skill[id]?.shuoyeXujieSuper);
     if (!skills.length) return;
-    const battle = lib.shuoyeDoom = new SuperXujieRules(skills);
+    const effects = new Map();
+    for (const id of skills) {
+        effects.set(id,{content:pack.skill[id].content,filter:pack.skill[id].filter});
+        pack.skill[id].content = resolveDoomSkill;
+    }
+    if (lib.shuoyeDoom) return;
+    const battle = new SuperXujieRules(effects);
+    lib.shuoyeDoom = battle.interface();
     lib.arenaReady?.push(() => {
         // 图鉴读原包，选将和随机取将读引擎转换后的武将表。
         const entry = lib.character[hero];

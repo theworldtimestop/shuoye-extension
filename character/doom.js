@@ -45,8 +45,7 @@ const skills = {
         trigger: { global: "gameStart", player: "phaseDrawBegin2" },
         priority: 100000,
         filter(event, player) { return lib.shuoyeDoom.isOwner(player) && player.isIn(); },
-        async content(event, trigger, player) {
-            const d = lib.shuoyeDoom;
+        async content(event, trigger, player, d) {
             if (event.triggername === "gameStart") {
                 player.logSkill("shuoye_doom_world");
                 d.fx(player, "world");
@@ -60,11 +59,11 @@ const skills = {
     duel: {
         trigger: { player: "phaseBegin" }, priority: 50000,
         filter(event, player) { return lib.shuoyeDoom.isOwner(player) && player.isIn() && game.players.length === 2; },
-        async content(event, trigger, player) {
+        async content(event, trigger, player, d) {
             const target = game.players.find(p => p !== player);
             if (!target) return;
             player.logSkill("shuoye_doom_duel", target);
-            await lib.shuoyeDoom.hit(target, player.maxHp);
+            await d.hit(target, player.maxHp);
         },
     },
     fog: {
@@ -72,8 +71,8 @@ const skills = {
         filter(event, player) {
             return lib.shuoyeDoom.isOwner(player) && player.isIn() && (event.player === player || !!lib.shuoyeDoom.row(event.player)?.fog);
         },
-        async content(event, trigger, player) {
-            const d = lib.shuoyeDoom, current = trigger.player;
+        async content(event, trigger, player, d, commit) {
+            const current = trigger.player;
             if (current === player) {
                 const list = game.players.filter(p => d.enemy(p) && !d.row(p).fog).sortBySeat(player);
                 if (!list.length || !await player.chooseBool("无尽黑雾：令其他角色依次选择是否进入【黑雾】？").set("ai", () => true).forResult("bool")) return;
@@ -90,6 +89,7 @@ const skills = {
                 }
                 return;
             }
+            if (!d.enemy(current) || !d.row(current).fog) return;
             const max = Math.max(1, Math.floor(current.hp));
             const result = await current.chooseNumbers("无尽黑雾：选择伤害点数，或取消", [
                 { prompt: "受到杜姆的伤害，然后对其造成等量伤害", min: 1, max }
@@ -99,7 +99,7 @@ const skills = {
             const n = result?.numbers?.[0];
             if (!result?.bool || !current.isIn() || !Number.isInteger(n) || n < 1 || n > max) return;
             player.logSkill("shuoye_doom_fog", current);
-            await d.exchange(current, n);
+            await commit(n);
         },
     },
     thief: {
@@ -108,15 +108,15 @@ const skills = {
         filter(event, player) {
             return lib.shuoyeDoom.isOwner(player) && player.isIn() && event.player.isIn() && !!lib.shuoyeDoom.row(event.player);
         },
-        async content(event, trigger, player) {
-            const p = trigger.player, d = lib.shuoyeDoom;
+        async content(event, trigger, player, d, commit) {
+            const p = trigger.player;
             const ok = await p.chooseBool("众生皆盗：是否与杜姆同时失去一点体力上限？", "视为使用一张【诸葛连弩】，本回合所有牌均可视为【杀】。").set("ai", function () {
                 const p = get.event().player;
                 return p.maxHp > 1 && p.countCards("h") > 1 && (!lib.shuoyeDoom.isOwner(p) || p.hp < p.maxHp);
             }).forResult("bool");
             if (!ok || !p.isIn() || !player.isIn()) return;
             player.logSkill("shuoye_doom_thief", p);
-            await d.pay([...new Set([p, player])]);
+            if (!await commit()) return;
             if (!p.isIn() || _status.over) return;
             d.row(p).sha = true;
             d.sync(p);
@@ -128,8 +128,7 @@ const skills = {
         filter(event, player) {
             return lib.shuoyeDoom.isOwner(player) && player.isIn() && lib.shuoyeDoom.canPrison(event);
         },
-        async content(event, trigger, player) {
-            const d = lib.shuoyeDoom;
+        async content(event, trigger, player, d, commit) {
             if (trigger.name !== "phase") {
                 d.turn.asked = true;
                 const index = await player.chooseControl("立即发动", d.current() === player ? "等到回合结束" : "本回合不发动")
@@ -137,7 +136,6 @@ const skills = {
                     .set("ai", () => 0).forResult("index");
                 if (index !== 0) return;
             }
-            d.turn.used = true;
             const t = await player.chooseTarget(true, "天狱反转：体力上限−1，令一名角色超绝毁即死", function (card, player, target) {
                 // 保留手动选自己的规则。强制选择即使只有负分也会选，托管时须直接排除自身。
                 return target.isIn() && (target !== player || player.isMine() || player.isOnline());
@@ -147,7 +145,7 @@ const skills = {
             const target = t?.[0];
             if (!target?.isIn()) return;
             player.logSkill("shuoye_doom_prison", target);
-            await d.sentence(target);
+            await commit(target);
         },
     },
 };
