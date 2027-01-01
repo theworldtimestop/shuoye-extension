@@ -5,6 +5,8 @@ const hero = "shuoye_doom";
 const isDoom = p => p && (p.name1 === hero || p.name2 === hero || p.name === hero);
 const departure = new Set(["die","dying","changeCharacter","callSubPlayer","exitSubPlayer","removePlayer",
     "removeCharacter","changeVice","hideCharacter","reinitCharacter"]);
+const characterMethods = ["init","uninit","reinit","reinit2","reinitCharacter",
+    "$init","$uninit","$reinit","$reinit12","$reinit21","$removeCharacter","$hideCharacter"];
 // 部分扩展启动时把原始方法另存为别名。按函数引用查找，避免依赖具体的技能或包名。
 function methodNames(obj, keys) {
     const names = new Set(keys);
@@ -223,6 +225,22 @@ class SuperXujieRules {
         this.won = false;
         const d = this;
         this.protectDefinitions();
+        // 直接用 Player.prototype.uninit/init.apply 换将会绕过座位自身的方法，
+        // 先删除体力、姓名和存储，再注册别人的技能。主客机都必须在执行前拦下。
+        const protoPlayer = lib.element.player;
+        for (const key of methodNames(protoPlayer, characterMethods)) {
+            const base = protoPlayer[key];
+            if (typeof base !== "function") continue;
+            this.replace(protoPlayer, key, function (...args) {
+                // 选将时 init 尚未返回，需要放行它末尾的 $init。其余座位照常换将。
+                const pending = !d.live && this === d.pending && isDoom(this) && key !== "$init";
+                if (!d.entering && (d.isOwner(this) || pending)) {
+                    d.notice();
+                    return this;
+                }
+                return base.apply(this, args);
+            });
+        }
         // _status.over 会直接挂起整个事件队列。仅本局唯一存活阵营确定后交给引擎原始 setter。
         const over = descriptor(Object.getPrototypeOf(_status),"over");
         if (over?.get && over?.set) this.guard(_status,"over",() => over.get.call(_status), value => {
@@ -351,10 +369,12 @@ class SuperXujieRules {
             // 导致对自己用牌时原生 stratagem_expose 读不到数组，整局停在触发队列。
             const stratagem = _status.mode === "stratagem" && get.mode() === "identity";
             const prior = owner.storage;
-            owner.uninit();
-            owner.skills = [];
             this.entering = true;
-            try { owner.init(hero, vice); }
+            try {
+                owner.uninit();
+                owner.skills = [];
+                owner.init(hero, vice);
+            }
             finally { this.entering = false; }
             if (stratagem) {
                 owner.storage.zhibi = prior.zhibi || [];
@@ -781,11 +801,19 @@ class SuperXujieRules {
                 return remove.apply(this,arguments);
             });
         }
-        for (const k of methodNames(p, ["init","uninit","reinit","reinit2","reinitCharacter","$init","$uninit","$reinit","$removeCharacter","$hideCharacter"])) {
+        for (const k of methodNames(p, characterMethods)) {
             if (typeof p[k] !== "function") continue;
             const reject = function () { d.notice(); return this; };
             this.guard(p,k,() => reject);
         }
+        this.protectSkills(p);
+        this.replace(p,"isAlive",() => !r.dead);
+        this.replace(p,"isDead",() => r.dead);
+        this.replace(p,"isOut",() => r.dead);
+        this.replace(p,"isIn",() => !r.dead);
+    }
+
+    protectSkills(p) {
         const list = [...this.native];
         // 普通虚界技保护了 removeSkill，直接卸掉事件钩子却仍会留下一个无法触发的技能名。
         const unhook = p.removeSkillTrigger;
@@ -794,8 +822,47 @@ class SuperXujieRules {
             const rest = (Array.isArray(skills) ? skills : [skills]).filter(id => !list.includes(id));
             if (rest.length) return unhook.call(this,rest,only);
         });
+        // 按本局武将表收集一次。换将可能单独挂载组合技，不能只检查可见的技能名。
+        const foreign = new Set();
+        for (const info of Object.values(lib.character)) {
+            const ids = info?.skills ?? info?.[3];
+            if (!Array.isArray(ids)) continue;
+            for (const id of ids) foreign.add(id);
+        }
+        for (const id of list) foreign.delete(id);
+        for (const id of foreign) {
+            const group = lib.skill[id]?.group;
+            if (typeof group === "string") foreign.add(group);
+            else if (Array.isArray(group)) for (const sub of group) foreign.add(sub);
+        }
+        // 牌、装备、模式自身的状态仍照常工作。杜姆的五技和【众生皆盗】转杀不受影响。
+        for (const id of foreign) {
+            const info = lib.skill[id];
+            if (this.native.has(id) || id === "shuoye_doom_sha" || info?.ruleSkill || info?.cardSkill || info?.equipSkill) foreign.delete(id);
+        }
+        // 在 init 和触发器注册前拦截。直接调用引擎原型与调用座位方法效果相同。
+        for (const key of ["addSkill", "addSkillTrigger", "addInvisibleSkill", "addTempSkill", "addAdditionalSkill"]) {
+            const index = key === "addAdditionalSkill" ? 1 : 0;
+            const proto = lib.element.player;
+            for (const obj of descriptor(p,key) || p[key] !== proto[key] ? [p,proto] : [proto]) {
+                const add = obj[key];
+                if (typeof add !== "function") continue;
+                this.replace(obj, key, function (...args) {
+                    if (this === p) {
+                        const ids = args[index];
+                        if (Array.isArray(ids)) args[index] = ids.filter(id => !foreign.has(id));
+                        else if (foreign.has(ids)) return this;
+                    }
+                    return add.apply(this, args);
+                });
+            }
+        }
+        // 部分换将和广播直接合并 skills 或附加技能表，不经过 addSkill。
         const active = p.skills;
         const keep = skills => {
+            for (let i = skills.length - 1; i >= 0; i--) {
+                if (foreign.has(skills[i])) skills.splice(i, 1);
+            }
             for (const s of list) if (!skills.includes(s)) skills.push(s);
             return skills;
         };
@@ -805,11 +872,6 @@ class SuperXujieRules {
             const skills = getSkills.apply(this,arguments);
             return mode === "e" ? skills : keep(skills);
         });
-        this.replace(p,"isAlive",() => !r.dead);
-        this.replace(p,"isDead",() => r.dead);
-        this.replace(p,"isOut",() => r.dead);
-        this.replace(p,"isIn",() => !r.dead);
-
     }
 
     install() {
