@@ -35,8 +35,10 @@ function style() {
     }
 
     .sy-doom-definition .sy-doom-title{cursor:default}
-    #window>.dialog.popped.sy-doom-hint{
-        width:132px!important;min-width:0!important;z-index:2147483000!important;
+    /* 鸽府包给 #poptip 设置了自动宽度。只固定杜姆词条，避免绝对定位的内容把弹窗压成竖线。 */
+    #window>.dialog.popped.sy-doom-hint,
+    #window>#poptip.dialog.popped.sy-doom-hint{
+        width:132px!important;min-width:132px!important;z-index:2147483000!important;
         background:#071d16!important;border:1px solid #4cc28588;box-shadow:0 4px 18px #0008;
     }
     .sy-doom-hint .caption{text-align:center!important;white-space:nowrap}
