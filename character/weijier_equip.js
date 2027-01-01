@@ -48,10 +48,16 @@ const equipSkills = {
             game.log(player, "发动了", "#g【飞翔斩】", "，令", list, "本回合无法回复体力");
         },
         ai: {
-            order: 7,
+            order: 9,
             result: {
+                // 飞翔斩命中目标和下家。这里评估对目标的损害，阵营权重由引擎计算。
                 target(player, target) {
-                    return get.damageEffect(target, player, player) - 0.5;
+                    if (get.attitude(player, target) >= 0) return 0;
+                    const next = target.next;
+                    const paired = next && next !== player && next !== target && next.isIn();
+                    if (paired && get.attitude(player, next) > 0) return 0;
+                    return -1.5 - (target.hp <= 1 ? 1 : 0) -
+                        (paired && get.attitude(player, next) < 0 ? (next.hp <= 1 ? 2 : 1) : 0);
                 },
             },
         },

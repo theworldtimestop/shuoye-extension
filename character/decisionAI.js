@@ -66,7 +66,7 @@ export const plans = {
     bojiaoyang: ["strip slash", "yuelong weilong", "先攒跃笼，再围住适合进攻的敌人，优先在笼内出杀"],
     ifwutiaowu: ["heal", "if_canghe if_wuliang", "利用桃触发反转，保留不同花色供向北"],
     weiyan: ["hit", "zhuangshi", "壮誓压血后追击，优先完成击杀"],
-    leidianyayi: ["slash", "huangshan", "先用荒闪，低血保黑牌防守"],
+    leidianyayi: ["slash", "huangshan", "天殛优先黑牌，荒闪用余牌，低血保留最后一张闪"],
     lusijian: ["hit", "lsj_bafeng lsj_wujun", "先剪纸，伤害积攒启，观气运保留原判定"],
     sanlunxia: ["hit", "yinliu", "阴流封技后集中进攻"],
     nuolan: ["cycle", "zhengfu", "先征服补牌，再处理同名牌"],
@@ -208,6 +208,12 @@ function skillOrder(p,plan,k,base,foes) {
     const finish = n => foes.some(t => t.hp <= n);
     switch (k) {
         case "jietian": return jietian(p,foes);
+        case "huangshan": {
+            const cards = lib.shuoyeLei.shanCards(p);
+            if (!foes.length || (dangerous(p) && cards.length <= 1)) return 0;
+            if (!cards.some(c => !lib.shuoyeLei.keepForWeapon(c,p) && !["tao","wuxie"].includes(get.name(c,p)))) return 0;
+            return 3.4;
+        }
         case "lx_guangyi": if (dangerous(p) && p.countCards("h",{name:"shan"})===1) return 0; break;
         case "ht_shizui": {
             const pair=lowPair(p,plan,p.getCards("he"));
@@ -357,7 +363,11 @@ function reserve(p,plan,c) {
     switch (plan.id) {
         case "zhaoyun": if (get.suit(c,p) === "heart") keep += 3; break;
         case "lx_guang": if (name==="sha" || name==="shan") keep += 1.5; break;
-        case "puqishenfu": case "leidianyayi": if (get.color(c,p) === "black") keep += 1.4; break;
+        case "leidianyayi":
+            if (lib.shuoyeLei.keepForWeapon(c,p)) keep += 3;
+            else if (get.color(c,p) === "black") keep += 1.4;
+            break;
+        case "puqishenfu": if (get.color(c,p) === "black") keep += 1.4; break;
         case "huan_tianjiangshi": if (get.type2(c) === "trick" && has(p,"shuoye_ht_duwang")) keep += 2; break;
         case "altair": if (name === "sy_alt_saber") keep += 2; break;
         case "quanmoutianbaohuo": if (get.number(c,p) >= 11) keep += 1.5; break;

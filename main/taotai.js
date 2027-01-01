@@ -1029,6 +1029,16 @@ async function chooseMatchEntries(state, drawnNames, revival) {
 /* ======================= 战斗 ======================= */
 let currentRuntime = null;
 
+// 即死移出座位时不会再产生原版 dieAfter2，两个入口使用同一份击杀和阵亡记录。
+function recordDeath(player, source) {
+    if (!currentRuntime || (lib.shuoyeDoom?.row(player) && currentRuntime.deathOrder.includes(player))) return;
+    if (source && source !== player) {
+        const name = currentRuntime.playerEntries.get(source)?.name || source.name;
+        if (name) currentRuntime.kills[name] = (currentRuntime.kills[name] || 0) + 1;
+    }
+    currentRuntime.deathOrder.push(player);
+}
+
 function installDieHook() {
     try {
         // 引擎在 die 事件中会对每个阵亡角色调用 player.dieAfter2(source)，
@@ -1040,16 +1050,7 @@ function installDieHook() {
         const raw = proto.dieAfter2;
         proto.dieAfter2 = function (source) {
             try {
-                if (currentRuntime) {
-                    if (source && source !== this) {
-                        const killerEntry = currentRuntime.playerEntries.get(source);
-                        const killerName = killerEntry ? killerEntry.name : source.name;
-                        if (killerName) {
-                            currentRuntime.kills[killerName] = (currentRuntime.kills[killerName] || 0) + 1;
-                        }
-                    }
-                    currentRuntime.deathOrder.push(this);
-                }
+                recordDeath(this, source);
             } catch (e) {
                 /* ignore */
             }
@@ -1064,6 +1065,8 @@ function installDieHook() {
 }
 
 function teamLetterOf(player) {
+    const group = lib.shuoyeDoom?.row(player);
+    if (group) return TEAM_LETTERS[group.team];
     const identity = player && player.identity;
     if (typeof identity !== "string" || identity.indexOf(TEAM_PREFIX) !== 0) {
         return "";
@@ -1320,18 +1323,29 @@ async function runMatch(state, gameEvent, entries, humanIndex, revival) {
         installBattleSwitches(ui.window);
         if (!!_status.auto !== battleOptions.defaultAuto && ui.click?.auto) ui.click.auto("forced");
         await gameEvent.trigger("gameStart");
+        if (lib.shuoyeDoom?.live) {
+            // 本局按【两世之间】重分队伍，积分仍归参赛时的武将，不把隐藏武将写进抽取池。
+            battle.entries.forEach((entry, i) => {
+                const p = battle.players[i], team = teamLetterOf(p);
+                p.setIdentity(TEAM_PREFIX + team);
+                p.node.identity.style.backgroundColor = TEAM_COLORS[TEAM_LETTERS.indexOf(team)];
+                // 结算用参赛条目本身作键来追溯被淘汰次序，不能在此换成副本。
+                entry.team = team;
+            });
+        }
         await game.gameDraw(game.players[0], () => HANDCARDS, game.players.slice(0));
         const loop = game.createEvent("phaseLoop");
         loop.player = game.players[0];
         loop._isStandardLoop = true;
         loop.setContent(taotaiPhaseLoopContent);
         await loop;
+        result = settleMatch(state, battle.entries, runtime, revival);
+        result.myWin = !!(result.winnerTeam && game.me && teamLetterOf(game.me) === result.winnerTeam);
+        return result;
     } finally {
         currentRuntime = null;
+        if (lib.shuoyeDoom?.live) lib.shuoyeDoom.clear();
     }
-    result = settleMatch(state, battle.entries, runtime, revival);
-    result.myWin = !!(result.winnerTeam && game.me && teamLetterOf(game.me) === result.winnerTeam);
-    return result;
 }
 
 /* ======================= 战果 / 排名面板 ======================= */
@@ -1626,6 +1640,7 @@ function rawAttitude(from, to) {
 /* ======================= 模式对象 & 注册 ======================= */
 export const shuoyeTaotaiMode = {
     name: MODE_ID,
+    game: { shuoyeTaotaiDeath: recordDeath },
     init() {},
     get: {
         rawAttitude,

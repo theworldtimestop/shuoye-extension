@@ -2,6 +2,21 @@ import { lib, game, ui, get, _status } from "noname";
 import { armed, badge, keepSkillNames, play } from "./doomFx.js";
 
 const hero = "shuoye_doom";
+const isDoom = p => p && (p.name1 === hero || p.name2 === hero || p.name === hero);
+const departure = new Set(["die","dying","changeCharacter","callSubPlayer","exitSubPlayer","removePlayer",
+    "removeCharacter","changeVice","hideCharacter","reinitCharacter"]);
+// 部分扩展启动时把原始方法另存为别名。按函数引用查找，避免依赖具体的技能或包名。
+function methodNames(obj, keys) {
+    const names = new Set(keys);
+    const methods = new Set(keys.flatMap(k => [obj[k], Object.getPrototypeOf(obj)?.[k]]).filter(f => typeof f === "function"));
+    for (const source of [obj, Object.getPrototypeOf(obj)]) {
+        if (!source) continue;
+        for (const k of Object.getOwnPropertyNames(source)) {
+            if (methods.has(descriptor(source, k)?.value)) names.add(k);
+        }
+    }
+    return names;
+}
 const phases = ["phaseZhunbei", "phaseJudge", "phaseDraw", "phaseUse", "phaseDiscard", "phaseJieshu"];
 // 仅列出会改写胜负、身份、技能、行动顺序或体力的作者规则。保留不改对局的时慕连击等。
 const authorRule = /^_(?:zz(?:sz[123]|pt[12]|zy1|hz[12]|sw[12]|xb[12]|gc1|yg1|jg1|xs[12]|sm[13]|fux1)|ptwin)$/;
@@ -11,6 +26,11 @@ const blockedLimit = 99;
 const retaliation = Symbol("无尽黑雾"), verdict = Symbol("天狱反转");
 const all = () => game.players.concat(game.dead);
 const byId = id => lib.playerOL?.[id] || game.playerMap?.[id] || all().find(p => p.playerid === id);
+function initialRow(p, team) {
+    if (!p.playerid) p.getId();
+    return {id:p.playerid, team, hp:team ? (p.hp > 0 ? Math.min(10,p.hp) : 10) : 828,
+        max:team ? 10 : 828, armor:0, fog:false, sha:false, cards:0, skills:0, ban:false, dead:false, ash:false};
+}
 const readClass = p => Object.getOwnPropertyDescriptor(Element.prototype, "classList").get.call(p);
 const descriptor = (o, k) => Object.getOwnPropertyDescriptor(o, k);
 const packet = r => ({id:r.id, team:r.team, hp:r.hp, max:r.max, armor:r.armor,
@@ -19,6 +39,9 @@ const packet = r => ({id:r.id, team:r.team, hp:r.hp, max:r.max, armor:r.armor,
 // game.over 本身也由引擎 send 给客机。这里、重连和所有广播入口仅访问各端已有的全局量。
 function finishGame() {
     const d = lib.shuoyeDoom;
+    // 塔防允许只造机关、全程不招募。没有实际出战者时不能拦截模式的正常终局。
+    if (d?.ready && !d.live && !game.online && _status.gameStarted && get.mode() === "tafang" &&
+        !game.players.includes(game.me) && !d.seat()) d.clear();
     if (game.online || !d?.ready) {
         const result = (d?.baseOver || game.constructor.prototype.over).apply(game, arguments);
         if (_status.over && d?.ready) d.clear();
@@ -52,9 +75,13 @@ function prepareShabu(player) {
 }
 
 class Battle {
+    constructor(skills) {
+        this.native = new Set(skills);
+    }
     ready = false;
     live = false;
     undo = [];
+    seals = [];
     rows = new Map();
     clocks = new Map();
     #ownDamage = new WeakSet();
@@ -86,30 +113,111 @@ class Battle {
             else delete o[key];
         });
     }
-    guard(o, key, read, write = () => {}) {
+    guard(o, key, read, write = () => {}, fixed = false) {
         const prev = descriptor(o, key);
         if (prev && !prev.configurable) return;
-        Object.defineProperty(o, key, {configurable:true, enumerable:prev?.enumerable ?? true, get:read, set:write});
+        const seal = {configurable:true, enumerable:prev?.enumerable ?? true, get:read, set:write};
+        Object.defineProperty(o, key, seal);
+        if (fixed || o === this.owner || o === game || o === _status) this.seals.push({o,key,seal});
         this.undo.push(() => {
             if (descriptor(o, key)?.get !== read) return;
-            const value = read();
-            if (prev) Object.defineProperty(o, key, "value" in prev && typeof value !== "function" ? {...prev, value} : prev);
+            const value = fixed ? undefined : read();
+            if (prev) Object.defineProperty(o, key, !fixed && "value" in prev && typeof value !== "function" ? {...prev, value} : prev);
             else delete o[key];
+        });
+    }
+    // 普通赋值由 setter 拦截。另一些规则会整项重定义属性，跳过 setter。
+    // 在外部技能结束和关键时机前复核，保留 configurable 让结束对局后能完整撤回。
+    repair() {
+        const p = this.owner, r = this.row(p);
+        if (!this.live || !r || r.dead || this.won) return;
+        let changed = false;
+        for (const {o,key,seal} of this.seals) {
+            const now = descriptor(o,key);
+            if (now?.get === seal.get && now.set === seal.set) continue;
+            if (now && !now.configurable) continue;
+            Object.defineProperty(o,key,seal);
+            changed = true;
+        }
+        for (const id of this.native) {
+            if (p.disabledSkills?.[id]) delete p.disabledSkills[id];
+            if (p.forbiddenSkills?.[id]) delete p.forbiddenSkills[id];
+        }
+        const cl = readClass(p);
+        if (cl.contains("dead") || cl.contains("out") || cl.contains("removed")) {
+            cl.remove("dead","out","removed");
+            changed = true;
+        }
+        if (game.dead.includes(p)) {
+            game.dead.remove(p);
+            changed = true;
+        }
+        if (!game.players.includes(p)) {
+            const i = game.players.findIndex(q => !this.row(q) && q?.dataset?.position === p.dataset.position);
+            if (i >= 0) Array.prototype.splice.call(game.players,i,1,p);
+            else game.players.push(p);
+            game.arrangePlayers();
+            changed = true;
+        }
+        if (!p.parentNode && this.home?.isConnected) {
+            this.home.appendChild(p);
+            changed = true;
+        }
+        if (changed) this.notice();
+    }
+    // 预约只负责替换本地首发。检查真实座位，不能用 hasSkill 判定，图鉴、试算和盗技都不是出战。
+    seat() {
+        if (armed() && (this.reserved || !_status.gameStarted) && game.players.includes(game.me)) return game.me;
+        if (this.pending && game.players.includes(this.pending)) return this.pending;
+        return game.players.find(isDoom);
+    }
+    observe(p) {
+        if (this.live || this.entering || game.online || _status.video || _status.over ||
+            !isDoom(p) || !game.players.includes(p)) return;
+        this.pending ??= p;
+        this.prepare();
+        // init 此时还在遍历技能。等武将初始化结束再安装整局规则，避免重入 init。
+        if (_status.gameStarted) queueMicrotask(() => {
+            if (this.ready && !this.live) this.start();
         });
     }
     arm() {
         if (this.live || game.online || _status.video || _status.gameStarted) return;
-        if (!armed() || !lib.character[hero]) {
+        this.reserved = armed();
+        if ((!this.reserved && !game.players.some(isDoom)) || !lib.character[hero]) {
             if (this.ready) this.clear();
             return;
         }
         if (!this.ready) this.prepare();
+    }
+    // 有的效果原地清空武将技能数组或改写触发器。只在本局保护五技的定义，结束时原样还原。
+    protectDefinitions() {
+        const lock = (obj, key, read) => this.guard(obj, key, read, undefined, true);
+        const entry = lib.character[hero];
+        if (entry) {
+            lock(lib.character, hero, () => entry);
+            lock(entry, Array.isArray(entry) ? "3" : "skills", () => [...this.native]);
+        }
+        for (const id of this.native) {
+            const info = lib.skill[id];
+            if (!info) continue;
+            lock(lib.skill, id, () => info);
+            for (const key of ["init","filter","content","trigger","mod"]) {
+                const value = info[key];
+                if (typeof value === "function") lock(info, key, () => value);
+                else if (value) {
+                    const entries = Object.entries(value);
+                    lock(info, key, () => Object.fromEntries(entries.map(([k,v]) => [k,Array.isArray(v) ? v.slice() : v])));
+                }
+            }
+        }
     }
     prepare() {
         if (this.ready) return;
         this.ready = true;
         this.won = false;
         const d = this;
+        this.protectDefinitions();
         // _status.over 会直接挂起整个事件队列。仅本局唯一存活阵营确定后交给引擎原始 setter。
         const over = descriptor(Object.getPrototypeOf(_status),"over");
         if (over?.get && over?.set) this.guard(_status,"over",() => over.get.call(_status), value => {
@@ -122,7 +230,7 @@ class Battle {
         this.replace(lib.filter,"filterTrigger",function (evt,p,name,skill) {
             if (!authorRule.test(skill)) return triggerAllowed.apply(this,arguments);
             const cause = { _zzsz2:"神座", _zzpt1:"叛徒" }[skill];
-            const actor = d.live ? d.owner : game.me;
+            const actor = d.live ? d.owner : d.seat();
             if (cause && actor === p && game.players.some(x => x.name1 === "zuozhe" + cause) &&
                 !game.players.some(x => x.name1 === "zuozhe极光")) d.notice();
             return false;
@@ -131,6 +239,18 @@ class Battle {
         // 选将时就能装上不可配置的 classList / die 和后台自愈，必须在 init 前处理。
         const before = proto.start;
         this.replace(proto, "start", function () {
+            if (!game.online && !d.live && !d.entering) {
+                // 自定义模式可能跳过 gameStart，最迟在发牌或首回合前接管。
+                if (["gameDraw","phaseLoop","phase"].includes(this.name)) d.start();
+                // 选将时，锁定战斗所需的所有座位。有人会在首个选择框前直接让其余角色死亡。
+                const earlyDeath = (this.name === "die" || this.name === "dying") && !_status.gameStarted &&
+                    game.players.includes(this.player);
+                if (!d.live && this.player && departure.has(this.name) && (earlyDeath || this.player === d.seat())) {
+                    d.notice();
+                    d.block(this);
+                    this.resolve();
+                }
+            }
             if (!game.online && !d.live && this.name === "chooseCharacter" && _status.mode === "菩萨辩" &&
                 !lib.config.clsk_duku2?.length && game.me && lib.character[hero]) {
                 this.setContent(async function () {
@@ -167,35 +287,47 @@ class Battle {
             if (lib.skill[id]?.init) this.replace(lib.skill[id], "init", function () {});
         }
         this.baseOver = descriptor(game, "over")?.get ? game.constructor.prototype.over : game.over;
-        this.guard(game, "over", () => finishGame);
-        for (const k of ["zzszover", "_originalOver"]) {
-            if (typeof game[k] === "function") this.replace(game, k, finishGame);
+        for (const k of methodNames(game, ["over","_originalOver"])) {
+            if (typeof game[k] === "function") this.guard(game, k, () => finishGame);
+        }
+        // 先在选将期拦下调离和换人，包括开局前保存的原方法。普通选择和初始化继续由模式完成。
+        for (const key of methodNames(game, ["replacePlayer","removePlayer","removePlayerOL","restorePlayer","swapSeat","changeSeat","swapPlayer","swapControl"])) {
+            const base = game[key];
+            if (typeof base !== "function") continue;
+            const swap = ["swapControl","swapPlayer"].some(k => game[k] === base);
+            this.replace(game,key,function (p,q) {
+                const owner = d.live ? d.owner : d.seat();
+                if (owner && (p === owner || q === owner || (d.live && (swap || d.row(p) || d.row(q))))) {
+                    if (p === owner || q === owner || swap) d.notice();
+                    return p;
+                }
+                return base.apply(this,arguments);
+            });
         }
         if (game.qlWhmxKill) {
             const kill = game.qlWhmxKill;
             this.replace(game, "qlWhmxKill", async function (t) {
-                if (d.isOwner(t) || (!d.live && t === game.me && !game.online)) { d.notice(); return false; }
+                if (d.isOwner(t) || (!d.live && t === d.seat() && !game.online)) { d.notice(); return false; }
                 return kill.apply(this, arguments);
             });
         }
     }
     start() {
         if (game.online || this.live || _status.video || _status.over || game.players.length < 2) return;
-        if (!armed()) return;
-        const p = game.me;
-        if (!game.players.includes(p) || !lib.character[hero] || !lib.skill.shuoye_doom_world) return;
+        const p = this.seat();
+        if (!p || !lib.character[hero] || !lib.skill.shuoye_doom_world) {
+            if (this.ready && !armed()) this.clear();
+            return;
+        }
         this.prepare();
         const other = game.players.filter(x => x !== p).randomSort();
         // 洗牌只在主机上做，按座次映射，不以客机的显示顺序重算。
-        const data = game.players.map(q => {
-            if (!q.playerid) q.getId();
-            const team = q === p ? 0 : other.indexOf(q) % 3 + 1;
-            return {id:q.playerid, team, hp:team ? (q.hp > 0 ? Math.min(10,q.hp) : 10) : 828,
-                max:team ? 10 : 828, armor:0, fog:false, sha:false, cards:0, skills:0, ban:false, dead:false, ash:false};
-        });
+        const data = game.players.map(q => initialRow(q, q === p ? 0 : other.indexOf(q) % 3 + 1));
         game.broadcastAll(startDoom, data);
         if (!this.live) return;
-        if (armed()) game.saveExtensionConfig("朔夜", "doom_next", false);
+        if (armed() && (this.reserved || !_status.gameStarted) && p === game.me) game.saveExtensionConfig("朔夜", "doom_next", false);
+        this.pending = null;
+        this.reserved = false;
         this.snapshot();
         game.log(p, "发动了", "#g【两世之间】", "，本局由最后存活的阵营获胜");
     }
@@ -206,17 +338,34 @@ class Battle {
         if (this.live && this.owner !== owner) this.clear();
         if (this.live) return this.apply(data);
         this.prepare();
-        if (owner.name1 !== hero || owner.name2) {
+        // 国战在明置、判定锁定技时会无条件访问两个武将条目。用本体的零体力无技能士兵占空位。
+        const vice = get.mode() === "guozhan" && lib.character.gz_shibing1ye ? "gz_shibing1ye" : undefined;
+        if (owner.name1 !== hero || owner.name !== hero || (owner.name2 || undefined) !== vice) {
             this.releaseGuard(owner);
+            // 谋攻在选将结束就给每个座位建立知己知彼和暴露记录。uninit 会清空它们，
+            // 导致对自己用牌时原生 stratagem_expose 读不到数组，整局停在触发队列。
+            const stratagem = _status.mode === "stratagem" && get.mode() === "identity";
+            const prior = owner.storage;
             owner.uninit();
             owner.skills = [];
-            owner.init(hero);
+            this.entering = true;
+            try { owner.init(hero, vice); }
+            finally { this.entering = false; }
+            if (stratagem) {
+                owner.storage.zhibi = prior.zhibi || [];
+                owner.storage.stratagem_expose = prior.stratagem_expose || [];
+                owner.storage.stratagem_fury = prior.stratagem_fury || 0;
+                owner.markSkill("stratagem_fury");
+            }
             owner.classList.remove("unseen", "unseen2");
             owner.node.hp.show();
         }
         this.live = true;
         this.owner = owner;
-        this.turn = { player:null, asked:false, used:false };
+        this.home = owner.parentNode;
+        const active = _status.event?.getParent?.("phase", true);
+        this.turn = { player:active?.player || null, event:active, asked:false, used:false };
+        if (active?.player) this.turns.add(active.player);
         this.round = game.roundNumber;
         this.hold = 0;
         this.won = false;
@@ -273,12 +422,14 @@ class Battle {
         game.broadcastAll(renderDoom, p, k);
     }
     clear() {
-        this.live = this.ready = this.preSent = false;
+        this.live = this.ready = this.preSent = this.reserved = false;
+        this.pending = null;
         clearInterval(this.watcher);
         for (const entry of this.clocks.values()) clearTimeout(entry.timer);
         this.clocks.clear();
         for (const restore of this.undo.reverse()) restore();
-        this.undo.length = 0;
+        this.undo.length = this.seals.length = 0;
+        this.home = null;
         for (const p of this.rows.keys()) p.querySelector(".sy-doom-camp")?.remove();
         this.rows.clear();
         this.#inUse.clear();
@@ -306,6 +457,11 @@ class Battle {
         const team = this.winner();
         if (team == null) return;
         this.won = true;
+        // 淘汰赛必须先写入淘汰名单、击杀和冠军，再由模式展示战果并决定是否接下一场。
+        if (get.mode() === "shuoye_taotai") {
+            this.endTurn(this.turn?.player);
+            return;
+        }
         // checkOnlineResult 在 game.over 内逐座调用。阵亡队友同样共享本队结果。
         // 五花米线在首次打开胜率页前没有统计表，onover 却会直接索引本模式。
         // 只补缺失的空表，不调用会重置已有战绩的 winInit。
@@ -388,6 +544,11 @@ class Battle {
             Array.prototype.splice.call(game.players, at, 1);
         }
         if (!game.dead.includes(p)) Array.prototype.push.call(game.dead,p);
+        if (game.chess) {
+            if (lib.posmap?.[p.dataset.position] === p) delete lib.posmap[p.dataset.position];
+            _status.friends?.remove?.(p);
+            _status.enemies?.remove?.(p);
+        }
         _status.dying?.remove(p);
         p.node.hp.hide();
         p.node.count.hide();
@@ -412,6 +573,7 @@ class Battle {
             this.fx(p, "ash");
             if (!document.hidden) await new Promise(resolve => setTimeout(resolve, 970));
             game.broadcastAll(annihilate, p);
+            if (get.mode() === "shuoye_taotai") game.shuoyeTaotaiDeath?.(p,source);
             this.sync(p);
             game.addVideo("diex", p);
             game.addVideo("shuoyeMbDust", p);
@@ -483,9 +645,13 @@ class Battle {
         });
         this.guard(p, "maxHp", () => r.max);
         this.guard(p, "hujia", () => r.armor);
+        // 守卫剑阁在 gameStart 和发牌之间通过“魏方机关”确定唯一的行动起点。
+        // 仅在编排首轮座次时保留这个模式标识，发牌后仍为杜姆本身的魔势力。
+        const firstMech = !r.team && get.mode() === "versus" && _status.mode === "jiange" &&
+            p.type === "mech" && p.identity === "wei";
         for (const k of ["identity","side","group","isZhu","playerid"]) {
             const v = p[k];
-            this.guard(p,k,() => v);
+            this.guard(p,k,() => k === "group" && firstMech && !_status.gameDrawed ? "wei" : v);
         }
         for (const k of ["isFriendOf","isFriendsOf","isEnemyOf","isEnemiesOf"]) {
             const base = p[k];
@@ -541,7 +707,25 @@ class Battle {
                 return evt;
             });
         }
-        if (r.team) return;
+        if (r.team) {
+            // 劫取可以直接合并 skills，也可以调用另存的 addSkill、写入附加技能表。
+            // 不原地修改拷来的数组，它可能正是杜姆本人持有的那一份。
+            const clean = list => Array.isArray(list) && list.some(id => d.native.has(id)) ?
+                list.filter(id => !d.native.has(id)) : list;
+            let owned = clean(p.skills);
+            this.guard(p,"skills",() => owned = clean(owned), list => { owned = clean(list); });
+            const getSkills = p.getSkills;
+            this.replace(p,"getSkills",function () { return clean(getSkills.apply(this,arguments)); });
+            for (const k of ["addSkill","addSkillTrigger"]) {
+                const add = p[k];
+                this.replace(p,k,function (value) {
+                    if (d.native.has(value)) return;
+                    if (Array.isArray(value)) arguments[0] = clean(value);
+                    return add.apply(this,arguments);
+                });
+            }
+            return;
+        }
         if (!game.online) {
             for (const k of ["useCard","respond"]) {
                 const use = p[k];
@@ -557,7 +741,10 @@ class Battle {
         }
         for (const k of ["name","name1","name2","sex","_trueMe","removed"]) {
             const v = p[k];
-            this.guard(p,k,() => v, x => { if (x !== v && !r.dead) d.notice(); });
+            this.guard(p,k,() => v, x => {
+                // 国战发牌后统一把座位名改成 unknownN，这是暗将显示流程。
+                if (x !== v && !r.dead && !(k === "name" && get.mode() === "guozhan" && /^unknown\d+$/.test(x))) d.notice();
+            });
         }
         const die = p.die;
         this.replace(p,"die",function () {
@@ -589,10 +776,12 @@ class Battle {
                 return remove.apply(this,arguments);
             });
         }
-        for (const k of ["init","uninit","reinit","reinit2","reinitCharacter"]) {
-            this.replace(p,k,function () { d.notice(); return this; });
+        for (const k of methodNames(p, ["init","uninit","reinit","reinit2","reinitCharacter","$init","$uninit","$reinit","$removeCharacter","$hideCharacter"])) {
+            if (typeof p[k] !== "function") continue;
+            const reject = function () { d.notice(); return this; };
+            this.guard(p,k,() => reject);
         }
-        const list = lib.character[hero].skills.slice();
+        const list = [...this.native];
         // 普通虚界技保护了 removeSkill，直接卸掉事件钩子却仍会留下一个无法触发的技能名。
         const unhook = p.removeSkillTrigger;
         this.replace(p,"removeSkillTrigger",function (skills,only) {
@@ -601,9 +790,15 @@ class Battle {
             if (rest.length) return unhook.call(this,rest,only);
         });
         const active = p.skills;
-        this.guard(p,"skills",() => {
-            for (const s of list) if (!active.includes(s)) active.push(s);
-            return active;
+        const keep = skills => {
+            for (const s of list) if (!skills.includes(s)) skills.push(s);
+            return skills;
+        };
+        this.guard(p,"skills",() => keep(active));
+        const getSkills = p.getSkills;
+        this.replace(p,"getSkills",function (mode) {
+            const skills = getSkills.apply(this,arguments);
+            return mode === "e" ? skills : keep(skills);
         });
         this.replace(p,"isAlive",() => !r.dead);
         this.replace(p,"isDead",() => r.dead);
@@ -660,7 +855,7 @@ class Battle {
             if (d.off(p) || d.row(p)?.ash) return [];
             const out = filter.apply(this,arguments);
             if (d.isOwner(p)) {
-                for (const k of lib.character[hero].skills) if (skills.includes(k) && !out.includes(k)) out.push(k);
+                for (const k of d.native) if (skills.includes(k) && !out.includes(k)) out.push(k);
             }
             return out;
         });
@@ -701,7 +896,7 @@ class Battle {
         // 虚界技（超）沿用本体的触发队列和选择流程，只排除外部封锁。
         // 记录五个技能真正声明的时机和角色，不能借此强开或复制技能。
         const timing = new Map();
-        for (const skill of lib.character[hero].skills) {
+        for (const skill of this.native) {
             const info = lib.skill[skill];
             if (!skill.startsWith("shuoye_doom_") || !info?.trigger) continue;
             for (const [role, names] of Object.entries(info.trigger)) {
@@ -742,6 +937,7 @@ class Battle {
             if (name === "phaseBeforeStart" && this.name === "phase" && !d.beginTurn(this)) return;
             if (name === "useCard0" && d.row(this.player)) d.beginCard(this);
             const rules = timing.get(name);
+            if (rules && d.live) d.repair();
             if (rules && d.live && d.owner?.isIn()) {
                 // 即使其他扩展临时移除了钩子，仍在原时机进入队列；不补跑往期事件。
                 for (const [skill,{role}] of rules) {
@@ -752,15 +948,6 @@ class Battle {
             }
             return trigger.apply(this,arguments);
         });
-        for (const key of ["swapSeat","changeSeat","swapPlayer","swapControl","replacePlayer","zzptreplacePlayer","zzhzreplacePlayer","removePlayer","removePlayerOL","restorePlayer"]) {
-            if (!game[key]) continue;
-            const base = game[key];
-            this.replace(game,key,function (p,q) {
-                if (!d.row(p) && !d.row(q) && !["swapControl","swapPlayer"].includes(key)) return base.apply(this,arguments);
-                if (d.isOwner(p) || d.isOwner(q) || key.startsWith("swap")) d.notice();
-                return p;
-            });
-        }
         for (const [obj,key] of [[lib.shuoyeWj,"holyDeath"], [lib.shuoyeDihuang,"forceDeath"], [lib.shuoyeMB,"fadeTitanDead"]]) {
             const base = obj?.[key];
             if (base) this.replace(obj,key,function (p) {
@@ -786,6 +973,20 @@ class Battle {
             game.updateRoundNumber();
             return true;
         });
+        // 塔防先开局再招募，战棋也有后续援军。只登记模式真正加入棋盘的角色，机关不占阵营。
+        if (typeof game.addChessPlayer === "function" && ["chess","tafang"].includes(get.mode())) {
+            const join = game.addChessPlayer;
+            this.replace(game,"addChessPlayer",function () {
+                const p = join.apply(this,arguments);
+                if (p && d.live && !d.won && !d.row(p) && game.players.includes(p)) {
+                    const r = initialRow(p, [1,2,3].randomGet());
+                    d.rows.set(p,r);
+                    d.protect(p,r);
+                    d.paint(p,r);
+                }
+                return p;
+            });
+        }
         // 先截住各包自己的召唤入口。仅拦 addPlayerOL 会使上层把未入座对象广播出去，
         // 还有的调用者会把 player.next 当成召唤物，覆盖下一名真实玩家的身份。
         for (const key of ["GF_KuiLei", "cl_KuiLei"]) {
@@ -980,10 +1181,18 @@ class Battle {
             try {
                 let discard;
                 if (p.isMine() || p.isOnline()) {
-                    discard = await p.chooseCard(zones,extra,true,"区域内牌数超过10，选择弃置至10张").forResult("cards");
+                    // 选数量较少的一侧。一次摸数百张时，手动或联机只需选要留下的十张。
+                    const keep = extra > 10, count = keep ? 10 : extra;
+                    const prompt = keep ? "区域内牌数超过10，选择保留的10张牌" : "区域内牌数超过10，选择弃置至10张";
+                    const picked = await p.chooseCard(zones,count,true,prompt).forResult("cards");
+                    if (picked?.length === count && new Set(picked).size === count && picked.every(c => cards.includes(c))) {
+                        discard = keep ? cards.filter(c => !picked.includes(c)) : picked;
+                    }
                 }
-                if (!discard || discard.length !== extra || discard.some(c => !cards.includes(c))) {
-                    discard = cards.sort((a,b) => get.value(a,p)-get.value(b,p)).slice(0,extra);
+                if (!discard) {
+                    // 估值会查手牌中同名牌的位置，排序时反复调用会让【逢主】等大量摸牌卡住。
+                    const values = new Map(cards.map(c => [c,get.value(c,p)]));
+                    discard = cards.sort((a,b) => values.get(a)-values.get(b)).slice(0,extra);
                 }
                 const evt = p.lose(discard, ui.discardPile);
                 this.forcedLoss.add(evt);
@@ -1190,6 +1399,7 @@ class Battle {
     }
     async run(e, loop) {
         const p = e.player, r = this.row(p), name = e.name;
+        if (this.won && (phases.includes(name) || name === "chooseToUse" || name.startsWith("shuoye_doom_"))) return this.block(e);
         if (name.startsWith("shuoye_doom_") && name !== "shuoye_doom_sha") {
             if (!this.naturalTrigger(e)) return this.block(e);
             // 每个原始时机只准同一项杜姆技能结算一次。即使重新创建 trigger 也不重复询问或扣上限。
@@ -1220,8 +1430,10 @@ class Battle {
         if (r && name === "changeHp" && !(this.#normalDamage.has(e.parent) && e.num < 0)) return this.block(e);
         if (r && ["loseHp","loseMaxHp","gainMaxHp","recover","changeHujia","revive","rest","restEnd","changeGroup"].includes(name)) return this.block(e);
         if (this.isOwner(p)) {
+            // 战棋和塔防在目标过滤器之前另有七格硬限制，单靠 targetInRange 不起作用。
+            if (game.chess && (name === "chooseToUse" || name === "chooseTarget")) e.chessForceAll = true;
             if (["swapEquip","disableEquip","disableJudge","turnOver"].includes(name)) return this.block(e);
-            if (["die","dying","changeCharacter","callSubPlayer","exitSubPlayer","removePlayer"].includes(name)) {
+            if (departure.has(name)) {
                 this.notice();
                 return this.block(e);
             }
@@ -1292,6 +1504,7 @@ class Battle {
             finally { this.#inUse.delete(e); this.#plays.delete(e); }
         } else await loop.call(e);
         if (!this.live || _status.over) return;
+        if (name === "useSkill" || (lib.skill[name] && !this.native.has(name))) this.repair();
         if (r && !r.dead && ["gain","equip","addJudge","addToExpansion","draw"].includes(name)) await this.checkZones([p]);
         if (["gameDraw","loseAsync","swapHandcards"].includes(name)) await this.checkZones();
         if (name === "die" && r && game.dead.includes(p)) {
@@ -1386,19 +1599,7 @@ class Battle {
         let stalled, since = 0;
         this.watcher = setInterval(() => {
             if (!this.live || _status.over || this.won) return;
-            const p = this.owner, r = this.row(p);
-            if (r && !r.dead) {
-                const cl = readClass(p);
-                if (!game.players.includes(p) || game.dead.includes(p) || cl.contains("out") || cl.contains("dead")) {
-                    cl.remove("dead","out");
-                    game.dead.remove(p);
-                    if (!game.players.includes(p)) {
-                        game.players.push(p);
-                        game.arrangePlayers();
-                    }
-                    this.notice();
-                }
-            }
+            this.repair();
             if (game.dead.some(q => this.enemy(q) && !this.row(q).dying)) this.settle();
             // 仅跟踪可归属到技能的主动暂停；菜单、网络等待、掉线和录像不参与判罚。
             const e = _status.event;
@@ -1413,9 +1614,9 @@ class Battle {
     }
 }
 
-export function installRules() {
+export function installRules(skills) {
     if (lib.shuoyeDoom) return;
-    const battle = lib.shuoyeDoom = new Battle();
+    const battle = lib.shuoyeDoom = new Battle(skills);
     lib.arenaReady?.push(() => {
         // 图鉴读原包，选将和随机取将读引擎转换后的武将表。
         const entry = lib.character[hero];

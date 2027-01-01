@@ -2530,6 +2530,18 @@ if (!lib.shuoyeLei) {
                 return get.name(card) == "shan";
             });
         },
+        // 只给第二次结算仍有收益的牌加分。铁索再结算会解回原状，延时锦囊只放置一次。
+        repeatable(card, player) {
+            if (!card || get.color(card, player) !== "black") return false;
+            const info = get.info(card, false);
+            return !!info && !info.notarget && info.type !== "equip" && info.type !== "delay" &&
+                get.name(card, player) !== "tiesuo";
+        },
+        // 荒闪、祸影会在用牌前消耗手牌，优先留下本回合仍能打出去的黑牌。
+        keepForWeapon(card, player) {
+            if (!player.hasSkill("shuoye_tianjizhijing_skill") || !lib.shuoyeLei.repeatable(card, player)) return false;
+            return player.hasUseTarget(card, true, true);
+        },
         // 本事件造成“进入弃牌堆”的黑色牌（含 discard / lose 等不同路径，排除因使用进的牌）
         discardBlackCards(event) {
             const out = [];
@@ -3319,7 +3331,8 @@ if (!lib.shuoyeLei) {
                     }
                     return lib.shuoyeLei.shanCards(who).includes(card);
                 }).set("ai", function (card) {
-                    return 1 + Math.random();
+                    const p = get.event().player;
+                    return 10 - get.value(card, p) - (lib.shuoyeLei.keepForWeapon(card, p) ? 9 : 0);
                 }).forResult();
                 if (!result || !result.bool || !result.cards || !result.cards.length) return false;
                 chosen = result.cards[0];
@@ -3373,7 +3386,10 @@ if (!lib.shuoyeLei) {
             const max = player.countCards("he");
             if (!max) return false;
             const result = await player.chooseToDiscard("he", [1, max], false, "祸影：弃置任意张牌，获得等量不计入手牌上限的随机花色点数【影】").set("ai", function (card) {
-                return 5 - get.value(card);
+                const p = get.event().player;
+                if (card.name === "shuoye_tianjizhijing" || lib.shuoyeLei.keepForWeapon(card, p)) return -1;
+                if (p.hp + p.hujia <= 2 && lib.shuoyeLei.shanCards(p).includes(card)) return -1;
+                return 5 - get.value(card, p);
             }).forResult();
             if (!result || !result.bool || !result.cards || !result.cards.length) return false;
             lib.shuoyeHeroFx?.(player, "sy:shuoye_huoying");
@@ -14479,7 +14495,7 @@ shuoye_diedai: {
                         return lib.filter.cardDiscardable(i, player, "shuoye_quedi");
                     }, "he")
                 ) {
-                    const { bool } = await player.chooseToDiscard("he", "弃置一张牌", true, c => lib.filter.cardDiscardable(c,get.player(),"shuoye_quedi")).set("ai", c => 10 - lib.shuoyeCombatAI.value(c,get.player())).forResult();
+                    const { bool } = await player.chooseToDiscard("he", "弃置一张牌", true, (c, p) => lib.filter.cardDiscardable(c, p, "shuoye_quedi")).set("ai", c => 10 - lib.shuoyeCombatAI.value(c,get.player())).forResult();
                     if (bool) {
                         use.baseDamage = (use.baseDamage ?? 1) + 1;
                     }
@@ -29278,9 +29294,8 @@ shuoye_weiyan_enter: {
         ai: {
             order: 5,
             result: {
-                target(player, target) {
-                    return -get.attitude(player, target);
-                },
+                // 引擎还会乘一次对目标的态度，这里只返回目标受到的影响。
+                target: -1,
             },
         },
     },
@@ -29799,6 +29814,11 @@ shuoye_weiyan_enter: {
         logAudio: () => false,
         equipSkill: true,
         group: ["shuoye_tianjizhijing_extra", "shuoye_tianjizhijing_recast"],
+        mod: {
+            aiOrder(player, card, order) {
+                if (order > 0 && lib.shuoyeLei.repeatable(card, player)) return order + 2.8;
+            },
+        },
     },
 //#noname-kit-end skill:shuoye_tianjizhijing_skill
 //#noname-kit-begin skill:shuoye_tianjizhijing_extra
@@ -29819,11 +29839,19 @@ shuoye_weiyan_enter: {
         },
         async cost(event, trigger, player) {
             const result = await player.chooseBool(`天殛之境：是否令${get.translation(trigger.card)}额外结算一次？`).set("ai", function () {
-                const evt = _status.event.getTrigger();
-                if (!evt || !evt.card || !evt.target) return false;
-                const me0 = get.player();
-                if (!me0) return false;
-                return get.effect(evt.target, evt.card, me0, me0) > 0;
+                const evt = get.event().getTrigger();
+                const p = get.event().player;
+                if (!evt || !lib.shuoyeLei.repeatable(evt.card, p)) return false;
+                // effectCount 加在整张牌上。南蛮等群体牌不能只看第一位的敌友关系。
+                const use = evt.getParent();
+                if (use.all_excluded) return false;
+                const targets = use.targets?.length ? use.targets : [evt.target];
+                let value = 0;
+                for (const t of new Set(targets)) {
+                    if (!t?.isIn() || use.excluded?.includes(t)) continue;
+                    value += get.effect(t, evt.card, p, p);
+                }
+                return value > 0;
             }).forResult();
             if (result && result.bool) event.result = { bool: true };
         },

@@ -40,6 +40,8 @@ const tag = {
 };
 const skills = {
     world: {
+        // 直接入座、替补和模式换将都可能绕过图鉴的预约标记。
+        init(player) { lib.shuoyeDoom?.observe?.(player); },
         trigger: { global: "gameStart", player: "phaseDrawBegin2" },
         priority: 100000,
         filter(event, player) { return lib.shuoyeDoom.isOwner(player) && player.isIn(); },
@@ -59,6 +61,14 @@ const skills = {
             cardUsable() { return Infinity; },
             targetInRange() { return true; },
             maxHandcardFinal() { return Infinity; },
+            // 虚界技放开了用牌限制。托管不应主动尝试原本没有出牌方式的牌（如【毒】），
+            // 否则引擎会反复对空目标评分。手动操作、响应和技能转化不受影响。
+            aiOrder(player, card, order) {
+                const e = get.event();
+                if (order <= 0 || e?.name !== "chooseToUse" || e.type !== "phase" || e.skill) return;
+                const info = get.info(card);
+                if (info && !info.enable && !info.notarget && !info.filterTarget && info.selectTarget == null) return -1;
+            },
         },
     },
     duel: {
@@ -79,14 +89,14 @@ const skills = {
         async content(event, trigger, player) {
             const d = lib.shuoyeDoom, current = trigger.player;
             if (current === player) {
-                const list = game.players.filter(p => p !== player && !d.row(p)?.fog).sortBySeat(player);
+                const list = game.players.filter(p => d.enemy(p) && !d.row(p).fog).sortBySeat(player);
                 if (!list.length || !await player.chooseBool("无尽黑雾：令其他角色依次选择是否进入【黑雾】？").set("ai", () => true).forResult("bool")) return;
                 player.logSkill("shuoye_doom_fog");
                 d.fx(player, "fog");
                 for (const p of list) {
                     if (!p.isIn() || !player.isIn() || _status.over) continue;
                     const ok = await p.chooseBool("是否进入【黑雾】？", "进入后，每个回合开始时可受到杜姆的伤害，并向其返还等量伤害。").set("ai", () => true).forResult("bool");
-                    if (ok && p.isIn()) {
+                    if (ok && p.isIn() && d.enemy(p)) {
                         d.row(p).fog = true;
                         d.sync(p);
                         game.log(p, "进入了", "#g【黑雾】");
@@ -143,8 +153,9 @@ const skills = {
             }
             d.turn.used = true;
             const t = await player.chooseTarget(true, "天狱反转：体力上限−1，令一名角色超绝毁即死", function (card, player, target) {
-                return target.isIn();
-            }).set("ai", function (target) {
+                // 保留手动选自己的规则。强制选择即使只有负分也会选，托管时须直接排除自身。
+                return target.isIn() && (target !== player || player.isMine() || player.isOnline());
+            }).set("chessForceAll", true).set("ai", function (target) {
                 return target === get.event().player ? -9999 : 1 + target.hp;
             }).forResult("targets");
             const target = t?.[0];
@@ -192,6 +203,6 @@ export function installDoom(pack) {
     };
     pack.translate.shuoye_doom_sha = pack.translate.shuoye_doom_sha_ab = text.thief[0];
     pack.translate.shuoye_doom_sha_info = '<span class="sy-doom-ink">你可以将一张牌当【杀】使用或打出。</span>';
-    installRules();
+    installRules(pack.character[id].skills);
     installPortal();
 }
