@@ -1119,7 +1119,7 @@ function cardSever(b, t, p, a) {
     b.sparks(part(t, .23, 1), -4, -4, p[3], 16, 131, a, 4, 27);
 }
 
-// 武心蝉 · 珑鳞的六片甲与沧吟的单片玉鳞分别表现护甲和共鸣。
+// 武心婵 · 珑鳞的六片甲与沧吟的单片玉鳞分别表现护甲和共鸣。
 function tideChime(b, t, p) {
     const [d, m, l, g] = p, h = lift(t, 0, .41), y = 38 - h * 60 + 8 * sin(8 * t);
     for (let j = 0; j < 3; j++) pulseRing(b, part(t, j * .1, .75 + j * .12), l, 122, 0, 41, .25);

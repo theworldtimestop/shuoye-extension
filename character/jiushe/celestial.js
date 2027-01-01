@@ -117,7 +117,7 @@ export function starArt(d){
             }
         }
     }
-    flare(x,y,.28+impact*.41,ice,.05);d.remote(ice);
+    flare(x,y,.28+impact*.41,ice,.05);d.remote(ice,x,y);
 }
 // 莱茵哈特的两侧兽首由装甲片层组成，收回时朝中心晶核合拢。
 function beast(d,x,y,k,a,side){
@@ -168,7 +168,7 @@ export function phantomArt(d){
         const a=PI*2/3*i+t*3;
         d.thunder(x+144*cos(a),y+144*sin(a),x,y,lilac,17,i);
     }
-    d.shock(x,y,188,plum,tail);d.sparks(x,y,215,lilac,61,merge?1-fire*.83:tail);d.remote(lilac);
+    d.shock(x,y,188,plum,tail);d.sparks(x,y,215,lilac,61,merge?1-fire*.83:tail);d.remote(lilac,x,y);
 }
 
 // 九陨的九个位置固定对应九项属性，陨击从本次被删掉的属性发出。
@@ -244,7 +244,7 @@ function phoenix(d,x,y,k){
 export function meteorArt(d){
     const {key,t,n,ax,ay,bx,by,w,h,charge,tail,rand,low,at,alpha,glow,haze,ring,poly,line,flare,silk}=d;
     const attack=key==="nine",r=131*charge,base=attack?clamp(n-1,0,8):-1;
-    const scale=attack?.83:1,dx=clamp(ax,126,w-126),dy=clamp(ay,115,h-115);
+    const scale=attack?.83:1,dx=ax,dy=ay;
     haze(dx,dy,266,"#390916",.94);
     let x=dx,y=dy-r;
     at(dx,dy,0,scale,()=>{

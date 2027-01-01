@@ -33,12 +33,20 @@ import {machineArt,lambdaArt,oathArt,monkeyArt} from "./forge.js";
 import {starArt,phantomArt,meteorArt,crownArt} from "./celestial.js";
 import {seaArt,riverArt,curseArt,scrollArt} from "./tides.js";
 const draw={ocean:seaArt,weiyue:riverArt,yuji:curseArt,ink:scrollArt,aio:starArt,hunling:phantomArt,glory:meteorArt,frog:crownArt,moon:machineArt,lambda:lambdaArt,laoxin:oathArt,wukong:monkeyArt,gojo:gojoArt,satoru:gojoArt,nuoji:nightArt,shiki:nightArt};
+// 实战、预绘与离线回放共用。九陨的命中贴图、金箍棒近景和现版术式另有独立取景。
+export function artScale(shot){
+    const id=scenes[shot.key];
+    if(shot.modern||!id||id==="wukong"||shot.key==="nine"||shot.key==="burst")return 1;
+    if(id==="gojo"||id==="satoru")return shot.style?1:.82;
+    if(id==="yuji"||id==="laoxin")return .4;
+    return .5;
+}
 export function render(c,shot) {
     const painter=shot.key==="wanwoCard"?giftArt:draw[scenes[shot.key]];
     if(!painter||shot.t<=0||shot.t>=1)return;
     c.save();
     try{
-        const d=stage(c,shot);
+        const d=stage(c,shot,artScale(shot));
         if(d.exit>0)painter(d,shot.pulses,shot.style,shot.paint);
     }finally{c.restore();}
 }

@@ -206,7 +206,7 @@ const translates = {
 //#noname-kit-end translate:shuoyejitao
 
 //#noname-kit-begin translate:shuoye_wuxinchan
-    shuoye_wuxinchan: "武心蝉",
+    shuoye_wuxinchan: "武心婵",
 //#noname-kit-end translate:shuoye_wuxinchan
 //#noname-kit-begin translate:shuoyecangyin
     shuoyecangyin: "沧吟",

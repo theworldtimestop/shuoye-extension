@@ -126,7 +126,7 @@ export function seaArt(d){
         glow(x,y,139,cyan,.74);flare(x,y,.46+impact*.6,cyan,.18);
         d.shock(x,y,221,cyan,tail);
     }else if(tide){
-        const r=.22+charge*.9,mx=clamp(mix(ax,bx,fire),150,w-150),my=clamp(mix(ay,by,fire),150,h-110);
+        const r=.22+charge*.9,mx=mix(ax,bx,fire),my=mix(ay,by,fire);
         for(let i=-1;i<=1;i+=2)wave(d,mx+(1-fire)*i*127,my+10,r,i,.31*i);
         for(let i=0;i<clamp(n,2,8);i++){
             const f=(i-(clamp(n,2,8)-1)*.5)*44;
@@ -142,7 +142,7 @@ export function seaArt(d){
         }
         koi(d,u,v,angle-.17,1.23,cyan);d.shock(u,v,145,cyan,tail,.37);
     }
-    d.sparks(x,y,tear?96:189,cyan,tear?21:63,tail,.82,t*.25);if(!tear)d.remote(blue);
+    d.sparks(x,y,tear?96:189,cyan,tear?21:63,tail,.82,t*.25);if(!tear)d.remote(blue,x,y);
 }
 export function riverArt(d){
     const {key,t,n,ax,ay,bx,by,angle,charge,fire,tail,impact,rand,glow,haze,at,line,poly,silk,gradient,star,flare}=d;
@@ -183,7 +183,7 @@ export function riverArt(d){
         });
         d.shock(u,v,166,gold,tail);
     }
-    d.sparks(x,y,180,blue,44,tail);d.remote(gold);
+    d.sparks(x,y,180,blue,44,tail);d.remote(gold,x,y);
 }
 
 // 于姬、黄月英的墨圈展开后只改变位置和角度。两种方向和两档精度各留一套笔画。

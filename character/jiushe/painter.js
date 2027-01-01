@@ -46,9 +46,10 @@ export function traceSilk(path,fn,width,steps,low,edge){
     for(let i=count;i>=0;i--)path.lineTo(back[2*i],back[2*i+1]);
     path.closePath();
 }
-export function stage(c,o){
+export function stage(c,o,size=1){
     const {key,n=1,t,low=false,seed=314}=o;
-    const z=clamp(Math.min(o.w/960,o.h/560),.48,1.8);
+    // 用同一倍率反算每个座位的画笔坐标，再缩放笔触。所有命中点仍在原视口坐标。
+    const z=clamp(Math.min(o.w/960,o.h/560),.48,1.8)*size;
     const w=o.w/z,h=o.h/z,scale=p=>[p[0]/z,p[1]/z];
     const [ax,ay]=scale(o.a),[bx,by]=scale(o.b),targets=(o.targets||[]).map(scale);
     const length=Math.hypot(bx-ax,by-ay),angle=Math.atan2(by-ay,bx-ax);
@@ -165,8 +166,10 @@ export function stage(c,o){
             oval(x,y,r*q*.91,r*ry*q*.91,null,col,.93);
         });
     }
-    function remote(col){
-        for(const [x,y] of targets.slice(1)){
+    function remote(col,mainX=bx,mainY=by){
+        // 多目标列表按座次传入。主画面在发动者身上时，首名目标未必是发动者。
+        for(const [x,y] of targets){
+            if(x===mainX&&y===mainY)continue;
             glow(x,y,85,col,.52);ring(x,y,32+42*tail,tint(col,.74),1.2);
             sparks(x,y,70,col,10,fire,.87,t);
         }

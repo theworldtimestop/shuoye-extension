@@ -1,6 +1,6 @@
 import { lib, game, _status } from "noname";
 import { track } from "./state.js";
-import { render, duration, tracks } from "./art.js";
+import { artScale, render, duration, tracks } from "./art.js";
 import { cardGifts, composeGift } from "./gifts.js";
 import { queueSeatFx } from "../fxWarmup.js";
 import { purpleStamp, purpleImpact } from "./arcana.js";
@@ -120,10 +120,11 @@ function seatFrame(s,box){
     if(old&&old.box.width===w&&old.box.height===h&&old.source===position(s.p)&&
         s.ts.every((p,i)=>old.seats[i]===position(p)))return old;
     const a=anchor(s.p,box),targets=s.ts.map(p=>p===s.p?a:anchor(p,box)),b=targets[0]||a;
-    const z=Math.min(1.8,Math.max(.48,Math.min(w/960,h/560)));
+    // 画布只随笔触半径收缩，座位之间的距离保持不变。与 stage 使用相同的倍率。
+    const z=Math.min(1.8,Math.max(.48,Math.min(w/960,h/560)))*artScale({key,modern:s.wave?.modern,style:s.wave?.style});
     let left=w,right=0,top=h,bottom=0;
     function include([x,y],radius){
-        const d=Math.ceil(radius*z)+2;
+        const d=Math.ceil(radius*z)+3;
         left=Math.min(left,x-d);right=Math.max(right,x+d);
         top=Math.min(top,y-d);bottom=Math.max(bottom,y+d);
     }
@@ -137,7 +138,7 @@ function seatFrame(s,box){
     }
     // 符蛊逐个送符。水镜、星翼等在其他目标处另有火花。
     if(key==="seal"||remoteSparks.has(key)){
-        for(let i=1;i<targets.length;i++)include(targets[i],key==="seal"?160:112);
+        for(let i=aroundSource[key]?0:1;i<targets.length;i++)include(targets[i],key==="seal"?160:112);
     }
     left=Math.max(0,Math.floor(left));top=Math.max(0,Math.floor(top));
     const width=Math.min(w,Math.ceil(right))-left,height=Math.min(h,Math.ceil(bottom))-top;
@@ -342,6 +343,7 @@ function tick(now){
                 }
                 if(s.key==="wanwoCard")shot.paint=lib.shuoyeArt?.paint;
                 if(s.cue&&!s.landed)warmMeteor(surface,shot);
+                shot.modern=!!s.wave?.modern;
                 render(surface,shot);
                 if(layer.style.visibility==="hidden")layer.style.visibility="";
             }catch(error){
@@ -439,7 +441,7 @@ function queueShot(key,p,ts,n,wave,compose=true){
         layer.className="syjs-film";
         layer.setAttribute("aria-hidden","true");
         // 首帧完成前不合成空画布，尤其是联机开局同时领牌和装备时。
-        layer.style.cssText="position:fixed;inset:0;width:100vw;height:100vh;z-index:11000;pointer-events:none;background:transparent!important;contain:strict;visibility:hidden";
+        layer.style.cssText="position:fixed;inset:0;width:100vw;height:100vh;z-index:11000;pointer-events:none;background:transparent!important;contain:strict;transition:none!important;visibility:hidden";
         // 本体可给 body 单独缩放。以视口为根，与武将的 getBoundingClientRect 坐标一致。
         document.documentElement.appendChild(layer);
         const near=!!(aroundSource[key]||aroundTarget[key]||acrossSeats[key]);

@@ -71,7 +71,6 @@ export function machineArt(d){
     const {key,ax,ay,bx,by,angle,length,n,glow,charge,fire:f,tail,impact,t,rand,at,alpha,gradient,poly,glyph,line,flare,star}=d;
     if(key==="machine"){
         // 齿轮作绞盘，弦从拉满到回弹，箭矢沿实际指定目标的方向飞行。
-        const len=Math.max(186,length);
         at(ax,ay,angle,.45+.55*charge,()=>{
             for(const sign of [-1,1])at(0,0,0,1,()=>{
                 glyph("M -11 -6 Q 18 -67 4 -85 L -18 -129 L -3 -118 Q 66 -53 21 -1 Z",gradient(0,-128,0,0,cream,"#bd5425",gold,"#301b22"),cream,1.3);
@@ -81,7 +80,7 @@ export function machineArt(d){
             },sign);
             poly([-91,-6,79,-6,111,0,70,6,-99,6],"#402334",gold,2);
             cog(d,-6,0,34,14,t*3,true);
-            const x=mix(41,len,smooth(.36,.54,t));
+            const x=mix(41,length,smooth(.36,.54,t));
             at(x,0,0,1,()=>{
                 d.trail(0,0,-Math.max(92,x),0,blue,5.6);
                 poly([12,0,-24,-8,-16,0,-24,8],cream,gold);flare(5,0,.51,blue);
@@ -192,7 +191,7 @@ export function lambdaArt(d){
             oval(x+cos(a)*177,y+sin(a)*177,12+11*charge,47*charge,null,col,1.4,a);
         }
     }
-    flare(x,y,.16+impact*.87,col,.25);d.shock(x,y,154,fire);d.sparks(x,y,187,col,62,tail,.8);d.remote(gold);
+    flare(x,y,.16+impact*.87,col,.25);d.shock(x,y,154,fire);d.sparks(x,y,187,col,62,tail,.8);d.remote(gold,x,y);
 }
 
 // 一念双相。对照立绘的深蓝剑脊、镂空金边和护手云纹。
@@ -431,7 +430,7 @@ export function monkeyArt(d){
     if(sky){
         const s=1.73-.28*Math.min(n,3),a=angle+(1-f)*-1.31;
         at(ax,ay,a,1,()=>{
-            const span=Math.max(205,length),reach=118+(span-118)*f;
+            const reach=mix(118,length,f);
             glow(reach,0,155,gold,.85);
             rod(d,reach,0,0,reach/s+121,s);
             if(f>.79)flare(reach,0,.7+impact*1.15,gold,-.19);

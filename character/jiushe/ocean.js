@@ -12,7 +12,9 @@ function protectMax(p) {
     if(p.maxHp<n){p.maxHp=n;p.update();}
 }
 async function water(p,n){
+    // 开局和浩露倾天补水都从牌堆顶取，保留同名实体牌。
     const cs=get.cards(n);
+    if(!cs.length)return;
     const add=p.addToExpansion(cs,"draw");
     add.gaintag.add("syjs_dream");await add;
     p.markSkill("syjs_dream");
@@ -46,12 +48,25 @@ function opportunity(e,p){
     const left=involved?shown.length-(p.storage.syjs_quota?.[name]||0):0;
     return {name,shown,reveal,left};
 }
-function windTargets(p,c){
-    return all().filter(t=>hasRealTarget(p,c,t));
+function windTargets(p,c,e){
+    if(e?.type==="dying")return inPlay(e.dying)?[e.dying]:[];
+    return all().filter(t=>hasRealTarget(p,c,t)&&(!e?.filterTarget||e.filterTarget(c,p,t)));
+}
+const windResponse=name=>name==="shan"||name==="wuxie";
+const windReady=p=>!p.hasSkill("syjs_wind_used")&&p.countCards("hes")>0&&owners().length>0;
+function windAllowed(e,p,row){
+    const c=fromLink(row), response=windResponse(c.name);
+    // 杀要求使用闪，万箭要求打出闪，无懈则由引擎发起专用响应。三者都不能再选角色。
+    if(e.name==="chooseToRespond"&&!response)return false;
+    if(response&&(e.type==="phase"||e.type==="dying"||!e.filterCard))return false;
+    if(c.name==="wuxie"&&e.name!=="chooseToRespond"&&e.type!=="wuxie")return false;
+    if(e.filterCard&&!e.filterCard(c,p,e))return false;
+    return response||windTargets(p,c,e).length>0;
 }
 function windValue(p,c) {
+    if(windResponse(c.name))return 5;
     // 扶摇即使转成群体牌也只有一个目标。仅持有人可以根据自己的暗水规划明置。
-    const best=Math.max(0,...windTargets(p,c).map(t=>get.effect(t,c,p,p)));
+    const best=Math.max(0,...windTargets(p,c,_status.event.getParent("chooseToUse")).map(t=>get.effect(t,c,p,p)));
     if(!best||!p.hasSkill("syjs_dream"))return best;
     const ids=saved(p,"syjs_faceup");
     const reveal=waters(p).filter(x=>x.name===c.name&&!ids.includes(x.cardid)).length;
@@ -101,7 +116,6 @@ export const ocean={
             put(p,"syjs_faceup",[]);
             await water(p,8);
             fx("dream",p,all(),8);
-            await p.viewCards("浮生若梦：暗置的八张【水】",waters(p));
         },
         marktext:"水",
         intro:{
@@ -116,24 +130,37 @@ export const ocean={
         global:"syjs_wind",group:["syjs_reflect","syjs_floor","syjs_wind_fx"],derivation:"syjs_wind"
     },
     syjs_wind:{
-        enable:"phaseUse",usable:1,
-        filter(e,p){return owners().length>0&&p.countCards("hes")>0&&inpile().some(x=>windTargets(p,fromLink(x)).length);},
+        enable:["chooseToUse","chooseToRespond"],
+        hiddenCard(p,name){return windResponse(name)&&lib.inpile.includes(name)&&windReady(p);},
+        filter(e,p){return windReady(p)&&inpile().some(x=>windAllowed(e,p,x));},
         chooseButton:{
-            dialog(e,p){return ui.create.dialog("扶摇：选择一种基本牌或普通锦囊牌",[inpile().filter(x=>windTargets(p,fromLink(x)).length),"vcard"],"hidden");},
+            dialog(e,p){return ui.create.dialog("扶摇：选择一种基本牌或普通锦囊牌",[inpile().filter(x=>windAllowed(e,p,x)),"vcard"],"hidden");},
             check:b=>windValue(_status.event.player,fromLink(b.link)),
             backup(links){
-                return localChoice({position:"hes",filterCard:true,selectCard:1,popname:true,
-                    viewAs:{name:links[0][2],nature:links[0][3]},selectTarget:1},{
-                    filterTarget(c,p,t){return lib.filter.targetEnabled(c,p,t)&&lib.filter.targetInRange(c,p,t);},
-                    check:convertCost
-                });
-            },prompt:links=>"扶摇：将一张牌当【"+get.translation(fromLink(links[0]))+"】对一名角色使用"
-        },ai:{order:4,result:{player:1}}
+                const name=links[0][2];
+                const data={position:"hes",filterCard:true,selectCard:1,popname:true,viewAs:{name,nature:links[0][3]}};
+                if(!windResponse(name))data.selectTarget=1;
+                return localChoice(data,{check:convertCost});
+            },
+            prompt(links){
+                const c=fromLink(links[0]);
+                const name=c.nature?get.translation({name:c.name,nature:c.nature}):get.translation(c.name);
+                return "扶摇：将一张牌当【"+name+"】"+(windResponse(c.name)?"响应":"对一名角色使用");
+            }
+        },ai:{order:4,result:{player:1},save:true,respondShan:true,skillTagFilter(p,tag){
+            if(tag==="respondShan")return lib.skill.syjs_wind.hiddenCard(p,"shan");
+            if(tag==="save")return windReady(p);
+        }}
     },
+    syjs_wind_used:{charlotte:true},
     syjs_wind_fx:{
-        trigger:{global:"useCard0"},forced:true,silent:true,
-        filter:e=>e.skill==="syjs_wind_backup",
-        async content(event,e){fx("wind",e.player,e.targets);}
+        // 使用或打出后才记次。取消选牌不消耗机会，多名沧岚在场也共用同一个标记。
+        trigger:{global:["useCard0","respond"]},firstDo:true,forced:true,silent:true,
+        filter:e=>e.skill==="syjs_wind_backup"&&!e.player.hasSkill("syjs_wind_used"),
+        async content(event,e){
+            e.player.addTempSkill("syjs_wind_used",{global:"roundStart"});
+            fx("wind",e.player,e.targets?.length?e.targets:e.respondTo?.[0]);
+        }
     },
     syjs_reflect:{
         trigger:{global:"useCard2"},forced:true,silent:true,priority:10,

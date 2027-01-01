@@ -157,7 +157,8 @@ function installStyle() {
                 .shuoye-taotai-panel .shuoye-taotai-footer .shuoye-taotai-btn {margin:0 2px!important; font-size:16px;}
             }
             `,
-            "#shuoye-taotai-options{position:fixed!important;display:flex!important;width:max-content;height:auto;gap:4px;pointer-events:auto;z-index:12000;}",
+            "#shuoye-taotai-options{position:relative;display:flex!important;width:max-content;height:auto;gap:4px;pointer-events:auto;}",
+            "#window>#shuoye-taotai-options{position:fixed;top:44px;left:7px;z-index:12000;}",
             "#shuoye-taotai-options .shuoye-taotai-option{position:relative;padding:3px 7px;border-radius:5px;background:rgba(0,0,0,.5);color:#eee;font-size:13px;cursor:pointer;white-space:nowrap;}",
             "#shuoye-taotai-options .shuoye-taotai-option.shuoye-taotai-on{background:#2e7d32;color:#fff;}",
             ".shuoye-taotai-hint{font-size:15px;color:#cccccc;}",
@@ -187,15 +188,18 @@ function toggleBattleOption(key, node) {
     node.classList.toggle("shuoye-taotai-on", battleOptions[key]);
     node.innerHTML = (key === "autoNext" ? "自动下一局" : "默认托管") + "：" + (battleOptions[key] ? "开" : "关");
     saveOptions();
-    if (key === "defaultAuto" && game.players?.length && !_status.over && ui.click?.auto) {
+    if (key === "defaultAuto" && currentRuntime && !_status.over && ui.click?.auto) {
         const want = battleOptions.defaultAuto;
         if (!!_status.auto !== want) ui.click.auto("forced");
     }
 }
-function installBattleSwitches() {
-    if (!ui?.window || document.getElementById("shuoye-taotai-options")) return;
-    const box = ui.create.div("#shuoye-taotai-options", ui.window);
-    box.style.cssText = "position:fixed;top:44px;left:7px;display:flex;gap:4px;pointer-events:auto;";
+function installBattleSwitches(parent) {
+    const existing = parent.ownerDocument?.getElementById("shuoye-taotai-options");
+    if (existing) {
+        parent.appendChild(existing);
+        return existing;
+    }
+    const box = ui.create.div("#shuoye-taotai-options", parent);
     for (const [key, text] of [["autoNext", "自动下一局"], ["defaultAuto", "默认托管"]]) {
         const node = ui.create.div(".shuoye-taotai-option", box);
         node.innerHTML = text + "：" + (battleOptions[key] ? "开" : "关");
@@ -441,6 +445,25 @@ function redrawRoster(entries, candidates) {
     const seats = names.length === entries.length ? entries : drawRandom(entries, names.length);
     seats.forEach((entry, i) => { entry.name = names[i]; });
     return seats.length;
+}
+
+// 数量不足时尽量保留原操作位和分队。截取前几个座位可能全是同队，必须留下一个对手。
+function nextMatchPick(previous, remaining) {
+    const { entries, humanIndex } = previous;
+    const count = Math.min(entries.length, remaining.length, MAX_PLAYERS);
+    if (count < MIN_PLAYERS) return null;
+    const teams = entries.slice(0, count).map(entry => entry.team);
+    const index = Math.min(humanIndex, count - 1);
+    teams[index] = entries[humanIndex].team;
+    if (new Set(teams).size === 1) {
+        const opponent = entries.find(entry => entry.team !== teams[index]);
+        if (!opponent) return null;
+        teams[index === count - 1 ? 0 : count - 1] = opponent.team;
+    }
+    const last = new Set(entries.map(entry => entry.name));
+    const names = drawRandom(remaining.filter(name => !last.has(name)), count);
+    if (names.length < count) names.push(...drawRandom(remaining.filter(name => last.has(name)), count - names.length));
+    return { entries: drawRandom(names, count).map((name, i) => ({ name, team: teams[i] })), humanIndex: index };
 }
 
 /* ======================= 通用界面 ======================= */
@@ -854,7 +877,8 @@ async function chooseMatchEntries(state, drawnNames, revival) {
     const candidates = () => revival ? eliminatedList(state) : remainingNames(state);
     const title = revival ? "淘汰赛 · 复活赛 · 本局名单" : `淘汰赛 · 第 ${state.round + 1} 局 · 本局名单`;
     const action = await runDialog(title, (dialog, finish) => {
-        const { meta, footer, setNotice } = setupPanel(dialog, "match");
+        const { head, meta, footer, setNotice } = setupPanel(dialog, "match");
+        installBattleSwitches(head);
         const rows = [];
         const refreshStatus = () => {
             const teamCount = new Set(entries.map(entry => entry.team)).size;
@@ -1247,6 +1271,36 @@ function settleMatch(state, entries, runtime, revival) {
     };
 }
 
+// clearArena 清理节点和牌堆，但不会清除技能触发器、回合数或上一局的用牌记录。
+function resetMatch() {
+    lib.syjs?.stop();
+    for (const player of new Set([...game.players, ...game.dead])) {
+        player.removeSkillTrigger(player.initedSkills.slice());
+    }
+    game.clearArena();
+    game.phaseNumber = 0;
+    game.roundNumber = 0;
+    game.shuffleNumber = 0;
+    for (const key of ["currentPhase", "lastPhasedPlayer", "roundStart", "roundSkipped", "gameStarted", "gameDrawed",
+        "characterlist", "discarded", "pileTop", "shuoyeHtPhase", "shuoyeSykxType", "shuoyeSykxRound",
+        "shuoyeHzyrFumoCache", "shuoyeHzyrFumo", "shuoye_jingtu_return"]) {
+        delete _status[key];
+    }
+    _status.globalHistory = [{ cardMove: [], custom: [], useCard: [], changeHp: [], everything: [] }];
+    _status.cardtag = {};
+    _status.dying.length = 0;
+    _status.renku.length = 0;
+    ui.controls.length = 0;
+    ui.historybar?.replaceChildren();
+    // 本体会在本人阵亡时隐藏这两个按钮。下一局换了武将，恢复界面原本的可见性。
+    ui.auto?.show();
+    ui.wuxie?.show();
+    ui.control.show();
+    for (const key of ["dialog", "confirm", "restart", "revive", "continue_game"]) {
+        if (ui[key] && !ui[key].isConnected) delete ui[key];
+    }
+}
+
 async function runMatch(state, gameEvent, entries, humanIndex, revival) {
     const battle = setupBattle(entries, humanIndex);
     const runtime = {
@@ -1263,12 +1317,9 @@ async function runMatch(state, gameEvent, entries, humanIndex, revival) {
     currentRuntime = runtime;
     let result = null;
     try {
+        installBattleSwitches(ui.window);
+        if (!!_status.auto !== battleOptions.defaultAuto && ui.click?.auto) ui.click.auto("forced");
         await gameEvent.trigger("gameStart");
-        if (battleOptions.defaultAuto) {
-            setTimeout(() => {
-                if (!_status.over && !_status.auto && ui.click?.auto) ui.click.auto("forced");
-            }, 0);
-        }
         await game.gameDraw(game.players[0], () => HANDCARDS, game.players.slice(0));
         const loop = game.createEvent("phaseLoop");
         loop.player = game.players[0];
@@ -1323,8 +1374,11 @@ async function showMatchResult(state, result, autoClose = false) {
         }
         const row = addRow(dialog, { marginTop: "8px" });
         addButton(row, "结束本场", () => finish(true), { color: "#2e7d32" });
-        if (autoClose) setTimeout(() => finish(true), 700);
+        if (autoClose) setTimeout(() => {
+            if (battleOptions.autoNext) finish(true);
+        }, 700);
     });
+    document.getElementById("shuoye-taotai-options")?.remove();
 }
 
 async function showRankingPanel(state, options) {
@@ -1381,7 +1435,6 @@ async function modeStart(event) {
     installStyle();
     installDieHook();
     battleOptions = loadOptions();
-    installBattleSwitches();
     let state = loadState();
 
     // 已结束的淘汰赛：先展示最终排名面板（未开过局的初始存档直接进入选包流程）
@@ -1452,10 +1505,6 @@ async function modeStart(event) {
     }
 
     // 局前准备 → 开战 → 结算
-    let autoNextPending = false;
-    let autoNextCount = MAX_PLAYERS;
-    let autoNextTeams = [];
-    let autoNextHumanIndex = 0;
     while (true) {
         if (!state.packs.length || !state.pool.length) {
             const ok = await editPacksAndPool(state);
@@ -1488,36 +1537,6 @@ async function modeStart(event) {
             }
             continue;
         }
-        if (autoNextPending) {
-            autoNextPending = false;
-            const count = Math.min(autoNextCount, remaining.length, MAX_PLAYERS);
-            const drawn = drawRandom(remaining, count);
-            const pick = {
-                entries: drawn.map((name, index) => ({
-                    name,
-                    team: autoNextTeams[index] || TEAM_LETTERS[index],
-                })),
-                humanIndex: Math.min(autoNextHumanIndex, Math.max(0, count - 1)),
-            };
-            const result = await runMatch(state, event, pick.entries, pick.humanIndex);
-            await showMatchResult(state, result, battleOptions.autoNext && !result.finished);
-            if (battleOptions.autoNext && !result.finished) {
-                autoNextCount = count;
-                autoNextTeams = pick.entries.map((entry) => entry.team);
-                try { game.clearArena?.(); } catch (e) {}
-                autoNextPending = true;
-                continue;
-            }
-            if (result.finished) {
-                const panelAction = await showRankingPanel(state);
-                if (panelAction && panelAction.type === "restart" && await confirmRestart()) {
-                    state = resetState(state);
-                    saveState(state);
-                }
-            }
-            game.over(result.draw ? void 0 : !!result.myWin);
-            return;
-        }
         const action = await showPrepareDialog(state);
         if (!action) {
             continue;
@@ -1539,19 +1558,18 @@ async function modeStart(event) {
                 continue;
             }
             const drawn = drawRandom(remaining, count);
-            const pick = await chooseMatchEntries(state, drawn);
+            let pick = await chooseMatchEntries(state, drawn);
             if (!pick) {
                 continue;
             }
-            const result = await runMatch(state, event, pick.entries, pick.humanIndex);
-            await showMatchResult(state, result, battleOptions.autoNext && !result.finished);
-            if (battleOptions.autoNext && !result.finished) {
-                autoNextCount = pick.entries.length;
-                autoNextTeams = pick.entries.map((entry) => entry.team);
-                autoNextHumanIndex = pick.humanIndex;
-                try { game.clearArena?.(); } catch (e) {}
-                autoNextPending = true;
-                continue;
+            let result;
+            while (true) {
+                result = await runMatch(state, event, pick.entries, pick.humanIndex);
+                await showMatchResult(state, result, battleOptions.autoNext && !result.finished);
+                if (!battleOptions.autoNext || result.finished || _status.over) break;
+                pick = nextMatchPick(pick, remainingNames(state));
+                if (!pick) break;
+                resetMatch();
             }
             if (result.finished) {
                 const panelAction = await showRankingPanel(state);

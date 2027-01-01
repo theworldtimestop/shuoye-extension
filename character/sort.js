@@ -23,6 +23,7 @@ for (const [group, ids] of Object.entries(rosterGroups)) {
 }
 const lastGroups = {
 	shuoye_sort_jiushe: archive,
+	shuoye_sort_mystery: ["shuoye_doom"],
 	shuoye_sort_caidan: ["shuoye_sunhanhua", "shuoye_puni", "shuoye_sp_shuoye"],
 };
 const list = Object.values({ ...characterSort, ...lastGroups }).flat();
@@ -53,6 +54,7 @@ const characterSortTranslate = {
 	shuoye_sort_taren: "他人设计",
 	shuoye_sort_wudishaoxia: "无敌少侠",
 	shuoye_sort_jiushe: "旧设",
+	shuoye_sort_mystery: "神秘武将",
 	shuoye_sort_caidan: "彩蛋武将",
 };
 

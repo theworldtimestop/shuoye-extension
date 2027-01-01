@@ -36,8 +36,11 @@ export const frames={
     lambda:[136,35,70,113], ink:[145,57,20,121], yuji:[148,59,11,123], ocean:[147,41,60,114],
     glory:[143,46,38,142], wukong:[141,44,100,135], aio:[400,48,41,182],
 };
-// 十周年的主副将使用独立节点，按框高取景。孙悟空在本体要给金箍棒装备栏留出空间。
+// 十周年的双将使用独立窄框，按框高取景。单将和选将都使用上面的取景。
 const decadeFrames={
+    gojo:[108,48,32], satoru:[109,31,37], laoxin:[111,32,0],
+    nuoji:[105,49,12], hunling:[105,50,30],
+    lambda:[113,35,70], ink:[121,57,20], aio:[182,48,41],
     ocean:[114,24,35], yuji:[112,59,50], frog:[146,28,22], wukong:[121,44,100], glory:[142,46,12],
 };
 // 长布局对手和长布局二的所有座位上下分框，斜分界会遮住副将顶部。
@@ -51,8 +54,9 @@ const tallSeat='#window #arena.long:not(.mobile.fewplayer)>.player:not(.minskin,
 export function framingCSS(){
     let css=skillLabelCSS();
     for(const [id,,,,,,,file] of roster){
-        if(!frames[id]&&id!=="moon")continue;
-        const asset='[style*="syjs_'+id+'.'+file+'"]';
+        if(!frames[id]&&id!=="moon"&&id!=="weiyue"&&id!=="shiki")continue;
+        const assetName=file.includes(".")?file:"syjs_"+id+"."+file;
+        const asset='[style*="'+assetName+'"]';
         // 十周年的按钮用子节点继承图片。只校正本包原图，不覆盖另配的露头皮肤。
         const layers=[
             ':is(.avatar,.avatar2,.character,.button,.fullskin,.character-image):not(.has-outcrop)'+asset,
@@ -60,6 +64,15 @@ export function framingCSS(){
         ];
         const match=':not(.has-outcrop)'+asset;
         const avatar=':is(.avatar,.avatar2)'+match;
+        if(id==="weiyue"||id==="shiki"){
+            css+=`
+${layers.join(",")},
+#window #arena>.player>:is(.avatar,.avatar2,.primary-avatar,.deputy-avatar)${match}{
+    background-size:cover!important;background-position:50% 50%!important;background-repeat:no-repeat!important
+}
+`;
+            continue;
+        }
         if(id==="moon"){
             // 神黄月英按框的实际比例铺满，不再额外放大。上下双将的副将避开斜切线。
             css+=`
@@ -74,45 +87,34 @@ ${tallSeat}.fullskin2>.avatar2${match}{background-position-y:0%!important}
         }
         const [s,x,y,h]=frames[id];
         const position=x+'% '+y+'%';
-        // 这三张原图人物偏离中心，按本体默认位置会把脸裁出框。
-        const useFocus=id==="satoru"||id==="laoxin"||id==="aio";
         const pairX=id==="ocean"?46:x;
         // 格劳瑞的原图脚下有大片透明区域，窄框里也要留在画面之外。
         const pairY=id==="ocean"?y:decadeFrames[id]?.[2]??y;
-        const tallY=id==="frog"||id==="yuji"?"calc(50% - 3px)":pairY+"%";
         const [top,bottom]=stackedY[id]||[y,y];
         const stackedSize=id==="wukong"?"cover":(id==="laoxin"?330:s)+"% auto";
         css+=`
-${layers.join(",")}{background-size:${s}% auto!important;background-position:${position}!important;background-repeat:no-repeat!important}
+${layers.join(",")},
+#window #arena>.player:not(.fullskin2,.minskin)>:is(.avatar,.avatar2,.primary-avatar,.deputy-avatar)${match}{
+    background-size:${s}% auto!important;background-position:${position}!important;background-repeat:no-repeat!important
+}
 .player.fullskin2>${avatar}{background-size:cover!important}
 #window #arena>.player.fullskin2:not(.minskin)>${avatar}{
     background-size:auto ${h}%!important;background-position:${pairX}% ${pairY}%!important
 }
 ${tallSeat}:not(.fullskin2)>${avatar}{
-    background-size:auto ${h}%!important;background-position:${x}% ${tallY}!important
+    background-size:auto ${h}%!important;background-position:${position}!important
 }
 ${tallSeat}.fullskin2>${avatar}{
     background-size:${stackedSize}!important;background-position:${x}% ${top}%!important
 }
 ${tallSeat}.fullskin2>.avatar2${match}{background-position-y:${bottom}%!important}
 `;
-        if(decadeFrames[id]||useFocus){
-            const [dh,dx,dy]=decadeFrames[id]||[h,x,y];
-            // 本体新版布局强制顶对齐，只校正单将需要移动的轴。
-            let single="background-position:"+position;
-            if(id==="wukong")single="background-size:auto "+h+"%!important;"+single;
-            if(id==="ocean")single="background-position-x:"+x+"%";
-            if(id==="frog"||id==="yuji"||id==="glory")single="background-position-y:"+(id==="glory"?pairY:y)+"%";
+        if(decadeFrames[id]){
+            const [dh,dx,dy]=decadeFrames[id];
             css+=`
-#window #arena>.player:not(.fullskin2,.minskin)>${avatar}{${single}!important}
-#window #arena>.player>:is(.primary-avatar,.deputy-avatar)${match}{
-    background-size:auto ${dh}%!important;background-position:${dx}% ${dy}%!important;background-repeat:no-repeat!important
+#window #arena>.player.fullskin2>:is(.primary-avatar,.deputy-avatar)${match}{
+    background-size:auto ${dh}%!important;background-position:${id==="ocean"?pairX:dx}% ${dy}%!important;background-repeat:no-repeat!important
 }
-`;
-            if(id==="ocean")css+=`
-/* 新版布局把单将强制贴顶。只抬高沧岚的局内原画，不动选将、双将和独立头像。 */
-:root:has(>head>link[href*="layout/nova/layout.css"]) #window #arena>.player:not(.fullskin2,.minskin)>.avatar${match}{background-position-y:30%!important}
-#window #arena>.player.fullskin2>:is(.primary-avatar,.deputy-avatar)${match}{background-position-x:${pairX}%!important}
 `;
         }
     }
@@ -145,7 +147,7 @@ ${tallSeat}.fullskin2>.avatar2${match}{background-position-y:${bottom}%!importan
     #arena .caption>.syjs-nine-option{min-height:60px;font-size:26px}
 }
 /* 悟空的竖框贴底取景。方形小头像少上移一点，避免切到头冠。 */
-:is(.player.minskin,.player:not(.fullskin,.fullskin2),#historybar) :is(.avatar,.avatar2):not(.primary-avatar,.deputy-avatar)[style*="syjs_wukong.webp"],
+:is(.player.minskin,.player:not(.fullskin2),#historybar) :is(.avatar,.avatar2):not(.primary-avatar,.deputy-avatar)[style*="syjs_wukong.webp"],
 .button.character:not(.longcharacter,.buttons > .button,.decadeUI)[style*="syjs_wukong.webp"]{background-position-y:70%!important}
 #window noname-poptip[poptip^="syjs_link_"]{cursor:pointer;white-space:nowrap;text-underline-offset:0.14em}
 #window > #poptip.syjs-tip{background-color:#202631}

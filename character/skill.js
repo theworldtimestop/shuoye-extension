@@ -8093,7 +8093,7 @@ const skills = {
         },
     },
 //#noname-kit-end skill:shuoyejitao
-    //武心蝉
+    //武心婵
 //#noname-kit-begin skill:shuoyecangyin
     shuoyecangyin: {
         derivation: ["shuoyelonglin", "shouyelongxiao"],
