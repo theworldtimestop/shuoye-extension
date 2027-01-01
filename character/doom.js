@@ -167,7 +167,24 @@ export function installDoom(pack) {
         id:term, name:pack.translate[term], info:mystery,
         dialog(node) {
             node.classList.add("sy-doom-hint");
-            node.add('<span class="sy-doom-ink">' + mystery + '</span>');
+            // 引擎用落点的上两级节点识别词条。文字直接放在 content 内，鼠标移入时保留技能面板。
+            node.content.classList.add("sy-doom-ink");
+            node.content.textContent = mystery;
+            // 只关闭当前词条，避免触屏合成的点击落到下层技能界面。
+            node.setAttribute("role", "button");
+            node.setAttribute("aria-label", mystery + "，点击关闭");
+            node.tabIndex = 0;
+            const dismiss = e => {
+                if (_status.poptip?.[0] !== node) return;
+                if (e.type === "keydown" && !["Enter", " ", "Escape"].includes(e.key)) return;
+                if (e.cancelable) e.preventDefault();
+                e.stopImmediatePropagation();
+                game.closePoptipDialog();
+            };
+            node.addEventListener("touchend", dismiss, { capture:true, passive:false });
+            node.addEventListener("click", dismiss, true);
+            node.addEventListener("keydown", dismiss, true);
+            if (!lib.config.touchscreen) node.addEventListener("mouseleave", dismiss);
             return node;
         },
     });

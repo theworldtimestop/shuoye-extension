@@ -39,9 +39,10 @@ function style() {
     #window>.dialog.popped.sy-doom-hint,
     #window>#poptip.dialog.popped.sy-doom-hint{
         width:132px!important;min-width:132px!important;z-index:2147483000!important;
-        background:#071d16!important;border:1px solid #4cc28588;box-shadow:0 4px 18px #0008;
+        cursor:pointer;touch-action:manipulation;
+        background:#071d16!important;border:0;box-shadow:inset 0 0 0 1px #4cc28588,0 4px 18px #0008;
     }
-    .sy-doom-hint .caption{text-align:center!important;white-space:nowrap}
+    .sy-doom-hint .content{box-sizing:border-box;padding:16px 0;font-size:20px!important;line-height:24px;text-align:center!important;white-space:nowrap}
     .dialog .skill:has(+div noname-poptip[poptip="shuoye_doom_term"]){font-size:16px!important;white-space:nowrap}
     .skillitem[data-id^="shuoye_doom_"],.skillitem[data-id^="shuoye_doom_"]>.skillitem-child{font-size:16px!important;letter-spacing:0!important;white-space:nowrap!important}
     .trigger>.skillitem[data-id^="shuoye_doom_"]{min-width:64px!important}
@@ -417,34 +418,61 @@ export function play(p, kind) {
     const dust = kind === "ash";
     const box = p.getBoundingClientRect();
     if (!box.width || !box.height) return;
+    // 角色矩形和灰烬用的都是视口坐标。挂到 body 外，避免手机布局再次缩放整个特效层。
     const layer = document.createElement("div");
-    layer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:1025;overflow:hidden";
+    layer.className = "sy-doom-fx";
+    layer.setAttribute("aria-hidden", "true");
+    layer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:1025;overflow:hidden;transition:none";
     const rune = document.createElement("div");
-    const w = Math.max(box.width * 1.48, 104);
     rune.innerHTML = sigil;
-    rune.style.cssText = "position:absolute;width:" + w + "px;left:" + (box.left + (box.width-w)/2) + "px;top:" + (box.top + (box.height-w)/2) + "px;color:#afffd3;filter:drop-shadow(0 0 6px #00ee84);opacity:0";
+    rune.firstElementChild.style.cssText = "display:block;width:100%;height:100%";
+    rune.style.cssText = "position:absolute;transition:none;color:#afffd3;filter:drop-shadow(0 0 6px #00ee84);opacity:0";
+    let last;
+    function place(rect) {
+        if (!rect.width || !rect.height) return;
+        if (last && rect.left === last.left && rect.top === last.top && rect.width === last.width && rect.height === last.height) return;
+        last = rect;
+        const w = Math.max(rect.width * 1.48, 104);
+        rune.style.width = rune.style.height = w + "px";
+        rune.style.left = rect.left + (rect.width - w) / 2 + "px";
+        rune.style.top = rect.top + (rect.height - w) / 2 + "px";
+    }
+    place(box);
     layer.appendChild(rune);
-    document.body.appendChild(layer);
+    document.documentElement.appendChild(layer);
     const ms = dust ? 1000 : kind === "fog" ? 1150 : 820;
-    rune.animate?.([{opacity:0,transform:"scale(.6) rotate(-28deg)"},{opacity:.94,offset:.32},{opacity:0,transform:"scale(1.14) rotate(12deg)"}], {duration:reduced?350:ms,easing:"ease-out"});
-    let ash, raf;
-    function stop() { cancelAnimationFrame(raf); ash?.stop(); layer.remove(); }
-    setTimeout(stop, ms + 840);
-    if (!dust) return;
-    const canvas = document.createElement("canvas");
-    canvas.width = innerWidth;
-    canvas.height = innerHeight;
-    layer.appendChild(canvas);
-    const c = canvas.getContext("2d");
-    if (!c) return;
-    ash = createTitanAsh([p], low, reduced);
-    ash.warm();
+    const duration = reduced ? 350 : ms;
+    rune.animate?.([{opacity:0,transform:"scale(.6) rotate(-28deg)"},{opacity:.94,offset:.32},{opacity:0,transform:"scale(1.14) rotate(12deg)"}], {duration,easing:"ease-out"});
+    let ash, canvas, c, raf;
+    function stop() {
+        clearTimeout(timer);
+        cancelAnimationFrame(raf);
+        ash?.stop();
+        layer.remove();
+    }
+    const timer = setTimeout(stop, ms + 840);
+    if (dust) {
+        canvas = document.createElement("canvas");
+        canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none";
+        layer.appendChild(canvas);
+        c = canvas.getContext("2d");
+        if (c) {
+            ash = createTitanAsh([p], low, reduced);
+            ash.warm();
+        }
+    }
     const start = performance.now();
     function frame(t) {
-        const time = (t-start) * 1.62;
-        if (time > ash.duration) return stop();
-        c.clearRect(0,0,canvas.width,canvas.height);
-        ash.draw(c, time);
+        const elapsed = t - start;
+        if (elapsed < duration && p.isConnected && !p.classList.contains("dead")) place(p.getBoundingClientRect());
+        if (ash) {
+            const time = elapsed * 1.62;
+            if (time > ash.duration) return stop();
+            if (canvas.width !== innerWidth) canvas.width = innerWidth;
+            if (canvas.height !== innerHeight) canvas.height = innerHeight;
+            c.clearRect(0, 0, canvas.width, canvas.height);
+            ash.draw(c, time);
+        } else if (elapsed >= duration) return stop();
         raf = requestAnimationFrame(frame);
     }
     raf = requestAnimationFrame(frame);
