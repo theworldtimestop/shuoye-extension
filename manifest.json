@@ -1,6 +1,6 @@
 {
   "version": "0.1.81",
-  "update": "修复同时启用鸽府包时，杜姆的「虚界技（超）」提示框缩成竖线的问题。",
+  "update": "",
   "files": {
     "audio/altair/bgm/gravityWall.mp3": "9e2e95e3e490fa05f77a150ab31e2f6a4afc89e1",
     "audio/altair/bgm/shout.mp3": "2677dd7d8b779bf627ec5fdce0940463352c1b7a",
@@ -486,9 +486,9 @@
     "character/combatFx.js": "acd9a04911ad0a99c9143d1c8665035763c304b7",
     "character/crimsonHead.js": "5c37c0bceee41589d89ebd2e47adfbb188d1ae77",
     "character/decisionAI.js": "19cf6f6c0e4a7feea5b6aa4eebac07df08301d92",
-    "character/doom.js": "8252840ac7c98f1e75a5553b47dfd850a2ef13e5",
+    "character/doom.js": "5c0f4c0448d4e270790d3c704b90fde649dc51c9",
     "character/doomFx.js": "c20567193721f57978b8bc8d699d25c23ed906e1",
-    "character/doomRules.js": "fd335d36b5585d3666f1ae20184e147a6df0014c",
+    "character/doomRules.js": "c39176d8c4f578cebf45e43a2004865d94921ff5",
     "character/dynamicTranslate.js": "30ef5426b3ede052daebc968dce847331857f7c3",
     "character/epicThree.js": "4fa81cffa03b063c17c5a4904a23a5cccda95c71",
     "character/fxWarmup.js": "be8cf0803f1f8c78d2d007dc2cc74466b227db37",

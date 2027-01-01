@@ -74,7 +74,9 @@ function prepareShabu(player) {
     if (player?.node && !player.node.gl_mp) player.gl_initMp?.();
 }
 
-class Battle {
+// 虚界技（超）只为实际出战的杜姆建立一份规则状态。选将时先保护座位和胜负，
+// 入场后再接管行动、体力和结算。五个技能及各模式的入口共用这份状态。
+class SuperXujieRules {
     constructor(skills) {
         this.native = new Set(skills);
     }
@@ -174,6 +176,7 @@ class Battle {
     observe(p) {
         if (this.live || this.entering || game.online || _status.video || _status.over ||
             !isDoom(p) || !game.players.includes(p)) return;
+        if (this.pending === p && this.ready) return;
         this.pending ??= p;
         this.prepare();
         // init 此时还在遍历技能。等武将初始化结束再安装整局规则，避免重入 init。
@@ -202,6 +205,8 @@ class Battle {
             const info = lib.skill[id];
             if (!info) continue;
             lock(lib.skill, id, () => info);
+            lock(info, "shuoyeXujie", () => true);
+            lock(info, "shuoyeXujieSuper", () => true);
             for (const key of ["init","filter","content","trigger","mod"]) {
                 const value = info[key];
                 if (typeof value === "function") lock(info, key, () => value);
@@ -315,7 +320,7 @@ class Battle {
     start() {
         if (game.online || this.live || _status.video || _status.over || game.players.length < 2) return;
         const p = this.seat();
-        if (!p || !lib.character[hero] || !lib.skill.shuoye_doom_world) {
+        if (!p || !lib.character[hero] || ![...this.native].some(id => lib.skill[id]?.shuoyeXujieSuper)) {
             if (this.ready && !armed()) this.clear();
             return;
         }
@@ -862,6 +867,17 @@ class Battle {
         const mod = game.checkMod;
         this.replace(game,"checkMod",function (...args) {
             const key = args.at(-2), p = args[1], q = args[2];
+            // 手牌上限和 AI 排序的首参是玩家。与用牌限制一起只处理一次，盗取技能不会继承。
+            if (key === "maxHandcardFinal" && d.isOwner(args[0])) return Infinity;
+            if (key === "aiOrder" && d.isOwner(args[0])) {
+                const order = mod.apply(this,args), e = get.event();
+                // 避免托管反复尝试原本没有出牌方式的牌（如【毒】）。保留响应和技能转化。
+                if (order > 0 && e?.name === "chooseToUse" && e.type === "phase" && !e.skill) {
+                    const info = get.info(args[1]);
+                    if (info && !info.enable && !info.notarget && !info.filterTarget && info.selectTarget == null) return -1;
+                }
+                return order;
+            }
             if (d.isOwner(p)) {
                 if (key === "cardname" || key === "cardnature") return args.at(-3);
                 if (key === "cardUsable") return Infinity;
@@ -927,8 +943,14 @@ class Battle {
         this.guard(game,"checkOnlineResult",() => this.onlineResult);
         const events = lib.element.GameEvent.prototype;
         const loop = events.loop;
+        let opening = true;
         this.replace(events,"loop",async function () {
             if (!d.live || _status.over) return loop.apply(this,arguments);
+            // 开局已有的区域牌只核对一次。模式跳过 gameStart 时，最迟在发牌或首回合前核对。
+            if (opening && (this.triggername === "gameStart" || this.name === "gameDraw" || this.name === "phase")) {
+                opening = false;
+                await d.checkZones();
+            }
             return d.run(this, loop);
         });
         const trigger = events.trigger;
@@ -1400,7 +1422,7 @@ class Battle {
     async run(e, loop) {
         const p = e.player, r = this.row(p), name = e.name;
         if (this.won && (phases.includes(name) || name === "chooseToUse" || name.startsWith("shuoye_doom_"))) return this.block(e);
-        if (name.startsWith("shuoye_doom_") && name !== "shuoye_doom_sha") {
+        if (this.native.has(name)) {
             if (!this.naturalTrigger(e)) return this.block(e);
             // 每个原始时机只准同一项杜姆技能结算一次。即使重新创建 trigger 也不重复询问或扣上限。
             const used = this.triggered.get(e._trigger) || new Set();
@@ -1614,9 +1636,11 @@ class Battle {
     }
 }
 
-export function installRules(skills) {
+export function installSuperXujie(pack) {
     if (lib.shuoyeDoom) return;
-    const battle = lib.shuoyeDoom = new Battle(skills);
+    const skills = pack.character[hero].skills.filter(id => pack.skill[id]?.shuoyeXujieSuper);
+    if (!skills.length) return;
+    const battle = lib.shuoyeDoom = new SuperXujieRules(skills);
     lib.arenaReady?.push(() => {
         // 图鉴读原包，选将和随机取将读引擎转换后的武将表。
         const entry = lib.character[hero];
