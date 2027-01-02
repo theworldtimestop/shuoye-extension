@@ -21172,6 +21172,7 @@ shuoye_diedai: {
             player.logSkill("shuoye_zuosha");
             player.awakenSkill("shuoye_zuosha");
             player.storage.shuoye_zuosha_countdown = 7;
+            S.syncCountdown(player);
             lib.skill.shuoye_wanwo?.syncLearned(player, "shuoye_zuosha");
             await S.lottery(player);
         },
@@ -21269,8 +21270,40 @@ shuoye_diedai: {
         makeCards(specs, indexes) {
             return indexes.map((index) => game.createCard2(specs[index].name, specs[index].suit, specs[index].number));
         },
-        canPrint(name) {
-            return name !== "wuzhong" && name !== "wugu";
+        canPrint(name, sameName) {
+            if (name === "wuzhong" || name === "wugu") return false;
+            return sameName || ["basic", "trick"].includes(get.type2(name));
+        },
+        // 候选牌和 backup 使用相同的标记，否则同名奖励在次数用尽时会提前被过滤。
+        printCard(name, nature, sameName) {
+            const card = { name, nature };
+            if (sameName) card.storage = { shuoye_zuosha_any3: true };
+            return card;
+        },
+        hasPrintMaterials(event, player, sameName) {
+            let need = sameName ? 1 : 2;
+            for (const card of player.getCards("h")) {
+                if (sameName && !card.storage?.shuoye_zuosha_any3) continue;
+                if (card.classList.contains("uncheck") || !lib.filter.cardRespondable(card, player, event)) continue;
+                if (game.checkMod(card, player, "unchanged", "cardEnabled2", player) === false) continue;
+                if (--need === 0) return true;
+            }
+            return false;
+        },
+        printOptions(event, player, sameName, firstOnly = false) {
+            const S = lib.skill.shuoye_zuosha;
+            const list = [];
+            for (const name of lib.inpile) {
+                if (!S.canPrint(name, sameName)) continue;
+                const type = get.type(name);
+                const label = type === "basic" ? "基本" : type === "equip" || type === "equipment" ? "装备" : "锦囊";
+                for (const nature of name === "sha" ? [undefined, ...lib.inpile_nature] : [undefined]) {
+                    if (!event.filterCard(S.printCard(name, nature, sameName), player, event)) continue;
+                    list.push(nature ? [label, "", name, nature] : [label, "", name]);
+                    if (firstOnly) return list;
+                }
+            }
+            return list;
         },
         labels(data) {
             const list = [];
@@ -21278,9 +21311,9 @@ shuoye_diedai: {
             else if (data.odd === 2) list.push("奇数×2 摸3·无距离");
             else if (data.odd === 3) list.push("奇数×3 摸6·回1·无限制");
             if (data.sameName === 2) list.push("同名×2 得2张");
-            else if (data.sameName === 3) list.push("同名×3 回1·得3张·可转化");
+            else if (data.sameName === 3) list.push("同名×3 回1·得3张·任意牌");
             if (data.sameNum === 2) list.push("同点×2 造伤+1·失牌摸1");
-            else if (data.sameNum === 3) list.push("同点×3 回1·造伤+1·转化摸1·两牌转化");
+            else if (data.sameNum === 3) list.push("同点×3 回1·造伤+1·转化摸1·两牌任意");
             if (data.sameSuit === 2) list.push("同花×2 回复摸1");
             else if (data.sameSuit === 3) list.push("同花×3 回1·受伤-1·夺牌·回复摸1·不可响应");
             if (data.arithmetic) list.push("等差 摸1·同点×2效果·指定3号位");
@@ -21298,13 +21331,13 @@ shuoye_diedai: {
                 if (buffs.dmgdown) parts.push("受到伤害-" + buffs.dmgdown);
                 if (buffs.losedraw) parts.push("非因使用或打出失去牌时摸" + get.cnNumber(buffs.losedraw) + "张牌");
                 if (buffs.convdraw) parts.push("使用或打出转化牌时摸" + get.cnNumber(buffs.convdraw) + "张牌");
-                if (buffs.any2) parts.push("可将两张牌视为非装备牌使用或打出（无中生有、五谷丰登除外）");
+                if (buffs.any2) parts.push("可将两张牌视为任意非装备牌使用或打出");
                 if (buffs.suit3) parts.push("造成伤害时获得目标" + get.cnNumber(buffs.suit3) + "张牌");
                 if (buffs.noresponse) parts.push("使用牌不可被响应");
                 if (buffs.healdraw) parts.push("场上有人回复体力时你摸" + get.cnNumber(buffs.healdraw) + "张牌");
                 if (parts.length) list.push("【剩余" + (group.turns || 0) + "回合】" + parts.join("，"));
             }
-            if (player.hasSkill("shuoye_zuosha_any3") && player.countCards("h", (card) => card.storage && card.storage.shuoye_zuosha_any3)) list.push("坐杀所得的牌可视为任意牌使用或打出（无中生有、五谷丰登除外）");
+            if (player.hasSkill("shuoye_zuosha_any3") && player.countCards("h", (card) => card.storage && card.storage.shuoye_zuosha_any3)) list.push("坐杀所得的牌可视为任意牌使用或打出");
             return list;
         },
         currentEffectText(player) {
@@ -21314,7 +21347,61 @@ shuoye_diedai: {
             const marks = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨"];
             return list.map((item, index) => (marks[index] || index + 1 + ".") + item).join("；") + "。";
         },
+        // 联机重建座位时，实体牌只按 cardid 还原，不带 card.storage。
+        // 只记本技能的效果和奖励牌 ID，不下发其余手牌、选择事件或回调。
+        remember(player) {
+            if (!_status.connectMode || game.online || !_status.postReconnect) return;
+            const groups = player.storage.shuoye_zuosha_buff_groups || [];
+            const left = player.storage.shuoye_zuosha_countdown || 0;
+            const cards = player.skills.includes("shuoye_zuosha_any3")
+                ? player.getCards("h", card => card.storage?.shuoye_zuosha_any3).map(card => card.cardid).filter(Boolean)
+                : [];
+            lib.shuoyeRememberSeat(player, "shuoye_zuosha", groups.length || left || cards.length ? {
+                name: player.name1, second: player.name2, left, cards,
+                groups: groups.map(group => ({ id: group.id, turns: group.turns, buffs: { ...group.buffs } })),
+            } : null);
+        },
+        shuoyeRestore(player, state) {
+            if (!game.online || player.name1 !== state.name || (player.name2 || "") !== (state.second || "")) return;
+            if (state.left) lib.skill.shuoye_zuosha.applyCountdown(player, state.left);
+            if (state.groups.length) {
+                player.storage.shuoye_zuosha_buff_groups = state.groups;
+                player.skills.add("shuoye_zuosha_bufftimer");
+                for (const group of state.groups) {
+                    for (const key of Object.keys(group.buffs)) player.skills.add("shuoye_zuosha_" + key);
+                }
+            }
+            const cards = player.getCards("h", card => state.cards.includes(card.cardid));
+            if (cards.length) {
+                lib.skill.shuoye_zuosha.markRewards(cards);
+                player.skills.add("shuoye_zuosha_any3");
+            }
+            if (state.groups.length || cards.length) player.skills.add("shuoye_zuosha_fx");
+        },
+        applyCountdown(player, left) {
+            if (left > 0) {
+                player.storage.shuoye_zuosha_countdown = left;
+                if (!player.awakenedSkills.includes("shuoye_zuosha")) player.awakenSkill("shuoye_zuosha", true);
+            } else {
+                delete player.storage.shuoye_zuosha_countdown;
+                player.restoreSkill("shuoye_zuosha", true);
+            }
+        },
+        syncCountdown(player) {
+            if (!_status.connectMode || game.online) return;
+            lib.skill.shuoye_zuosha.remember(player);
+            game.broadcast((owner, left) => {
+                lib.skill.shuoye_zuosha.applyCountdown(owner, left);
+            }, player, player.storage.shuoye_zuosha_countdown || 0);
+        },
+        markRewards(cards) {
+            for (const card of cards) {
+                card.storage ??= {};
+                card.storage.shuoye_zuosha_any3 = true;
+            }
+        },
         syncCurrentEffect(player) {
+            lib.skill.shuoye_zuosha.remember(player);
             const list = lib.skill.shuoye_zuosha.activeEffects(player);
             if (list.length) {
                 if (!player.hasSkill("shuoye_zuosha_fx")) player.addSkill("shuoye_zuosha_fx");
@@ -21396,7 +21483,7 @@ shuoye_diedai: {
                 if (data.tier3.length) {
                     S.startJackpotBgm(player);
                 } else {
-                    S.stopJackpotBgm();
+                    S.stopJackpotBgm(player);
                 }
             } catch (e) {
                 console.error("[朔夜] 坐杀博徒：BGM 切换失败", e);
@@ -21437,6 +21524,7 @@ shuoye_diedai: {
             if (data.tier3.length >= 2) {
                 delete player.storage.shuoye_zuosha_countdown;
                 player.restoreSkill("shuoye_zuosha");
+                S.syncCountdown(player);
                 lib.skill.shuoye_wanwo?.syncLearned(player, "shuoye_zuosha");
                 player.popup("坐杀博徒");
                 game.log(player, "触发了至少两个「3」效果，", "#g坐杀博徒", "已刷新");
@@ -21512,20 +21600,11 @@ shuoye_diedai: {
                 await player.recover(1);
                 const cards = S.makeCards(specs, [0, 1, 2]);
                 await player.gain(cards, "gain2");
-                for (const card of cards) {
-                    try {
-                        card.storage = card.storage || {};
-                        card.storage.shuoye_zuosha_any3 = true;
-                        game.broadcastAll((target) => {
-                            if (!target) return;
-                            target.storage = target.storage || {};
-                            target.storage.shuoye_zuosha_any3 = true;
-                        }, card);
-                    } catch (e) {
-                        console.error("[朔夜] 坐杀博徒：同步“视为任意牌”标记失败", e);
-                    }
-                }
+                game.broadcastAll((rewards) => {
+                    lib.skill.shuoye_zuosha.markRewards(rewards);
+                }, cards);
                 if (!player.hasSkill("shuoye_zuosha_any3")) player.addSkill("shuoye_zuosha_any3");
+                S.syncCurrentEffect(player);
                 await S.chooseFixName(player, [0, 1]);
             }
             if (data.sameNum === 2) {
@@ -21609,7 +21688,7 @@ shuoye_diedai: {
                 if (!p || !p.node || !p.node.avatar) return;
                 const ensureGlow = function () {
                     try {
-                        if (ui.background && !ui.background.querySelector(".szs-glow")) {
+                        if (ui.background && !ui.background.querySelector(".szs-glow:not([data-ending])")) {
                             const glow = document.createElement("div");
                             glow.className = "szs-glow";
                             ui.background.appendChild(glow);
@@ -21674,11 +21753,13 @@ shuoye_diedai: {
                     }, 300);
                 };
                 const switchToNext = function () {
+                    if (p.node._szsVideoWrap !== wrap) return;
                     try {
                         const incoming = next;
                         const outgoing = current;
                         incoming.currentTime = 0;
                         const startPlay = function () {
+                            if (p.node._szsVideoWrap !== wrap) return;
                             const finish = function () {
                                 setTimeout(function () {
                                     commit(incoming, outgoing);
@@ -21732,7 +21813,9 @@ shuoye_diedai: {
                                 const videos = wrap.querySelectorAll("video");
                                 for (let i = 0; i < videos.length; i++) {
                                     videos[i].pause();
-                                    videos[i].src = "";
+                                    videos[i].onerror = null;
+                                    videos[i].removeAttribute("src");
+                                    videos[i].load();
                                 }
                                 if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
                             } catch (e) {}
@@ -21753,9 +21836,11 @@ shuoye_diedai: {
                     }
                 } catch (e) {}
                 try {
-                    const glows = document.querySelectorAll(".szs-glow");
+                    if (lib.skill.shuoye_zuosha.hasOtherJackpot(p)) return;
+                    const glows = document.querySelectorAll(".szs-glow:not([data-ending])");
                     for (let i = 0; i < glows.length; i++) {
                         const glow = glows[i];
+                        glow.dataset.ending = "1";
                         glow.style.animation = "none";
                         glow.style.transition = "opacity 1.5s linear";
                         glow.style.opacity = "0";
@@ -21769,7 +21854,8 @@ shuoye_diedai: {
             }, player);
         },
         startJackpotBgm(player) {
-            game.broadcastAll((url) => {
+            game.broadcastAll(() => {
+                const url = lib.assetURL + "extension/朔夜/audio/skill/shuoye_zuosha_bgm1.mp3";
                 const bgm = ui.backgroundMusic;
                 if (!bgm) return;
                 try {
@@ -21787,7 +21873,7 @@ shuoye_diedai: {
                     const promise = bgm.play();
                     if (promise && promise.catch) promise.catch(function () {});
                 } catch (e) {}
-            }, lib.assetURL + "extension/朔夜/audio/skill/shuoye_zuosha_bgm1.mp3");
+            });
         },
         showNoJackpotMsg(player) {
             game.broadcastAll((p) => {
@@ -21839,8 +21925,13 @@ shuoye_diedai: {
             if (!bgm || bgm.paused) return false;
             return (bgm.currentSrc || bgm.src || "").indexOf("shuoye_zuosha_bgm1") >= 0;
         },
-        stopJackpotBgm() {
-            game.broadcastAll(() => {
+        // 多人共用演出时只清本人的立绘。游戏结束不传角色，仍统一停播。
+        hasOtherJackpot(player) {
+            return player && game.players.some(other => other !== player && other.node?._szsVideoWrap?.isConnected);
+        },
+        stopJackpotBgm(player) {
+            game.broadcastAll((owner) => {
+                if (lib.skill.shuoye_zuosha.hasOtherJackpot(owner)) return;
                 const bgm = ui.backgroundMusic;
                 if (!bgm) return;
                 if ((bgm.currentSrc || bgm.src || "").indexOf("shuoye_zuosha_bgm1") < 0) return;
@@ -21860,12 +21951,13 @@ shuoye_diedai: {
                     const promise = bgm.play();
                     if (promise && promise.catch) promise.catch(function () {});
                 } catch (e) {}
-            });
+            }, player);
         },
     },
 //#noname-kit-end skill:shuoye_zuosha
 //#noname-kit-begin skill:shuoye_zuosha_refresh
     shuoye_zuosha_refresh: {
+        forceDie: true,
         nopop: true,
         charlotte: true,
         sub: true,
@@ -21883,7 +21975,7 @@ shuoye_diedai: {
         content(event, trigger, player) {
             if (trigger.name === "die") {
                 try {
-                    lib.skill.shuoye_zuosha.stopJackpotBgm();
+                    lib.skill.shuoye_zuosha.stopJackpotBgm(player);
                 } catch (e) {}
                 try {
                     lib.skill.shuoye_zuosha.clearJackpot(player);
@@ -21900,6 +21992,7 @@ shuoye_diedai: {
                 player.popup("坐杀博徒");
                 game.log(player, "的", "#g坐杀博徒", "已刷新");
             }
+            lib.skill.shuoye_zuosha.syncCountdown(player);
         },
     },
 //#noname-kit-end skill:shuoye_zuosha_refresh
@@ -22056,43 +22149,32 @@ shuoye_diedai: {
     shuoye_zuosha_any2: {
         charlotte: true,
         enable: ["chooseToUse", "chooseToRespond"],
+        hiddenCard(player, name) {
+            return lib.inpile.includes(name) && lib.skill.shuoye_zuosha.canPrint(name, false) && player.countCards("h") >= 2;
+        },
+        onChooseToRespond(event) {
+            // 强制响应且无对应实体牌时，引擎会直接确认空选择。仅可印牌时要求实际选择。
+            if (event.forced && !event.skill && !event.complexSelect && !event.player._noSkill &&
+                lib.filter.filterEnable(event, event.player, "shuoye_zuosha_any2")) event.complexSelect = true;
+        },
         filter(event, player) {
-            if (player.countCards("h") < 2) return false;
-            for (const name of lib.inpile) {
-                if (!lib.skill.shuoye_zuosha.canPrint(name)) continue;
-                const type = get.type2(name);
-                if (type !== "basic" && type !== "trick") continue;
-                if (event.filterCard({ name: name }, player, event)) return true;
-            }
-            return false;
+            const S = lib.skill.shuoye_zuosha;
+            return S.hasPrintMaterials(event, player, false) && S.printOptions(event, player, false, true).length > 0;
         },
         chooseButton: {
             dialog(event, player) {
-                const list = [];
-                for (const name of lib.inpile) {
-                    if (!lib.skill.shuoye_zuosha.canPrint(name)) continue;
-                    const type = get.type2(name);
-                    if (type !== "basic" && type !== "trick") continue;
-                    if (name === "sha") {
-                        if (event.filterCard({ name: name }, player, event)) list.push(["基本", "", "sha"]);
-                        for (const nature of lib.inpile_nature) {
-                            if (event.filterCard({ name: name, nature: nature }, player, event)) list.push(["基本", "", "sha", nature]);
-                        }
-                    } else if (event.filterCard({ name: name }, player, event)) {
-                        list.push([type === "basic" ? "基本" : "锦囊", "", name]);
-                    }
-                }
-                return ui.create.dialog("坐杀博徒：将两张牌视为一张非装备牌使用或打出（无中生有、五谷丰登除外）", [list, "vcard"]);
+                const list = lib.skill.shuoye_zuosha.printOptions(event, player, false);
+                return ui.create.dialog("坐杀博徒：将两张牌视为一张非装备牌使用或打出", [list, "vcard"]);
             },
             filter(button, player) {
-                return true;
+                return lib.skill.shuoye_zuosha.canPrint(button.link[2], false);
             },
             check(button) {
                 const parent = _status.event.getParent();
                 if (!parent || parent.type !== "phase") return 1;
                 const name = button.link[2];
                 if (["taoyuan", "nanman", "wanjian"].includes(name)) return 0;
-                return get.player().getUseValue({ name: name, nature: button.link[3] });
+                return get.player().getUseValue(lib.skill.shuoye_zuosha.printCard(name, button.link[3], false));
             },
             backup(links, player) {
                 return {
@@ -22103,7 +22185,7 @@ shuoye_diedai: {
                     position: "h",
                     precontent(event, trigger, player) { lib.shuoyeScene(player, "pulse"); },
                     popname: true,
-                    viewAs: { name: links[0][2], nature: links[0][3] },
+                    viewAs: lib.skill.shuoye_zuosha.printCard(links[0][2], links[0][3], false),
                     prompt: "将两张牌当做" + (get.translation(links[0][3]) || "") + get.translation(links[0][2]) + "使用或打出",
                     check(card) {
                         return 8 - get.value(card);
@@ -22127,17 +22209,40 @@ shuoye_diedai: {
 //#noname-kit-begin skill:shuoye_zuosha_any3
     shuoye_zuosha_any3: {
         charlotte: true,
+        // 重连时借出的奖励牌没有手牌标记。重新获得时按主机确认的实体牌补回。
+        group: "shuoye_zuosha_any3_regain",
+        subSkill: {
+            regain: {
+                charlotte: true,
+                forced: true,
+                silent: true,
+                trigger: { player: "gainAfter", global: "loseAsyncAfter" },
+                filter(event, player) {
+                    const cards = event.name === "gain" ? event.cards : event.getg?.(player);
+                    return cards?.some(card => card.storage?.shuoye_zuosha_any3 && get.position(card) === "h" && get.owner(card) === player);
+                },
+                content(event, trigger, player) {
+                    const cards = player.getCards("h", card => card.storage?.shuoye_zuosha_any3);
+                    game.broadcast((owner, rewards) => {
+                        lib.skill.shuoye_zuosha.markRewards(rewards);
+                        owner.skills.add("shuoye_zuosha_any3");
+                    }, player, cards);
+                    lib.skill.shuoye_zuosha.syncCurrentEffect(player);
+                },
+            },
+        },
         enable: ["chooseToUse", "chooseToRespond"],
+        hiddenCard(player, name) {
+            return lib.inpile.includes(name) && lib.skill.shuoye_zuosha.canPrint(name, true) && player.hasCard(card => card.storage?.shuoye_zuosha_any3, "h");
+        },
+        onChooseToRespond(event) {
+            // 强制响应且无对应实体牌时，引擎会直接确认空选择。仅可印牌时要求实际选择。
+            if (event.forced && !event.skill && !event.complexSelect && !event.player._noSkill &&
+                lib.filter.filterEnable(event, event.player, "shuoye_zuosha_any3")) event.complexSelect = true;
+        },
         filter(event, player) {
-            const cards = player.getCards("h", function (card) {
-                return card.storage && card.storage.shuoye_zuosha_any3;
-            });
-            if (!cards.length) return false;
-            for (const name of lib.inpile) {
-                if (!lib.skill.shuoye_zuosha.canPrint(name)) continue;
-                if (event.filterCard({ name: name }, player, event)) return true;
-            }
-            return false;
+            const S = lib.skill.shuoye_zuosha;
+            return S.hasPrintMaterials(event, player, true) && S.printOptions(event, player, true, true).length > 0;
         },
         mod: {
             cardUsable(card, player, num) {
@@ -22150,30 +22255,17 @@ shuoye_diedai: {
         },
         chooseButton: {
             dialog(event, player) {
-                const list = [];
-                for (const name of lib.inpile) {
-                    if (!lib.skill.shuoye_zuosha.canPrint(name)) continue;
-                    if (!event.filterCard({ name: name }, player, event)) continue;
-                    if (name === "sha") {
-                        list.push(["基本", "", "sha"]);
-                        for (const nature of lib.inpile_nature) {
-                            if (event.filterCard({ name: name, nature: nature }, player, event)) list.push(["基本", "", "sha", nature]);
-                        }
-                        continue;
-                    }
-                    const type = get.type(name);
-                    list.push([type === "basic" ? "基本" : type === "equipment" ? "装备" : "锦囊", "", name]);
-                }
-                return ui.create.dialog("坐杀博徒：将坐杀所得的牌视为任意牌使用或打出（无中生有、五谷丰登除外）", [list, "vcard"]);
+                const list = lib.skill.shuoye_zuosha.printOptions(event, player, true);
+                return ui.create.dialog("坐杀博徒：将坐杀所得的牌视为任意牌使用或打出", [list, "vcard"]);
             },
             filter(button, player) {
-                return true;
+                return lib.skill.shuoye_zuosha.canPrint(button.link[2], true);
             },
             check(button) {
                 const name = button.link[2];
                 const parent = _status.event.getParent();
                 if (!parent || parent.type !== "phase") return 1;
-                return get.player().getUseValue({ name: name, nature: button.link[3] });
+                return get.player().getUseValue(lib.skill.shuoye_zuosha.printCard(name, button.link[3], true));
             },
             backup(links, player) {
                 return {
@@ -22184,7 +22276,7 @@ shuoye_diedai: {
                     position: "h",
                     precontent(event, trigger, player) { lib.shuoyeScene(player, "pulse"); },
                     popname: true,
-                    viewAs: { name: links[0][2], nature: links[0][3], storage: { shuoye_zuosha_any3: true } },
+                    viewAs: lib.skill.shuoye_zuosha.printCard(links[0][2], links[0][3], true),
                     prompt: "将坐杀所得的牌当做" + (get.translation(links[0][3]) || "") + get.translation(links[0][2]) + "使用或打出",
                     check(card) {
                         return 8 - get.value(card);
@@ -22199,6 +22291,9 @@ shuoye_diedai: {
             order: 1,
             respondSha: true,
             respondShan: true,
+            skillTagFilter(player) {
+                return player.hasCard(card => card.storage?.shuoye_zuosha_any3, "h");
+            },
         },
     },
 //#noname-kit-end skill:shuoye_zuosha_any3
@@ -22611,10 +22706,13 @@ shuoye_diedai: {
             const cards = pool.map((name) => [get.type2(name) === "basic" ? "基本" : "锦囊", "", name]);
             const specs = [];
             for (let i = 0; i < 3; i++) {
-                const dialog = ui.create.dialog("坐杀博徒调试：第" + get.cnNumber(i + 1) + "张牌（花色/点数/牌名各选一个）");
-                dialog.add([suits.map((suit) => [suit, get.translation(suit)]), "tdnodes"]);
-                dialog.add([numbers, "tdnodes"]);
-                dialog.add([cards, "vcard"]);
+                // chooseButton 会把参数发给客机，在接收端创建对话框，不能传 DOM。
+                const dialog = [
+                    "坐杀博徒调试：第" + get.cnNumber(i + 1) + "张牌（花色/点数/牌名各选一个）",
+                    [suits.map((suit) => [suit, get.translation(suit)]), "tdnodes"],
+                    [numbers, "tdnodes"],
+                    [cards, "vcard"],
+                ];
                 const result = await player.chooseButton(dialog, 3).set("filterButton", function (button) {
                     const link = button.link;
                     if (typeof link === "string" && ui.selected.buttons.some((btn) => typeof btn.link === "string")) return false;
@@ -35149,7 +35247,7 @@ shuoye_shanxian: {
                 return;
             }
             try {
-                S.stopJackpotBgm();
+                S.stopJackpotBgm(player);
             } catch (e) {}
             try {
                 S.clearJackpot(player);
