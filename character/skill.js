@@ -21269,15 +21269,18 @@ shuoye_diedai: {
         makeCards(specs, indexes) {
             return indexes.map((index) => game.createCard2(specs[index].name, specs[index].suit, specs[index].number));
         },
+        canPrint(name) {
+            return name !== "wuzhong" && name !== "wugu";
+        },
         labels(data) {
             const list = [];
             if (data.odd === 1) list.push("奇数×1 摸1");
             else if (data.odd === 2) list.push("奇数×2 摸3·无距离");
             else if (data.odd === 3) list.push("奇数×3 摸6·回1·无限制");
             if (data.sameName === 2) list.push("同名×2 得2张");
-            else if (data.sameName === 3) list.push("同名×3 回1·得3张·任意牌");
+            else if (data.sameName === 3) list.push("同名×3 回1·得3张·可转化");
             if (data.sameNum === 2) list.push("同点×2 造伤+1·失牌摸1");
-            else if (data.sameNum === 3) list.push("同点×3 回1·造伤+1·转化摸1·两牌任意");
+            else if (data.sameNum === 3) list.push("同点×3 回1·造伤+1·转化摸1·两牌转化");
             if (data.sameSuit === 2) list.push("同花×2 回复摸1");
             else if (data.sameSuit === 3) list.push("同花×3 回1·受伤-1·夺牌·回复摸1·不可响应");
             if (data.arithmetic) list.push("等差 摸1·同点×2效果·指定3号位");
@@ -21295,13 +21298,13 @@ shuoye_diedai: {
                 if (buffs.dmgdown) parts.push("受到伤害-" + buffs.dmgdown);
                 if (buffs.losedraw) parts.push("非因使用或打出失去牌时摸" + get.cnNumber(buffs.losedraw) + "张牌");
                 if (buffs.convdraw) parts.push("使用或打出转化牌时摸" + get.cnNumber(buffs.convdraw) + "张牌");
-                if (buffs.any2) parts.push("可将两张牌视为任意非装备牌使用或打出");
+                if (buffs.any2) parts.push("可将两张牌视为非装备牌使用或打出（无中生有、五谷丰登除外）");
                 if (buffs.suit3) parts.push("造成伤害时获得目标" + get.cnNumber(buffs.suit3) + "张牌");
                 if (buffs.noresponse) parts.push("使用牌不可被响应");
                 if (buffs.healdraw) parts.push("场上有人回复体力时你摸" + get.cnNumber(buffs.healdraw) + "张牌");
                 if (parts.length) list.push("【剩余" + (group.turns || 0) + "回合】" + parts.join("，"));
             }
-            if (player.hasSkill("shuoye_zuosha_any3") && player.countCards("h", (card) => card.storage && card.storage.shuoye_zuosha_any3)) list.push("坐杀所得的牌可视为任意牌使用或打出");
+            if (player.hasSkill("shuoye_zuosha_any3") && player.countCards("h", (card) => card.storage && card.storage.shuoye_zuosha_any3)) list.push("坐杀所得的牌可视为任意牌使用或打出（无中生有、五谷丰登除外）");
             return list;
         },
         currentEffectText(player) {
@@ -22056,6 +22059,7 @@ shuoye_diedai: {
         filter(event, player) {
             if (player.countCards("h") < 2) return false;
             for (const name of lib.inpile) {
+                if (!lib.skill.shuoye_zuosha.canPrint(name)) continue;
                 const type = get.type2(name);
                 if (type !== "basic" && type !== "trick") continue;
                 if (event.filterCard({ name: name }, player, event)) return true;
@@ -22066,6 +22070,7 @@ shuoye_diedai: {
             dialog(event, player) {
                 const list = [];
                 for (const name of lib.inpile) {
+                    if (!lib.skill.shuoye_zuosha.canPrint(name)) continue;
                     const type = get.type2(name);
                     if (type !== "basic" && type !== "trick") continue;
                     if (name === "sha") {
@@ -22077,7 +22082,7 @@ shuoye_diedai: {
                         list.push([type === "basic" ? "基本" : "锦囊", "", name]);
                     }
                 }
-                return ui.create.dialog("坐杀博徒：将两张牌视为一张非装备牌使用或打出", [list, "vcard"]);
+                return ui.create.dialog("坐杀博徒：将两张牌视为一张非装备牌使用或打出（无中生有、五谷丰登除外）", [list, "vcard"]);
             },
             filter(button, player) {
                 return true;
@@ -22086,7 +22091,7 @@ shuoye_diedai: {
                 const parent = _status.event.getParent();
                 if (!parent || parent.type !== "phase") return 1;
                 const name = button.link[2];
-                if (["wugu", "taoyuan", "nanman", "wanjian"].includes(name)) return 0;
+                if (["taoyuan", "nanman", "wanjian"].includes(name)) return 0;
                 return get.player().getUseValue({ name: name, nature: button.link[3] });
             },
             backup(links, player) {
@@ -22129,6 +22134,7 @@ shuoye_diedai: {
             });
             if (!cards.length) return false;
             for (const name of lib.inpile) {
+                if (!lib.skill.shuoye_zuosha.canPrint(name)) continue;
                 if (event.filterCard({ name: name }, player, event)) return true;
             }
             return false;
@@ -22146,6 +22152,7 @@ shuoye_diedai: {
             dialog(event, player) {
                 const list = [];
                 for (const name of lib.inpile) {
+                    if (!lib.skill.shuoye_zuosha.canPrint(name)) continue;
                     if (!event.filterCard({ name: name }, player, event)) continue;
                     if (name === "sha") {
                         list.push(["基本", "", "sha"]);
@@ -22157,7 +22164,7 @@ shuoye_diedai: {
                     const type = get.type(name);
                     list.push([type === "basic" ? "基本" : type === "equipment" ? "装备" : "锦囊", "", name]);
                 }
-                return ui.create.dialog("坐杀博徒：将坐杀所得的牌视为任意牌使用或打出", [list, "vcard"]);
+                return ui.create.dialog("坐杀博徒：将坐杀所得的牌视为任意牌使用或打出（无中生有、五谷丰登除外）", [list, "vcard"]);
             },
             filter(button, player) {
                 return true;
